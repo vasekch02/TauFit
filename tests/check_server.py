@@ -1,0 +1,71 @@
+"""Smoke test of the Studio server: first-run project, picker, new options, stop, quit."""
+import json, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+STUDIO = Path(__file__).resolve().parents[1]
+
+def http(url, method="GET", headers=None, data=None):
+    body = json.dumps(data).encode() if data is not None else None
+    try:
+        with urlopen(Request(url, data=body, method=method, headers=headers or {}), timeout=30) as r:
+            return r.status, r.read()
+    except HTTPError as e:
+        return e.code, e.read()
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
+        base = Path(name); state = base / "nastaveni"
+        log = (base / "server.log").open("w+", encoding="utf-8")
+        proc = subprocess.Popen([sys.executable, str(STUDIO / "studio.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
+                                stdout=log, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(60):
+                m = re.search(r"TESS Studio: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text())
+                if m: break
+                time.sleep(.2)
+            url = m[1]
+            page = http(url + "/")[1]
+            token = re.search(rb'name="tess-session" content="([^"]+)', page)[1].decode()
+            h = {"X-Tess-Session": token, "Origin": url}
+            hj = {**h, "Content-Type": "application/json"}
+            get = lambda path: json.loads(http(url + path, headers=h)[1])
+            post = lambda path, data, code=200: (lambda r: (r[0] == code or (_ for _ in ()).throw(AssertionError((r[0], r[1][:500])))) and json.loads(r[1]))(http(url + path, "POST", hj, data))
+            assert get("/api/projects") == {}, "first run must start without projects"
+            assert json.loads((state / "server.json").read_text())["address"] == url + "/"
+            folder = base / "Externí disk" / "TESS data"
+            created = post("/api/projects/quick", {"name": "Moje hvězdy", "folder": str(folder)})
+            pid = created["id"]; prof = created["projects"][pid]
+            assert folder.is_dir() and prof["pm"] == str(folder / "analyza_usporna"), prof
+            st = get(f"/api/state?id={pid}")
+            assert st["storage"]["data"] == "ok" and st["sep"] == os.sep
+            picker = get("/api/picker?" + "path=" + str(base).replace(" ", "%20") + "&kind=dir")
+            assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
+            post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
+            job = post("/api/start", {"id": pid, "kind": "inventory", "options": {
+                "mission": "both", "kepler_cadence": "both", "segment_by": "days", "lc_target": "6", "lc_min": "5", "lc_max": "8"}}, 201)
+            assert "--mission both --kepler-cadence both" in job["command"] and "run_engine.py" in job["command"], job["command"]
+            post("/api/stop", {"job": job["id"]})
+            for _ in range(100):
+                if get(f"/api/job?job={job['id']}")["code"] is not None: break
+                time.sleep(.2)
+            bad = http(url + "/api/start", "POST", hj, {"id": pid, "kind": "download", "options": {"segment_by": "points", "points_target": "100", "points_min": "200", "points_max": "300"}})
+            assert bad[0] == 400 and "minimum" in json.loads(bad[1])["error"], bad
+            down = post("/api/start", {"id": pid, "kind": "download", "options": {"mission": "kepler", "segment_by": "points",
+                       "points_target": "500", "points_min": "400", "points_max": "700"}}, 201)
+            assert "--segment-points 500 400 700" in down["command"], down["command"]
+            post("/api/stop", {"job": down["id"]})
+            for _ in range(100):
+                if get(f"/api/job?job={down['id']}")["code"] is not None: break
+                time.sleep(.2)
+            assert post("/api/quit", {})["ok"]
+            proc.wait(timeout=20)
+            assert not (state / "server.json").exists()
+        finally:
+            if proc.poll() is None: proc.kill()
+            log.close()
+    print("Server: první spuštění, výběr složky, volby Kepler/segmentace, zastavení úlohy a ukončení ověřeny.")
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Launcher inside the AppImage / unpacked tarball.
+HERE="$(dirname "$(readlink -f "$0")")"
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONNOUSERSITE=1
+unset PYTHONHOME PYTHONPATH
+
+# First start of the AppImage: add TESS Studio to the applications menu.
+if [ -n "${APPIMAGE:-}" ] && [ "${TESS_STUDIO_NO_MENU:-}" != "1" ]; then
+  apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+  entry="$apps/tess-studio.desktop"
+  if [ ! -f "$entry" ] || ! grep -qF "Exec=\"$APPIMAGE\"" "$entry"; then
+    mkdir -p "$apps" "$icons" 2>/dev/null &&
+    cp "$HERE/tess-studio.png" "$icons/tess-studio.png" 2>/dev/null &&
+    sed "s|^Exec=.*|Exec=\"$APPIMAGE\"|" "$HERE/tess-studio.desktop" > "$entry" 2>/dev/null &&
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
+  fi
+fi
+exec "$HERE/usr/python/bin/python3" -X utf8 "$HERE/usr/app/studio.py" "$@"

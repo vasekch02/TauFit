@@ -1,0 +1,1265 @@
+#!/usr/bin/env python3
+"""TESS Studio: místní rozhraní ke skriptům pro měření pulsací a PM orbit."""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from collections import deque
+import csv
+import errno
+import io
+from dataclasses import dataclass
+from functools import lru_cache
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+import webbrowser
+
+BASE = Path(__file__).resolve().parent
+ENGINES = BASE / "engines"
+WEB = BASE / "web"
+sys.path.insert(0, str(ENGINES))
+import prohlizet_orbity as orbit_gallery
+import portable
+
+DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
+PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
+# TESS: 2 min, 200 s, 10 min; Kepler: long cadence (29.4 min) a short cadence (58.8 s).
+CADENCES = {"120", "200", "600", "1765", "59"}
+FIT_FILES = set(orbit_gallery.FILES) | {"kontrola_kadenci.csv", "periodogram.csv"}
+CAP = 12 * 1024 * 1024
+ACTIONS = {
+    "inventory": "Dostupnost v archivu", "download": "Stažení a segmentace",
+    "analysis_list": "Kontrola vstupů analýzy", "analysis_new": "Analýza pulsací",
+    "analysis_resume": "Pokračování analýzy", "reference_plots": "Referenční grafy",
+    "fit_list": "Kontrola seznamu pro fit", "fit": "Orbitální fit",
+    "demo": "Syntetická orbita", "gallery_export": "Export HTML galerie",
+    "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
+    "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
+}
+
+
+class Problem(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def path_value(value, label="cesta"):
+    if not isinstance(value, str) or not value.strip() or len(value) > 4000 or any(ord(c) < 32 for c in value):
+        raise Problem(f"Vyplň platnou cestu: {label}.")
+    path = Path(value.strip()).expanduser()
+    if not path.is_absolute():
+        raise Problem(f"Použij absolutní cestu: {label}.")
+    return path.resolve()
+
+
+def existing(path, kind, label):
+    if not (path.is_dir() if kind == "dir" else path.is_file()):
+        raise Problem(f"{label} nebyl nalezen: {path}", 404)
+    return path
+
+
+def enum(data, key, values, default):
+    value = data.get(key, default)
+    if not isinstance(value, str) or value not in values:
+        raise Problem(f"Neplatná volba: {key}.")
+    return value
+
+
+def sequence(data, key, values):
+    current = data.get(key, [])
+    if not isinstance(current, list) or not all(isinstance(v, str) and v in values for v in current):
+        raise Problem(f"Neplatný výběr: {key}.")
+    return list(dict.fromkeys(current))
+
+
+def int_value(data, key, low, high, default=None):
+    value = data.get(key)
+    if value in ("", None):
+        return default
+    if isinstance(value, bool) or not re.fullmatch(r"\d{1,10}", str(value)):
+        raise Problem(f"{key}: zadej celé číslo.")
+    value = int(value)
+    if not low <= value <= high:
+        raise Problem(f"{key}: zadej číslo od {low} do {high}.")
+    return value
+
+
+def float_value(data, key, low, high, default=None):
+    value = data.get(key)
+    if value in ("", None):
+        return default
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        value = float(str(value).replace(",", "."))
+    except ValueError:
+        raise Problem(f"{key}: zadej číslo.") from None
+    if not math.isfinite(value) or not low <= value <= high:
+        raise Problem(f"{key}: povolený rozsah je {low} až {high}.")
+    return value
+
+
+def json_file(path, cap=CAP):
+    try:
+        with path.open(encoding="utf-8-sig") as src:
+            value = src.read(cap + 1)
+        if len(value) > cap:
+            raise Problem(f"Soubor je příliš velký pro náhled: {path.name}.")
+        item = json.loads(value)
+        if not isinstance(item, dict):
+            raise ValueError("Očekávám objekt.")
+        return item
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise Problem(f"Nelze přečíst {path}: {exc}") from exc
+
+
+def atomic_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            json.dump(value, out, ensure_ascii=False, indent=2)
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+KIC_CACHE_LOCK = threading.Lock()
+
+
+def resolve_kic(kics, cache_path=None):
+    """Převede čísla KIC (Kepler) na TIC dotazem do katalogu TIC na MAST.
+
+    Studio i všechny výstupy pracují s TIC, takže Kepler i TESS data jedné hvězdy
+    skončí ve stejné složce TIC_… a lze je fitovat společně.
+    """
+    kics = [int(k) for k in dict.fromkeys(kics)]
+    cache = {}
+    with KIC_CACHE_LOCK:
+        if cache_path and Path(cache_path).is_file():
+            try:
+                cache = json.loads(Path(cache_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cache = {}
+        missing = [k for k in kics if str(k) not in cache]
+        if missing:
+            try:
+                from astroquery.mast import Catalogs
+            except ImportError:
+                raise Problem("Převod KIC na TIC potřebuje balík astroquery (instaluje se s Lightkurve).") from None
+            for start in range(0, len(missing), 200):
+                chunk = missing[start:start + 200]
+                try:
+                    table = Catalogs.query_criteria(catalog="Tic", KIC=chunk)
+                except Exception as exc:  # síť, MAST, formát odpovědi
+                    raise Problem(f"Dotaz na katalog TIC (MAST) selhal: {exc}", 502) from None
+                found = {}
+                for row in table:
+                    try:
+                        kic, tic = int(str(row["KIC"]).strip()), int(str(row["ID"]).strip())
+                    except (KeyError, ValueError, TypeError):
+                        continue
+                    disposition = str(row["disposition"]).strip() if "disposition" in table.colnames else ""
+                    bad = disposition.upper() in {"DUPLICATE", "ARTIFACT", "SPLIT"}
+                    previous = found.get(kic)
+                    # Přednost má řádek bez označení duplikátu nebo artefaktu.
+                    if previous is None or (previous[1] and not bad):
+                        found[kic] = (tic, bad)
+                for kic, (tic, _) in found.items():
+                    cache[str(kic)] = str(tic)
+            if cache_path:
+                try:
+                    atomic_json(Path(cache_path), cache)
+                except OSError:
+                    pass
+    unresolved = [str(k) for k in kics if str(k) not in cache]
+    if unresolved:
+        raise Problem("Pro tato KIC nebylo v katalogu TIC nalezeno TIC: " + ", ".join(unresolved[:12])
+                      + (" …" if len(unresolved) > 12 else ""))
+    return {k: cache[str(k)] for k in kics}
+
+
+def parse_targets(text, single=False, kic_cache=None):
+    if not isinstance(text, str) or len(text) > 1024 * 1024:
+        raise Problem("Vlož číslo TIC nebo textový seznam do 1 MiB.")
+    entries = []
+    for line, raw in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
+        value = raw.split("#", 1)[0].strip()
+        if not value:
+            continue
+        match = re.fullmatch(r"(?:(TIC|KIC|KPLR)[_ ]*)?([0-9]{1,15})", value, re.I)
+        if not match or int(match[2]) <= 0:
+            raise Problem(f"Řádek {line}: očekávám jedno platné číslo TIC (nebo KIC s předponou „KIC“).")
+        entries.append(("kic" if (match[1] or "").upper() in {"KIC", "KPLR"} else "tic", int(match[2])))
+    kic_map = resolve_kic([n for kind, n in entries if kind == "kic"], kic_cache) if any(k == "kic" for k, _ in entries) else {}
+    ids = [str(kic_map[n]) if kind == "kic" else str(n) for kind, n in entries]
+    ids = list(dict.fromkeys(ids))
+    if not ids or (single and len(ids) != 1):
+        raise Problem("Zadej jedno platné číslo TIC." if single else "Seznam TIC je prázdný.")
+    if len(ids) > 20000:
+        raise Problem("Jeden pracovní výběr může mít nejvýše 20 000 TIC.")
+    return ids
+
+
+def defaults(name, data, legacy=False, preset=None):
+    analysis = data / ("tess_ls_batch_run" if legacy else "analyza_usporna")
+    pm = data if legacy else analysis
+    if legacy and preset == "jih":
+        union = data / "PM_grafy/revize_sjednocena"
+        plain = data / "PM_grafy/revize"
+        review = union if (union / "revize.sqlite3").is_file() else plain
+        orbits = data / "orbitalni_fity_rucni_kandidati"
+    else:
+        review = pm / "PM_grafy/revize"
+        orbits = pm / "orbitalni_fity_spolecne"
+        if not orbits.is_dir() and (pm / "orbitalni_fity").is_dir():
+            orbits = pm / "orbitalni_fity"
+    return dict(name=name, data=str(data), analysis=str(analysis), pm=str(pm), review=str(review),
+                candidates="", orbits=str(orbits), ls_engine="auto", orbit_engine="legacy" if legacy else "compact", targets=[])
+
+
+class Projects:
+    def __init__(self, state, disk=None):
+        self.lock = threading.RLock()
+        self.state = state
+        self.path = state / "projekty.json"
+        if self.path.is_file():
+            self.rows = json_file(self.path, 1024 * 1024)
+        else:
+            # Předvolby JIH/SEVER jen tam, kde je původní disk; jinak začíná průvodce prvním projektem.
+            disk = disk or (DEFAULT_DISK if DEFAULT_DISK.is_dir() else None)
+            self.rows = {} if disk is None else {
+                "jih": defaults("JIH", disk / "tess_batch_spoc_jih_ZKOUŠKA", True, "jih"),
+                "sever": defaults("SEVER", disk / "tess_batch_spoc_sever_ZKOUŠKA"),
+            }
+
+    def get(self, pid):
+        with self.lock:
+            if not isinstance(pid, str) or pid not in self.rows:
+                raise Problem("Neznámý projekt.", 404)
+            return dict(self.rows[pid])
+
+    def list(self):
+        with self.lock:
+            return dict(self.rows)
+
+    def save(self, payload):
+        pid = payload.get("id")
+        if pid:
+            self.get(pid)
+        else:
+            pid = "projekt-" + secrets.token_hex(4)
+        name = str(payload.get("name", "")).strip()
+        if not name or len(name) > 70:
+            raise Problem("Název projektu musí mít 1 až 70 znaků.")
+        profile = {"name": name, "targets": self.get(pid).get("targets", []) if payload.get("id") else []}
+        for field in PATH_FIELDS:
+            p = payload.get(field, "")
+            profile[field] = "" if field == "candidates" and not p else str(path_value(p, field))
+        profile["ls_engine"] = enum(payload, "ls_engine", {"auto", "compact", "legacy"}, "auto")
+        profile["orbit_engine"] = enum(payload, "orbit_engine", {"compact", "legacy"}, "compact")
+        main = {k: Path(profile[k]) for k in ("data", "analysis", "pm", "review", "orbits")}
+        if main["data"] == main["analysis"] or main["review"] in (main["data"], main["analysis"], main["pm"]) or main["orbits"] in (main["data"], main["analysis"], main["pm"], main["review"]):
+            raise Problem("Analýza, revize a orbitální výstupy musí mít vlastní složky.")
+        with self.lock:
+            rows = {**self.rows, pid: profile}
+            atomic_json(self.path, rows)
+            self.rows = rows
+        return pid
+
+    def quick(self, payload):
+        """Nový projekt z jediné zvolené složky (např. na externím disku)."""
+        folder = path_value(payload.get("folder"), "složka projektu")
+        status = portable.storage_status(folder)
+        if status == "missing_drive":
+            raise Problem(f"Disk pro {folder} není připojený. Připoj ho a zkus to znovu.", 409)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise Problem(f"Složku nelze vytvořit: {exc}") from exc
+        if not os.access(folder, os.W_OK):
+            raise Problem(f"Do složky nelze zapisovat: {folder}")
+        pm = folder / "analyza_usporna"
+        name = str(payload.get("name") or "").strip() or folder.name or "Projekt"
+        return self.save(dict(name=name[:70], data=str(folder), analysis=str(pm), pm=str(pm),
+                              review=str(pm / "PM_grafy" / "revize"), candidates="",
+                              orbits=str(pm / "orbitalni_fity_spolecne"), ls_engine="compact", orbit_engine="compact"))
+
+    def select(self, pid, mode, text):
+        targets = [] if mode == "all" else parse_targets(text, single=(mode == "single"),
+                                                         kic_cache=self.state / "kic_tic.json")
+        with self.lock:
+            profile = self.get(pid)
+            rows = {**self.rows, pid: {**profile, "targets": targets}}
+            atomic_json(self.path, rows)
+            self.rows = rows
+        return targets
+
+    def target_list(self, pid, targets):
+        if not targets:
+            return None
+        name = hashlib.sha256("\n".join(targets).encode("ascii")).hexdigest()
+        dest = self.state / "seznamy" / pid
+        dest.mkdir(exist_ok=True, parents=True)
+        path = dest / (name + ".txt")
+        if not path.is_file():
+            with tempfile.NamedTemporaryFile(dir=dest, mode="w", encoding="ascii", delete=False) as out:
+                temp = Path(out.name)
+                try:
+                    out.write("\n".join(targets) + "\n")
+                    out.flush()
+                    temp.replace(path)
+                finally:
+                    temp.unlink(missing_ok=True)
+        return path
+
+
+def effective_analysis(p):
+    original = Path(p["analysis"])
+    ids = p.get("targets") or []
+    if not ids:
+        return original
+    digest = hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:14]
+    return original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
+
+
+def chosen_tic(value, ids):
+    token = str(value).strip().upper().removeprefix("TIC_").removeprefix("TIC ").split("/")[0]
+    return (token.lstrip("0") or "0") in ids
+
+
+def candidate_path(p):
+    return Path(p["candidates"]) if p.get("candidates") else Path(p["review"]) / "kandidati_pro_fit.csv"
+
+
+@lru_cache(maxsize=6)
+def manifest_cached(path, _mtime, _size):
+    d = json_file(Path(path), 100 * 1024 * 1024)
+    return {k: d.get(k) for k in ("root", "state", "versions", "execution", "config", "runner_revision", "studio_tics")} | {
+        "groups_count": len(d.get("groups", []))}
+ 
+
+def manifest(out):
+    path = out / "run.json"
+    if not path.is_file():
+        return None
+    st = path.stat()
+    return manifest_cached(str(path), st.st_mtime_ns, st.st_size)
+
+
+def ls_script(p, saved=None):
+    mode = p["ls_engine"]
+    if mode == "auto" and saved:
+        rev = str(saved.get("runner_revision") or "")
+        execution = saved.get("execution") or {}
+        mode = "compact" if "used-outputs" in rev or "spectrum_cache" in execution else "legacy"
+    return "tess_lombscargle.py" if mode == "legacy" else "tess_lombscargle_kompaktni.py"
+
+
+def read_csv(path, query="", limit=100, targets=()):
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        keys = reader.fieldnames or []
+        output, count = [], 0
+        query = query.strip().casefold().removeprefix("tic_")
+        selected = set(targets)
+        for row in reader:
+            if selected and any(k in keys for k in ("tic", "group", "target")) and not any(
+                    chosen_tic(row.get(k, ""), selected) for k in ("tic", "group", "target")):
+                continue
+            if query and not any(query in str(row.get(k, "")).casefold() for k in ("tic", "group", "target", "cadence", "status")):
+                continue
+            count += 1
+            if len(output) < limit:
+                output.append({k: str(row.get(k) or "")[:2300] for k in keys})
+    return {"columns": keys, "rows": output, "match": count, "path": str(path)}
+
+
+def tables(p):
+    raw, pm, orbit = (Path(p[k]) for k in ("data", "pm", "orbits"))
+    ls = effective_analysis(p)
+    return {
+        "data": raw / "prehled.csv",
+        "inventory": raw / ".tess_studio_inventar" / "prehled.csv",
+        "analysis": ls / "prehled.csv",
+        "candidates": candidate_path(p),
+        "orbits": orbit / "souhrn_orbit.csv",
+        "errors": orbit / "chyby.csv",
+        "catalog": orbit / "vlastnosti_kandidatu.csv",
+        "triage": pm / "trideni_vysledku" / "prehled.csv",
+    }
+
+
+def disk_info(path):
+    base = path
+    while not base.exists() and base.parent != base:
+        base = base.parent
+    try:
+        usage = shutil.disk_usage(base)
+        return {"free": usage.free, "total": usage.total, "at": str(base)}
+    except OSError:
+        return None
+
+
+def state_for(p):
+    raw, ls, pm, rev, orbit = (Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits"))
+    effective = effective_analysis(p)
+    adjacents = (orbit, *sorted(effective.glob("orbitalni_fity*")), pm / "orbitalni_fity_spolecne", pm / "orbitalni_fity", raw / "orbitalni_fity_rucni_kandidati",
+                 raw / "orbitalni_fity_spolecne", raw / "orbitalni_fity", pm / "orbitalni_fity_demo")
+    review_dirs = (rev, pm / "PM_grafy/revize", pm / "PM_grafy/revize_sjednocena",
+                   raw / "PM_grafy/revize", raw / "PM_grafy/revize_sjednocena")
+    manifests_error = ""
+    try:
+        saved = manifest(effective)
+    except Problem as ex:
+        saved, manifests_error = None, str(ex)
+    tab = {k: str(path) for k, path in tables(p).items() if path.is_file()}
+    scoped = bool(saved) and bool(p.get("targets")) and not (saved.get("execution") or {}).get("results_in_tic")
+    format_hint = None
+    if (raw / "nastaveni.json").is_file():
+        try:
+            format_hint = "compact" if "PONECHAT_FITS_CACHE" in (json_file(raw / "nastaveni.json").get("settings") or {}) else "legacy"
+        except Problem:
+            pass
+    storage = {key: portable.storage_status(Path(p[key])) for key in ("data", "pm", "orbits")}
+    return dict(paths=p, tables=tab, data_exists=raw.is_dir(), pm_exists=pm.is_dir(), storage=storage, sep=os.sep,
+                candidate_path=str(candidate_path(p)), manifest=saved, manifest_error=manifests_error, disk=disk_info(raw),
+                analysis_used=str(effective), scoped_analysis_exists=scoped, format_hint=format_hint,
+                scoped_pm_exists=scoped and "pm" in ((saved.get("execution") or {}).get("mode") or []),
+                review_is_union=(rev / "sjednoceni.json").is_file(),
+                scoped_review_union=(effective / "PM_grafy/revize/sjednoceni.json").is_file(),
+                fit_ready_dirs=list(dict.fromkeys(str(d) for d in adjacents if (d/"souhrn_orbit.csv").is_file())),
+                orbit_dirs=list(dict.fromkeys(str(d) for d in adjacents if (d/"souhrn_orbit.csv").is_file() or d==orbit)),
+                review_dirs=list(dict.fromkeys(str(d) for d in review_dirs if (d/"revize.sqlite3").is_file() or d==rev)))
+
+
+def normalized_fit_dir(p, request):
+    return path_value(request.get("directory") or p["orbits"], "výstup orbit")
+
+
+def flag(options, name):
+    return options.get(name) is True
+
+
+@dataclass
+class Command:
+    script: str
+    args: list[str]
+    output: Path | None = None
+    progress: tuple[str, ...] = ()
+    role: str = "job"
+
+    def argv(self, python):
+        # run_engine.py zajistí stejné spuštění i korektní zastavení na Linuxu i ve Windows.
+        # -X utf8 i ve vestavěném Pythonu pro Windows, který ignoruje proměnné PYTHON*.
+        return [python, "-u", "-X", "utf8", str(ENGINES / "run_engine.py"), self.script, *self.args]
+
+
+def triple(o, prefix, low, high, integer=False):
+    """(cíl, minimum, maximum) z formuláře; prázdné = None."""
+    read = int_value if integer else float_value
+    values = [read(o, f"{prefix}_{k}", low, high) for k in ("target", "min", "max")]
+    if all(v is None for v in values):
+        return None
+    if any(v is None for v in values) or not values[1] <= values[0] <= values[2]:
+        raise Problem(f"{prefix}: vyplň cíl, minimum i maximum tak, aby platilo minimum ≤ cíl ≤ maximum.")
+    return values
+
+
+def segment_options(o):
+    """Délka segmentů podle družice/kadence, nebo podle počtu bodů."""
+    if enum(o, "segment_by", {"days", "points"}, "days") == "points":
+        points = triple(o, "points", 50, 10_000_000, integer=True)
+        if not points:
+            raise Problem("Pro dělení podle počtu bodů vyplň cíl, minimum a maximum.")
+        return ["--segment-points", *map(str, points)]
+    cmd = []
+    for prefix, option in (("lc", "--segment-lc"), ("sc", "--segment-sc")):
+        days = triple(o, prefix, .05, 1000)
+        if days:
+            cmd += [option, *map(str, days)]
+    return cmd
+
+
+def ensure_drives(p):
+    """Srozumitelná chyba, když je projekt na odpojeném (externím) disku."""
+    for key, label in (("data", "složka dat"), ("pm", "PM podklady"), ("orbits", "složka orbit")):
+        path = Path(p[key])
+        if portable.storage_status(path) == "missing_drive":
+            raise Problem(f"Disk pro {label} není připojený ({path}). Připoj ho, nebo změň cesty v Nastavení projektu.", 409)
+
+
+def build(p, kind, o, url, target_file=None):
+    ensure_drives(p)
+    data, analysis, pm, review, orbit = (Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits"))
+    selected = p.get("targets") or []
+    if "active" in o and o.get("active") is True:
+        pm = effective_analysis(p)
+        review = pm / "PM_grafy/revize"
+    if kind in {"inventory", "download"}:
+        if not target_file:
+            raise Problem("Nejdřív zadej TIC nebo nahraj TXT na kartě Cíle a data.")
+        source = target_file
+        cadence = enum(o, "cadence_mode", {"all", "both", "auto", "2min", "200s", "10min"}, "all")
+        form = enum(o, "format", {"compact", "legacy"}, "compact")
+        out = data / ".tess_studio_inventar" if kind == "inventory" else data
+        if data == Path(data.anchor):
+            raise Problem("Pro data zvol vlastní složku, ne kořen disku.")
+        mission = enum(o, "mission", {"tess", "kepler", "both"}, "tess")
+        kepler_cadence = enum(o, "kepler_cadence", {"lc", "sc", "both"}, "lc")
+        if mission != "tess" and form != "compact":
+            raise Problem("Data z Kepleru podporuje jen úsporný formát segmentů.")
+        if kind == "download" and (data / "nastaveni.json").is_file():
+            old = (json_file(data / "nastaveni.json").get("settings") or {})
+            if ("PONECHAT_FITS_CACHE" in old) != (form == "compact"):
+                raise Problem("Tahle složka používá jiný formát segmentů. Vyber stejný formát nebo založ samostatný projekt.")
+        cmd = ["--list", str(source), "--out", str(out), "--format", form, "--cadence", cadence]
+        if form == "compact":
+            cmd += ["--mission", mission, "--kepler-cadence", kepler_cadence]
+        limit = int_value(o, "limit", 1, 100000)
+        if limit:
+            cmd += ["--limit", str(limit)]
+        if kind == "inventory":
+            cmd.append("--inventory")
+        else:
+            minimum = float_value(o, "min_days", .1, 1000, 8)
+            goal = float_value(o, "segment_days", .1, 1000, 10)
+            maximum = float_value(o, "max_days", .1, 1000, 14)
+            if not minimum <= goal <= maximum:
+                raise Problem("Délky segmentů musí splnit minimum ≤ cíl ≤ maximum.")
+            cmd += ["--segment-days", str(goal), "--min-days", str(minimum), "--max-days", str(maximum),
+                    "--coverage", str(float_value(o, "coverage", .01, 1, .9)),
+                    "--gap-days", str(float_value(o, "gap_days", .007, 100, .5))]
+            if flag(o, "refresh_archive"):
+                cmd.append("--refresh-archive")
+            if flag(o, "keep_fits") and form == "compact":
+                cmd.append("--keep-fits")
+            if form == "compact":
+                cmd += segment_options(o)
+        return Command("preparation_cli.py", cmd, out)
+    if kind.startswith("analysis_") or kind == "reference_plots":
+        analysis = effective_analysis(p)
+        if kind in {"analysis_resume", "reference_plots"} or (kind == "analysis_list" and (analysis / "run.json").is_file()):
+            saved = manifest(analysis)
+            if not saved:
+                raise Problem(f"V {analysis} chybí run.json. Nejprve ověř vstupy nebo spusť novou analýzu.")
+            source = existing(path_value(saved.get("root"), "kořen z run.json"), "dir", "Kořen uloženého běhu")
+            if source != data:
+                raise Problem(f"Run.json patří jiné složce dat ({source}). Oprav cestu v projektu.")
+            if selected and selected != saved.get("studio_tics"):
+                raise Problem("Tenhle běh patří jinému výběru TIC.")
+            cmd = ["--resume", str(analysis)]
+            if kind == "reference_plots":
+                cmd.append("--reference-plots-only")
+            if kind == "analysis_list":
+                cmd.append("--list-only")
+            progress = () if kind == "analysis_list" else ("PRUBEH_GRAFU.txt" if kind == "reference_plots" else "PRUBEH.txt",)
+            return Command(ls_script(p, saved), cmd, analysis, progress)
+        if (analysis / "run.json").exists():
+            raise Problem("Analýza už má run.json. Použij Pokračovat nebo nastav jinou výstupní složku.")
+        existing(data, "dir", "Složka světelných křivek")
+        if analysis == data or data.is_relative_to(analysis):
+            raise Problem("Zvol samostatnou výstupní složku analýzy.")
+        script = ls_script(p)
+        modes = sequence(o, "modes", {"pm", "fm", "track"})
+        if not modes:
+            raise Problem("Zaškrtni alespoň jeden režim analýzy.")
+        cmd = ["--root", str(data), "--out", str(analysis), "--mode", *modes, "--plot-level",
+               enum(o, "plot_level", {"summary", "all"}, "summary"),
+               "--workers", str(int_value(o, "workers", 1, 32, 1)),
+               "--nfreq", str(int_value(o, "nfreq", 1, 40, 5))]
+        cmd += ["--results-in-tic" if flag(o, "in_tic") and not selected else "--no-results-in-tic"]
+        if selected:
+            cmd += ["--tic-list", str(target_file)]
+        if script.endswith("_kompaktni.py"):
+            cmd.append("--no-spectrum-cache")
+            cmd += ["--nyquist", enum(o, "nyquist", {"off", "check", "resolve"}, "check")]
+            fmax = float_value(o, "nyquist_fmax", 1, 5000)
+            if fmax is not None:
+                cmd += ["--nyquist-fmax", str(fmax)]
+        cadences = sequence(o, "cadences", CADENCES)
+        if cadences:
+            cmd += ["--cadences", *cadences]
+        for key in ("group_limit", "limit"):
+            value = int_value(o, key, 0, 100000)
+            if value is not None:
+                cmd += ["--" + key.replace("_", "-"), str(value)]
+        if kind == "analysis_list":
+            cmd.append("--list-only")
+        return Command(script, cmd, analysis, () if kind == "analysis_list" else ("PRUBEH.txt",))
+    if kind == "review":
+        existing(pm, "dir", "Kořen PM podkladů")
+        style = enum(o, "style", {"manual", "auto"}, "manual")
+        scope = enum(o, "scope", {"regular", "extend", "cadences", "union"}, "regular")
+        if style == "auto" and scope != "regular":
+            raise Problem("Pro uložené sjednocení použij režim Ruční revize.")
+        if (review / "sjednoceni.json").is_file() and scope == "regular":
+            raise Problem("Tady už je sjednocená revize. Zvol Navázat na sjednocení, aby se použila stávající rozhodnutí.")
+        cmd = [url, style, str(target_file or "-"), "--root", str(pm), "--out", str(review), "--port", "0", "--no-open"]
+        if scope in {"extend", "cadences"}:
+            existing(review / "revize.sqlite3", "file", "Uložená databáze revize")
+            cmd.append("--doplnit-kandidaty" if scope == "extend" else "--doplnit-kadence")
+        if scope == "union":
+            sources = o.get("lists") or ""
+            if not isinstance(sources, str) or not sources.strip():
+                raise Problem("Zadej cesty k CSV nebo složce se seznamy.")
+            paths = [path_value(v.strip(), "zdrojový seznam") for v in sources.splitlines() if v.strip()]
+            if len(paths) > 30 or not all(x.is_dir() or (x.is_file() and x.suffix.lower() == ".csv") for x in paths):
+                raise Problem("Zkontroluj zadané seznamy nebo jejich složku.")
+            cmd += ["--seznamy", *(str(x) for x in paths)]
+        return Command("review_worker.py", cmd, review, role="review")
+    if kind in {"fit", "fit_list", "demo"}:
+        out = path_value(o.get("out") or (str(pm / "orbitalni_fity_demo") if kind == "demo" else str(orbit)), "výstup fitu")
+        if out in (data, analysis, pm, review) or pm.is_relative_to(out) or out.is_relative_to(review):
+            raise Problem("Pro orbitální fity vyber samostatnou výstupní složku.")
+        script = ("fittovani_orbit_puvodni.py" if p["orbit_engine"] == "legacy" and kind != "demo" and not flag(o, "active")
+                  else "fittovani_orbit_kompaktni.py")
+        cmd = ["--root", str(pm), "--out", str(out)]
+        if kind == "demo":
+            if out == orbit or ((out / "souhrn_orbit.csv").is_file() and out.name != "orbitalni_fity_demo"):
+                raise Problem("Simulaci spusť v oddělené složce orbitalni_fity_demo.")
+            return Command(script, cmd + ["--demo"], out, ("PRUBEH_ORBITY.txt",))
+        existing(pm, "dir", "Kořen PM podkladů")
+        src = enum(o, "source", {"selection", "single"}, "selection")
+        cadences = sequence(o, "cadences", CADENCES)
+        joint = flag(o, "joint")
+        actual_tics = set()
+        if src == "selection":
+            path = existing(candidate_path(p) if not flag(o, "active") else review / "kandidati_pro_fit.csv", "file", "Seznam kandidátů")
+            if selected:
+                path = filter_candidates(path, set(selected), target_file.parent)
+            with path.open(newline="", encoding="utf-8-sig") as stream:
+                reader = csv.DictReader(stream)
+                if "tic" not in (reader.fieldnames or []):
+                    raise Problem(f"Chybí sloupec tic: {path}")
+                actual_tics = {str(r["tic"]).strip().upper().removeprefix("TIC_").removeprefix("TIC ").lstrip("0") for r in reader if r.get("tic")}
+                if not actual_tics:
+                    raise Problem(f"Seznam nemá žádné kandidáty: {path}")
+            cmd += ["--candidates", str(path)]
+        else:
+            tic = str(o.get("tic", "")).strip().upper().removeprefix("TIC_")
+            if not re.fullmatch(r"\d{1,15}", tic) or int(tic) <= 0:
+                raise Problem("Zadej číselné TIC pro kontrolní fit.")
+            if selected and str(int(tic)) not in selected:
+                raise Problem("Toto TIC není v aktivním výběru cílů.")
+            actual_tics = {str(int(tic))}
+            cmd += ["--tic", tic]
+            modes = str(o.get("fit_modes") or "").upper()
+            modes = [x for x in re.split(r"[\s,;]+", modes.strip()) if x]
+            if any(not re.fullmatch(r"F[1-9]\d*", x) for x in modes) or len(modes) != len(set(modes)):
+                raise Problem("Uveď různé módy ve tvaru F1 F3 F4.")
+            if modes and joint:
+                raise Problem("Při společném fitu vyber módy zvlášť pro každou kadenci v ruční revizi.")
+            if modes:
+                cmd += ["--modes", *modes]
+        if cadences:
+            cmd += ["--cadences", *cadences]
+        if joint:
+            cmd.append("--joint-cadences")
+        if kind == "fit" and (src == "single" or cadences or selected) and out == orbit:
+            raise Problem("Pro kontrolní podvýběr zvol jiný výstup, ať hlavní souhrn zůstane celý.")
+        if flag(o, "no_drift"):
+            cmd.append("--no-drift")
+        if flag(o, "diagonal"):
+            cmd += ["--covariance", "diagonal"]
+        nums = {k: float_value(o, k, .0001, 1e6) for k in ("period_min", "period_max", "period_guess", "primary_mass")}
+        if nums["primary_mass"] is not None and len(actual_tics) != 1:
+            raise Problem("Hmotnost pulsující složky zadej jen pro jeden objekt.")
+        if nums["period_min"] is not None and nums["period_max"] is not None and nums["period_min"] >= nums["period_max"]:
+            raise Problem("Minimum periody musí být menší než maximum.")
+        for k, v in nums.items():
+            if v is not None:
+                cmd += ["--" + k.replace("_", "-"), str(v)]
+        if kind == "fit_list":
+            cmd.append("--list")
+        return Command(script, cmd, out, () if kind == "fit_list" else ("PRUBEH_ORBITY.txt",))
+    if kind in {"gallery_export", "catalog"}:
+        out_fit = normalized_fit_dir(p, o)
+        existing(out_fit, "dir", "Výstupní složka orbit")
+        if kind == "gallery_export":
+            cmd = ["--root", str(out_fit), "--no-open"]
+            if selected and out_fit.name != "orbitalni_fity_demo":
+                cmd += ["--tic-list", str(target_file), "--out", str(out_fit / ("prehled_orbit_vyber_" + target_file.stem[:14] + ".html"))]
+            return Command("prohlizet_orbity.py", cmd, out_fit)
+        existing(out_fit / "souhrn_orbit.csv", "file", "Souhrn orbit")
+        lim = int_value(o, "catalog_limit", 1, 100000)
+        out = out_fit / ("vlastnosti_kandidatu_zkouska.csv" if lim or selected else "vlastnosti_kandidatu.csv")
+        cmd = ["--root", str(out_fit), "--out", str(out)]
+        if selected:
+            cmd += ["--tic-list", str(target_file)]
+        for field, opt in [("gaia", "--gaia"), ("tic_mass", "--hmotnost-z-tic")]:
+            if flag(o, field):
+                cmd.append(opt)
+        if o.get("masses"):
+            masses = existing(path_value(o["masses"], "vlastní hmotnosti"), "file", "Tabulka hmotností")
+            cmd += ["--hmotnosti", str(masses)]
+        if lim:
+            cmd += ["--limit", str(lim)]
+        return Command("vlastnosti_kandidatu.py", cmd, out_fit)
+    if kind in {"legacy_triage", "legacy_gallery"}:
+        existing(pm, "dir", "Kořen PM podkladů")
+        out = pm / ("trideni_vysledku" if kind == "legacy_triage" else "PM_grafy_export")
+        if selected:
+            out = effective_analysis(p) / ("trideni_vysledku" if kind == "legacy_triage" else "PM_grafy_export")
+        cmd = ["--root", str(pm), "--out", str(out)]
+        if selected:
+            cmd += ["--tic-list", str(target_file)]
+        return Command("tess_trideni.py" if kind == "legacy_triage" else "sesbirat_pm_grafy.py", cmd, out)
+    raise Problem("Neznámý krok.")
+
+
+def filter_candidates(path, selected, state):
+    raw = limited(path)
+    try:
+        reader = csv.DictReader(raw.decode("utf-8-sig").splitlines(keepends=True))
+        fields = reader.fieldnames or []
+        if "tic" not in fields:
+            raise Problem("V seznamu kandidátů chybí sloupec tic.")
+        rows = [r for r in reader if chosen_tic(r.get("tic", ""), selected)]
+        if not rows:
+            raise Problem("Pro aktuální výběr TIC zatím v CSV není schválená kadence.")
+        text = io.StringIO(newline="")
+        writer = csv.DictWriter(text, fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+        content = text.getvalue()
+        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()[:24]
+        permanent = state / ("kandidati_" + content_hash + ".csv")
+        if permanent.is_file():
+            return permanent
+        with tempfile.NamedTemporaryFile(dir=state, mode="w", encoding="utf-8", newline="", delete=False) as out:
+            temp = Path(out.name)
+            try:
+                out.write(content)
+                out.flush()
+                temp.replace(permanent)
+            finally:
+                temp.unlink(missing_ok=True)
+        return permanent
+    except (UnicodeError, csv.Error) as exc:
+        raise Problem(f"Nepodařilo se načíst seznam kandidátů: {exc}") from exc
+
+
+def limited(path, cap=CAP):
+    try:
+        if not path.is_file():
+            raise Problem(f"Soubor zatím není k dispozici: {path.name}", 404)
+        with path.open("rb") as src:
+            buf = src.read(cap + 1)
+    except OSError as exc:
+        raise Problem(f"Nelze otevřít {path.name}: {exc}") from exc
+    if len(buf) > cap:
+        raise Problem(f"{path.name} je příliš velký pro náhled.", 413)
+    return buf
+
+
+class Job:
+    def __init__(self, project, kind, cmd, python):
+        self.id = secrets.token_hex(7)
+        self.project, self.kind, self.cmd = project, kind, cmd
+        self.argv = cmd.argv(python)
+        self.started, self.ended = time.time(), None
+        self.lines = deque(maxlen=400)
+        self.lock = threading.RLock()
+        self.address, self.code, self.stopping = "", None, False
+        self.seq = 0
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        env["MPLBACKEND"] = "Agg"
+        # UTF-8 režim: stejné kódování souborů i výpisů na Linuxu i v české Windows (cp1250).
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        self.stop_file = Path(tempfile.gettempdir()) / f"tess_studio_stop_{os.getpid()}_{self.id}"
+        self.stop_file.unlink(missing_ok=True)
+        env[portable.STOP_ENV] = str(self.stop_file)
+        self.process = subprocess.Popen(
+            self.argv, cwd=BASE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, env=env, encoding="utf-8", errors="replace", **portable.popen_options(),
+        )
+        self.thread = threading.Thread(target=self.watcher, daemon=True)
+        self.thread.start()
+
+    def watcher(self):
+        try:
+            with self.process.stdout as out:
+                for line in out:
+                    line = line.rstrip()[:4200]
+                    with self.lock:
+                        self.seq += 1
+                        self.lines.append(line)
+                        if self.cmd.role == "review":
+                            match = re.match(r"^Otevři (http://127\.0\.0\.1:[1-9]\d{0,4})/", line)
+                            if match:
+                                self.address = match[1] + "/"
+        finally:
+            code = self.process.wait()
+            self.stop_file.unlink(missing_ok=True)
+            with self.lock:
+                self.code, self.ended = code, time.time()
+
+    def active(self):
+        return self.process.poll() is None
+
+    def stop(self, grace=60):
+        with self.lock:
+            if self.active() and not self.stopping:
+                self.stopping = True
+                portable.interrupt(self.process, self.stop_file)
+                # Pokud úloha neodpoví (např. čeká na síť), po čase ji ukončíme natvrdo.
+                timer = threading.Timer(grace, lambda: self.active() and portable.terminate(self.process))
+                timer.daemon = True
+                timer.start()
+
+    def view(self, after=None):
+        with self.lock:
+            code = self.code
+            status = (("stopping" if self.stopping else "running") if code is None
+                      else "stopped" if self.stopping or code in (-2, 130)
+                      else "done" if code == 0 else "attention" if code == 1 and self.kind in
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage"}
+                      else "error")
+            logs = list(self.lines)
+            if after is not None:
+                logs = logs[-min(len(logs), max(1, self.seq - after)):] if after < self.seq else []
+            info = dict(id=self.id, role=self.cmd.role, project=self.project, kind=self.kind, title=ACTIONS[self.kind],
+                        command=(subprocess.list2cmdline(self.argv) if portable.WINDOWS else shlex.join(self.argv)), status=status, code=code, seq=self.seq, address=self.address,
+                        started=self.started, age=round((self.ended or time.time()) - self.started),
+                        output=str(self.cmd.output or ""), log=logs)
+            if self.cmd.role == "review" and code is not None:
+                info["address"] = ""
+        if self.cmd.output and self.cmd.progress:
+            for file in self.cmd.progress:
+                path = self.cmd.output / file
+                try:
+                    if path.stat().st_mtime >= self.started - .5:
+                        with path.open(encoding="utf-8", errors="replace") as report:
+                            info["progress"] = report.read(6500)
+                        break
+                except OSError:
+                    pass
+        return info
+
+
+class Jobs:
+    def __init__(self, python):
+        self.python = python
+        self.lock = threading.RLock()
+        self.jobs = []
+
+    def start(self, pid, kind, cmd):
+        with self.lock:
+            for j in self.jobs:
+                if j.cmd.role == cmd.role and j.active():
+                    if cmd.role == "review" and pid == j.project and j.argv == cmd.argv(self.python):
+                        return j
+                    raise Problem("Už běží jedna revize. Nejdřív ji zastav." if cmd.role == "review"
+                                  else "Už běží jedna výpočetní úloha. Počkej nebo ji zastav.", 409)
+            job = Job(pid, kind, cmd, self.python)
+            self.jobs = [job] + [j for i, j in enumerate(self.jobs) if i < 19 or j.active()]
+            return job
+
+    def get(self, jid):
+        with self.lock:
+            for job in self.jobs:
+                if job.id == jid:
+                    return job
+        raise Problem("Běh už není k dispozici.", 404)
+
+    def summaries(self, pid):
+        with self.lock:
+            return [j.view(j.seq) | {"log": []} for j in self.jobs if j.project == pid or j.active()]
+
+    def close(self):
+        with self.lock:
+            active = [j for j in self.jobs if j.active()]
+        for job in active:
+            job.stop()
+        deadline = time.monotonic() + 6
+        for job in active:
+            try:
+                job.process.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                portable.terminate(job.process)
+        for job in active:
+            try:
+                job.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                portable.terminate(job.process, force=True)
+
+
+ANALYSIS_FILES = {
+    "nyquist": "nyquist.json",
+    "pm_plot": "graphs/pm_evolution.png", "track_plot": "graphs/track_evolution.png",
+    "fm_plot": "graphs/fm.png", "reference_plot": "graphs/reference.png",
+    "pm": "pm.csv", "track": "track.csv", "fm": "fm.csv",
+}
+
+
+def analysis_index(root, selected):
+    if selected:
+        stars = [root / ("TIC_" + tic) for tic in sorted(selected, key=int)]
+    else:
+        stars = sorted(root.glob("TIC_*"))
+    groups = {}
+    for star in stars:
+        if not re.fullmatch(r"TIC_[0-9]+", star.name) or not star.is_dir():
+            continue
+        for parent in (star, star / "tess_ls_results"):
+            if not parent.is_dir():
+                continue
+            for cad in sorted(parent.iterdir()):
+                if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:min|s|sec)", cad.name, re.I) or not cad.is_dir():
+                    continue
+                files = [key for key, name in ANALYSIS_FILES.items() if (cad / name).is_file()]
+                if files:
+                    group = f"{star.name}/{cad.name}"
+                    groups[group] = dict(id=group, tic=star.name, cadence=cad.name, files=files)
+    return list(groups.values())
+
+
+def gallery(root, targets=()):
+    existing(root, "dir", "Složka orbit")
+    d = orbit_gallery.collect(root, root / "prehled_orbit.html")
+    if targets:
+        ids = set(targets)
+        d["items"] = [row for row in d["items"] if chosen_tic(row["tic"], ids)]
+    for row in d["items"]:
+        row["image"] = bool(row.get("image"))
+        row["links"] = [filename for filename in sorted(FIT_FILES)
+                        if row["id"].startswith(("TIC_", "DEMO/")) and (root / row["id"] / filename).is_file()]
+    d["global_links"] = list(d["global_links"])
+    return d
+
+
+def artifact(root, data):
+    fid, name = data.get("fit"), data.get("file")
+    if not isinstance(fid, str) or not re.fullmatch(r"(?:TIC_[0-9]+|DEMO)/[0-9a-zA-Z_.-]+/fit_[a-zA-Z0-9_-]+", fid):
+        raise Problem("Neplatný identifikátor fitu.")
+    if not isinstance(name, str) or name not in FIT_FILES:
+        raise Problem("Neznámý typ souboru.")
+    path = (root / fid / name).resolve()
+    if not path.is_relative_to(root):
+        raise Problem("Výsledek není ve zvolené složce.", 403)
+    return path
+
+
+def file_picker(start, kind):
+    home = Path.home()
+    p = path_value(start or str(home), "procházená cesta")
+    while not p.is_dir() and p.parent != p:
+        p = p.parent
+    files, dirs = [], []
+    try:
+        for x in sorted(p.iterdir(), key=lambda y: y.name.casefold()):
+            if x.name.startswith("."):
+                continue
+            try:
+                if x.is_dir():
+                    dirs.append(x.name)
+                elif kind == "file" and x.is_file() and x.suffix.lower() in {".txt", ".csv", ".dat", ".json"}:
+                    files.append(x.name)
+            except OSError:
+                continue
+    except OSError as exc:
+        raise Problem(f"Složku nelze otevřít: {exc}") from exc
+    return dict(path=str(p), parent=str(p.parent), home=str(home), drives=portable.drives(),
+                sep=os.sep, entries=([{"name": n, "dir": True} for n in dirs[:500]]
+                 + [{"name": n, "dir": False} for n in files[:500]]), clipped=len(dirs) > 500 or len(files) > 500)
+
+
+class StudioServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, projects, jobs):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.origin = f"http://127.0.0.1:{self.server_port}"
+        self.token = secrets.token_urlsafe(34)
+        self.projects, self.jobs = projects, jobs
+        self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def send(self, code, body, mime, filename=None):
+        self.send_response(code)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if mime.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                             "img-src 'self' blob: data:; frame-src http://127.0.0.1:*; frame-ancestors 'none'; "
+                             "base-uri 'none'; form-action 'none'")
+        if filename:
+            safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", filename)
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def obj(self, body, status=200):
+        self.send(status, json.dumps(body, ensure_ascii=False, allow_nan=False).encode(), "application/json; charset=utf-8")
+
+    def read_body(self):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if not 0 < size <= 1200000 or self.headers.get_content_type() != "application/json":
+            raise Problem("Očekávám krátký JSON.", 415)
+        d = json.loads(self.rfile.read(size))
+        if not isinstance(d, dict):
+            raise Problem("Neplatná data.")
+        return d
+
+    def route(self, method):
+        server = self.server
+        if self.headers.get("Host") != f"127.0.0.1:{server.server_port}":
+            raise Problem("Otevři přesnou místní adresu vypsanou v terminálu.", 403)
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise Problem("Použij přímo místní stránku aplikace.", 403)
+        url = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        route = url.path
+        if method == "GET" and route == "/":
+            return self.send(200, server.html, "text/html; charset=utf-8")
+        if method == "GET" and route in {"/studio.js", "/studio.css", "/favicon.svg"}:
+            mime = {"/studio.js": "application/javascript; charset=utf-8", "/studio.css": "text/css; charset=utf-8",
+                    "/favicon.svg": "image/svg+xml"}[route]
+            return self.send(200, (WEB / route[1:]).read_bytes(), mime)
+        if not secrets.compare_digest(self.headers.get("X-Tess-Session", ""), server.token):
+            raise Problem("Neplatná relace. Obnov stránku.", 403)
+        if method == "POST":
+            if self.headers.get("Origin") != server.origin:
+                raise Problem("Neplatný původ požadavku.", 403)
+            body = self.read_body()
+            if route == "/api/projects":
+                return self.obj({"id": server.projects.save(body), "projects": server.projects.list()})
+            if route == "/api/projects/quick":
+                return self.obj({"id": server.projects.quick(body), "projects": server.projects.list()})
+            if route == "/api/quit":
+                if any(j["status"] in {"running", "stopping"} and j["role"] != "review"
+                       for j in server.jobs.summaries(None)) and body.get("force") is not True:
+                    raise Problem("Běží výpočetní úloha. Zastav ji, nebo potvrď ukončení.", 409)
+                threading.Thread(target=server.shutdown, daemon=True).start()
+                return self.obj({"ok": True})
+            if route == "/api/targets":
+                mode = enum(body, "mode", {"single", "txt", "all"}, "single")
+                if any(j["project"] == body.get("id") and j["role"] == "review" and j["status"] in {"running", "stopping"}
+                       for j in server.jobs.summaries(body.get("id"))):
+                    raise Problem("Nejdřív zavři běžící ruční revizi na její kartě.", 409)
+                return self.obj({"targets": server.projects.select(body.get("id"), mode, body.get("text"))})
+            if route == "/api/start":
+                kind, pid, options = body.get("kind"), body.get("id"), body.get("options", {})
+                if not isinstance(kind, str) or kind not in ACTIONS or not isinstance(options, dict):
+                    raise Problem("Neplatný krok aplikace.")
+                profile = server.projects.get(pid)
+                ids = profile.get("targets") or []
+                tfile = server.projects.target_list(pid, ids)
+                single_fit = kind == "fit" and options.get("source") == "single"
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog"}
+                        and not ids and not single_fit and not flag(options, "all_confirmed")):
+                    raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
+                cmd = build(profile, kind, options, server.origin, tfile)
+                return self.obj(server.jobs.start(pid, kind, cmd).view(), 201)
+            if route == "/api/stop":
+                job = server.jobs.get(body.get("job"))
+                job.stop()
+                return self.obj(job.view())
+            raise Problem("Neznámý požadavek.", 404)
+        if route == "/api/projects":
+            return self.obj(server.projects.list())
+        if route == "/api/picker":
+            return self.obj(file_picker(q.get("path"), q.get("kind")))
+        if route == "/api/job":
+            return self.obj(server.jobs.get(q.get("job")).view())
+        pid = q.get("id")
+        p = server.projects.get(pid)
+        if route == "/api/state":
+            return self.obj(state_for(p))
+        if route == "/api/jobs":
+            return self.obj(server.jobs.summaries(pid))
+        if route in {"/api/table", "/api/table-file"}:
+            key = q.get("key")
+            path = tables(p).get(key)
+            if key == "candidates" and q.get("active") == "1":
+                path = effective_analysis(p) / "PM_grafy/revize/kandidati_pro_fit.csv"
+            if key in {"orbits", "errors", "catalog", "catalog_test"} and q.get("directory"):
+                root = normalized_fit_dir(p, q)
+                path = root / {"orbits": "souhrn_orbit.csv", "errors": "chyby.csv", "catalog": "vlastnosti_kandidatu.csv",
+                               "catalog_test": "vlastnosti_kandidatu_zkouska.csv"}[key]
+            if not path:
+                raise Problem("Neznámý typ přehledu.", 404)
+            existing(path, "file", "Tabulka")
+            if route == "/api/table-file":
+                return self.send(200, limited(path), "text/csv; charset=utf-8", filename=path.name)
+            return self.obj(read_csv(path, q.get("q", ""), targets=p.get("targets") or ()))
+        if route in {"/api/analysis-index", "/api/analysis-file"}:
+            scoped = q.get("source") == "scoped"
+            root = effective_analysis(p) if scoped else Path(p["pm"])
+            existing(root, "dir", "Složka výsledků analýzy")
+            ids = set(p.get("targets") or ())
+            if route == "/api/analysis-index":
+                return self.obj(analysis_index(root, ids))
+            pair = q.get("group", "")
+            match = re.fullmatch(r"(TIC_[0-9]+)/([0-9]+(?:\.[0-9]+)?(?:min|s|sec))", pair, re.I)
+            name = q.get("file")
+            if not match or name not in ANALYSIS_FILES or (ids and not chosen_tic(match[1], ids)):
+                raise Problem("Neplatný výsledek analýzy.")
+            star, cad = match.groups()
+            possibles = [root / star / loc / cad for loc in ("tess_ls_results", "")]
+            folder = next((f for f in possibles if (f / ANALYSIS_FILES[name]).is_file()), None)
+            if folder is None:
+                raise Problem("Soubor výsledků nebyl nalezen.", 404)
+            path = (folder / ANALYSIS_FILES[name]).resolve()
+            if not path.is_relative_to(root.resolve()):
+                raise Problem("Soubor je mimo složku výsledků.", 403)
+            mime = {".png": "image/png", ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/csv; charset=utf-8")
+            return self.send(200, limited(path, 32 * 1024 * 1024), mime, None if path.suffix in {".png", ".json"} else path.name)
+        if route == "/api/gallery":
+            root = normalized_fit_dir(p, q)
+            return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
+        if route == "/api/artifact":
+            path = artifact(normalized_fit_dir(p, q), q)
+            suffix = path.suffix
+            mime = {".png": "image/png", ".json": "application/json; charset=utf-8",
+                    ".csv": "text/csv; charset=utf-8"}.get(suffix, "text/plain; charset=utf-8")
+            blob = limited(path, 32 * 1024 * 1024 if suffix == ".png" else CAP)
+            self.send(200, blob, mime, filename=path.name if q.get("download") == "1" else None)
+            return
+        raise Problem("Stránka nebyla nalezena.", 404)
+
+    def call(self, method):
+        try:
+            self.route(method)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (Problem, ValueError, UnicodeError, OSError, KeyError, TypeError, csv.Error) as exc:
+            status = exc.status if isinstance(exc, Problem) else 400
+            try:
+                self.obj({"error": str(exc)}, status)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+
+    def do_GET(self):
+        self.call("GET")
+
+    def do_POST(self):
+        self.call("POST")
+
+
+class AlreadyRunning(Exception):
+    pass
+
+
+@contextmanager
+def studio_lock(state):
+    try:
+        context = portable.exclusive_lock(state / ".studio.lock")
+        context.__enter__()
+    except BlockingIOError:
+        raise AlreadyRunning() from None
+    try:
+        yield
+    finally:
+        context.__exit__(None, None, None)
+
+
+def running_address(state):
+    """Adresa už běžící instance (pro opakované spuštění z nabídky Start)."""
+    try:
+        info = json.loads((state / "server.json").read_text(encoding="utf-8"))
+        address = info.get("address", "")
+        return address if re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d{0,4}/", address) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def serve(a, state):
+    projects = Projects(state, a.disk.expanduser().resolve() if a.disk else None)
+    jobs = Jobs(portable.engine_python())
+    try:
+        server = StudioServer(a.port if a.port is not None else 8765, projects, jobs)
+    except OSError as exc:
+        if a.port is not None or exc.errno != errno.EADDRINUSE:
+            raise
+        server = StudioServer(0, projects, jobs)
+    with server:
+        address = server.origin + "/"
+        try:
+            atomic_json(state / "server.json", {"address": address, "pid": os.getpid()})
+        except OSError:
+            pass
+        print(f"TESS Studio: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
+        if not a.no_open:
+            launch = threading.Timer(.3, lambda: webbrowser.open(address))
+            launch.daemon = True
+            launch.start()
+
+        def shutdown_signal(*_):
+            raise KeyboardInterrupt
+
+        if hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, shutdown_signal)
+        try:
+            server.serve_forever(poll_interval=.3)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            print("\nUkončuji TESS Studio.", flush=True)
+            jobs.close()
+            (state / "server.json").unlink(missing_ok=True)
+
+
+def cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
+    p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")
+    p.add_argument("--state-dir", type=Path, help="Kam ukládat nastavení projektů")
+    p.add_argument("--disk", type=Path, default=None,
+                   help="Základ pro předvolby JIH a SEVER (výchozí: původní disk, pokud je připojený)")
+    a = p.parse_args()
+    if sys.version_info < (3, 10):
+        p.error("Použij Python 3.10 nebo novější.")
+    if a.port is not None and not 0 <= a.port <= 65535:
+        p.error("Port musí být 0 až 65535.")
+    state = a.state_dir or portable.config_dir()
+    state = state.expanduser().resolve()
+    try:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with studio_lock(state):
+            serve(a, state)
+    except AlreadyRunning:
+        address = running_address(state)
+        if address and not a.no_open:
+            webbrowser.open(address)
+            print(f"TESS Studio už běží: {address}", flush=True)
+            return
+        p.exit(2, "Chyba: TESS Studio už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
+    except (OSError, Problem) as exc:
+        p.exit(2, f"Chyba: {exc}\n")
+
+
+if __name__ == "__main__":
+    cli()

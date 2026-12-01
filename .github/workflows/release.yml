@@ -1,0 +1,102 @@
+# Tests, builds the Windows installer and the Linux AppImage, and publishes them.
+#
+# • Every push: builds both; download them from the Actions tab (artifacts).
+# • Push a tag like v1.0.0: also creates a GitHub Release with the files attached,
+#   so anyone can download them from the repository's "Releases" page.
+name: Build and release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TESS_STUDIO_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.0.0-dev' }}
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install -r requirements.txt
+      - run: python -X utf8 tests/check_preparation.py
+      - run: python -X utf8 tests/check_server.py
+      - run: python -X utf8 tests/check_kepler.py
+      - if: runner.os == 'Linux'
+        run: node tests/check_frontend.cjs
+
+  windows:
+    name: Windows installer
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - name: Build bundle and installer
+        shell: pwsh
+        run: |
+          $env:TESS_STUDIO_VERSION = "$env:TESS_STUDIO_VERSION".TrimStart("v")
+          ./packaging/windows/build.ps1 -Installer
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path build/app/* -DestinationPath build/TESS_Studio_Windows_portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            build/TESS_Studio_Setup.exe
+            build/TESS_Studio_Windows_portable.zip
+
+  linux:
+    name: Linux AppImage
+    needs: tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build AppImage and tarball
+        run: |
+          export TESS_STUDIO_VERSION="${TESS_STUDIO_VERSION#v}"
+          ./packaging/linux/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            build/TESS_Studio-x86_64.AppImage
+            build/TESS_Studio-linux-x86_64.tar.gz
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: TESS Studio ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ## Stažení
+            **Windows:** `TESS_Studio_Setup.exe` – spusť a nainstaluj (bez práv správce). Při upozornění SmartScreen zvol *Další informace → Přesto spustit*.
+            **Linux:** `TESS_Studio-x86_64.AppImage` – stáhni, povol spouštění (vlastnosti souboru, nebo `chmod +x`) a spusť dvojklikem. Při prvním spuštění se přidá do nabídky aplikací.
+            Pokud AppImage nejde spustit (chybí FUSE), použij `TESS_Studio-linux-x86_64.tar.gz`: rozbal a spusť `./tess-studio/install.sh`.
+            Přenosná verze pro Windows bez instalace: `TESS_Studio_Windows_portable.zip`.
+          files: dist/*

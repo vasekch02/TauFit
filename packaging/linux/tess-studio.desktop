@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TESS Studio
+Comment=Pulsace δ Scuti a orbity dvojhvězd z TESS a Kepleru
+Exec=AppRun
+Icon=tess-studio
+Terminal=false
+Categories=Science;Astronomy;Education;

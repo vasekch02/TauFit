@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="tess-session" content="__TESS_SESSION__">
+  <title>TESS Studio</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="navpane">
+      <div class="brand"><img src="/favicon.svg" alt=""><div><strong>TESS Studio</strong><small>Pulsace a binární pohyb</small></div></div>
+      <label class="project-control">Datový projekt<select id="project" aria-label="Datový projekt"></select></label>
+      <nav aria-label="Kroky zpracování">
+        <button data-view="targets" aria-current="page"><span>01</span> Cíle a data</button>
+        <button data-view="analysis"><span>02</span> Analýza pulsací</button>
+        <button data-view="review"><span>03</span> Ruční revize</button>
+        <button data-view="fit"><span>04</span> Orbitální fit</button>
+        <button data-view="results"><span>05</span> Výsledky</button>
+      </nav>
+      <button id="settingsOpen" class="nav-setting">Nastavení projektu</button>
+      <div class="navfoot"><span class="live-dot"></span> Místní aplikace <button id="quitStudio" class="tiny outline">Ukončit</button></div>
+    </aside>
+    <main>
+      <header class="topbar"><div id="breadcrumbs">Pracovní prostor / Cíle a data</div><div class="row"><span id="scope" class="pill">Vyber cíle</span><button id="activityToggle" class="tiny outline" aria-expanded="false">Průběh úloh</button></div></header>
+      <div id="alert" role="status" hidden></div>
+
+      <section id="view-targets" class="view">
+        <div class="intro"><span class="eyebrow">01 / Vstup</span><h1>Cíle a data</h1><p>Zadej jednu hvězdu nebo načti seznam. Výběr se použije v analýze, revizi i orbitálním fitu.</p></div>
+        <div class="layout">
+          <section class="card hero">
+            <h2>Vyber hvězdy</h2>
+            <div class="switch" aria-label="Zdroj výběru"><button id="typeSingle" aria-pressed="true">Jedno TIC</button><button id="typeTxt" aria-pressed="false">Seznam z TXT</button></div>
+            <div id="singleBox" class="group">
+              <label>Číslo TIC nebo KIC <input id="singleTic" type="text" placeholder="např. 260353074 nebo KIC 9651065" autocomplete="off"></label>
+            </div>
+            <div id="txtBox" class="group" hidden>
+              <label class="filecontrol">Načíst soubor TXT<input id="txtFile" type="file" accept=".txt,text/plain"></label>
+              <label>Obsah seznamu <textarea id="txtText" rows="6" placeholder="260353074&#10;TIC 279613634&#10;KIC 9651065"></textarea></label>
+              <p class="muted fine">Jedna hvězda na řádek. Hvězdy z Kepleru zadej jako „KIC 1234567“ – převedou se na TIC, aby data z TESS i Kepleru byla ve stejné složce. Prázdné řádky, komentáře za # a duplicity se přeskočí.</p>
+            </div>
+            <div class="row"><button id="applyTargets" class="primary">Použít tento výběr</button><button id="allTargets" class="text-btn">Celý existující projekt</button></div>
+            <div id="selectionInfo" class="notice"></div>
+          </section>
+          <section class="card overview">
+            <h2>Aktuální projekt</h2>
+            <div class="group"><div><span class="eyebrow">Složka dat</span><div id="dataPath" class="path">—</div></div><div><span class="eyebrow">Složka analýzy</span><div id="analysisPath" class="path">—</div></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
+            <button id="editProject" class="outline tiny">Změnit cesty</button>
+          </section>
+        </div>
+        <section class="card">
+          <div class="line"><div><h2>Stažení a segmentace (TESS a Kepler)</h2><p class="muted">Použij jen pro nová data nebo pokud chceš doplnit sektory. U existujících dat přejdi přímo na analýzu či revizi.</p></div></div>
+          <div class="fields">
+            <label>Družice<select id="mission"><option value="tess">TESS</option><option value="kepler">Kepler</option><option value="both">TESS i Kepler (stejná hvězda)</option></select></label>
+            <label>Kadence Kepleru<select id="keplerCadence"><option value="lc">Long cadence · 29,4 min</option><option value="sc">Short cadence · 58,8 s</option><option value="both">Obě (odděleně)</option></select></label>
+            <label>Kadence TESS<select id="downloadCadence"><option value="all">2 min, 200 s a 10 min (odděleně)</option><option value="2min">2 min</option><option value="200s">200 s</option><option value="10min">10 min</option><option value="both">2 min a 10 min</option><option value="auto">Automatický výběr podle sektorů</option></select></label>
+            <label>Formát segmentů<select id="downloadFormat"><option value="compact">Úsporný · index segmentů</option><option value="legacy">Původní · soubory v s_chybami</option></select></label>
+            <label>Omezit na prvních N TIC<input id="downloadLimit" type="number" step="1" min="1" placeholder="všechna z výběru"></label>
+          </div>
+          <details class="advanced"><summary>Délka segmentů</summary>
+            <p class="muted fine">Delší segment = přesnější fáze a lepší rozlišení blízkých módů. Kratší segment = jemnější vzorkování orbity (segment by měl být nejvýše ~10 % oběžné periody). Změna délky nevyžaduje nové stažení, segmenty se jen znovu rozdělí.</p>
+            <div class="fields"><label>Délku určit podle<select id="segmentBy"><option value="days">dnů – zvlášť pro každou družici</option><option value="points">počtu bodů v segmentu</option></select></label></div>
+            <div id="segDays">
+              <p class="eyebrow">TESS</p>
+              <div class="fields">
+                <label>Cílová délka [d]<input id="segmentDays" type="number" step="any" value="10"></label>
+                <label>Nejkratší segment [d]<input id="minDays" type="number" step="any" value="8"></label>
+                <label>Nejdelší segment [d]<input id="maxDays" type="number" step="any" value="14"></label>
+              </div>
+              <p class="eyebrow">Kepler long cadence (29,4 min)</p>
+              <div class="fields">
+                <label>Cílová délka [d]<input id="lcTarget" type="number" step="any" placeholder="jako TESS (10)"></label>
+                <label>Nejkratší [d]<input id="lcMin" type="number" step="any" placeholder="8"></label>
+                <label>Nejdelší [d]<input id="lcMax" type="number" step="any" placeholder="14"></label>
+              </div>
+              <p class="eyebrow">Kepler short cadence (58,8 s)</p>
+              <div class="fields">
+                <label>Cílová délka [d]<input id="scTarget" type="number" step="any" placeholder="např. 5"></label>
+                <label>Nejkratší [d]<input id="scMin" type="number" step="any" placeholder="4"></label>
+                <label>Nejdelší [d]<input id="scMax" type="number" step="any" placeholder="7"></label>
+              </div>
+            </div>
+            <div id="segPoints" hidden>
+              <div class="fields">
+                <label>Cílový počet bodů<input id="pointsTarget" type="number" step="1" min="50" value="7200"></label>
+                <label>Nejméně bodů<input id="pointsMin" type="number" step="1" min="50" value="5760"></label>
+                <label>Nejvíce bodů<input id="pointsMax" type="number" step="1" min="50" value="10080"></label>
+              </div>
+              <p id="pointsHint" class="muted fine"></p>
+            </div>
+            <div class="fields">
+              <label>Minimální pokrytí (0–1)<input id="coverage" type="number" step="any" value="0.9"></label>
+              <label>Mezera dělící blok [d]<input id="gapDays" type="number" step="any" value="0.5"></label>
+            </div>
+            <div class="row"><label class="check"><input id="refreshArchive" type="checkbox"> Ověřit i nové sektory u stažených TIC</label><label class="check"><input id="keepFits" type="checkbox"> Ponechat cache FITS (úsporný formát)</label></div>
+          </details>
+          <div class="row actions"><button data-run="inventory" class="outline">Ověřit dostupnost</button><button data-run="download" class="primary">Stáhnout a segmentovat</button><button data-table="data" class="text-btn">Přehled stažených dat</button><button data-table="inventory" class="text-btn">Výsledek dotazu</button></div>
+        </section>
+      </section>
+
+      <section id="view-analysis" class="view" hidden>
+        <div class="intro"><span class="eyebrow">02 / Výpočet</span><h1>Analýza pulsací</h1><p>Z existujících křivek získáš referenční frekvence a vývoj pulsací pro každou kadenci zvlášť.</p></div>
+        <section class="card">
+          <div class="line"><h2>Režimy analýzy</h2><span id="manifestBadge" class="pill">—</span></div>
+          <div id="studyPath" class="notice path"></div>
+          <div class="options">
+            <label><input id="modePm" type="checkbox" checked><strong>PM</strong><span>Časové zpoždění při pevných frekvencích</span></label>
+            <label><input id="modeFm" type="checkbox" checked><strong>FM</strong><span>Okolí frekvencí a orbitální multip­lety</span></label>
+            <label><input id="modeTrack" type="checkbox" checked><strong>TRACK</strong><span>Frekvence a amplitudy po segmentech</span></label>
+          </div>
+          <div class="fields">
+            <label>Počet referenčních módů<input id="nfreq" type="number" min="1" max="40" value="5"></label>
+            <label>Současné pracovní úlohy<input id="workers" type="number" min="1" max="32" value="1"></label>
+            <label>Rozsah grafů<select id="plotLevel"><option value="summary">Souhrnné grafy</option><option value="all">Včetně detailů segmentů</option></select></label>
+            <label>Nyquistova frekvence<select id="nyquistMode"><option value="check">Kontrolovat aliasy (jen zpráva)</option><option value="resolve">Kontrolovat a použít skutečné frekvence</option><option value="off">Nekontrolovat</option></select></label>
+            <label>Hledat skutečné frekvence do [d⁻¹]<input id="nyquistFmax" type="number" step="any" min="1" value="100"></label>
+          </div>
+          <p class="muted fine">Nad Nyquistovou frekvencí (Kepler long cadence ≈ 24,5 d⁻¹, TESS 10 min = 72 d⁻¹) se pulsace zobrazí jako zrcadlový alias. Jeho časová zpoždění mají opačné znaménko a jinou velikost, takže by zkreslila orbitu. Kontrola porovná alias se všemi jeho odrazy na celé křivce; díky barycentrické korekci času je skutečný pík nejsilnější. Nejednoznačné případy (krátké záznamy) jsou označeny k ruční kontrole.</p>
+          <details class="advanced"><summary>Omezit analýzu</summary><div class="row cadence" data-cadences="analysis">
+            <label class="check"><input type="checkbox" value="120"> 2 min</label><label class="check"><input type="checkbox" value="200"> 200 s</label><label class="check"><input type="checkbox" value="600"> 10 min</label><label class="check"><input type="checkbox" value="1765"> Kepler LC</label><label class="check"><input type="checkbox" value="59"> Kepler SC</label><span class="muted fine">Bez zaškrtnutí: všechny kadence.</span></div>
+            <div class="fields"><label>Prvních N dvojic TIC a kadence<input id="groupLimit" type="number" min="1" placeholder="bez limitu"></label><label>Prvních N segmentů v každé dvojici<input id="segmentLimit" type="number" min="1" placeholder="bez limitu"></label></div>
+            <label class="check"><input id="inTic" type="checkbox"> Uložit výsledky celého projektu přímo do složek TIC</label>
+          </details>
+          <div class="row actions"><button data-run="analysis_list" class="outline">Ověřit vstupy</button><button data-run="analysis_new" class="primary">Spustit analýzu</button><button data-run="analysis_resume" class="outline">Pokračovat z run.json</button></div>
+          <div class="row secondary"><button data-run="reference_plots" class="text-btn">Doplnit referenční grafy</button><button data-table="analysis" class="text-btn">Přehled zpracování</button><button id="openAnalysisOutputs" class="text-btn">Grafy a tabulky módů</button></div>
+          <p class="muted fine">Pokračování používá nastavení uloženého běhu. Dokončený výpočet PM ještě nepotvrzuje binaritu.</p>
+        </section>
+        <section id="analysisOutputs" class="card" hidden>
+          <div class="line"><h2>Grafy a tabulky módů</h2><button id="reloadAnalysisOutputs" class="outline tiny">Obnovit</button></div>
+          <div class="row wrap gap"><label>Zdroj výsledků<select id="analysisOutputSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label><label>Najít TIC<input id="scanQuery" type="search" placeholder="číslo TIC"></label><label>TIC a kadence<select id="analysisGroup"></select></label><div id="analysisFileActions" class="row wrap"></div></div>
+          <p id="analysisHint" class="muted"></p><img id="analysisPlot" class="science-plot" alt="Graf analýzy pulsací" hidden>
+        </section>
+      </section>
+
+      <section id="view-review" class="view" hidden>
+        <div class="intro"><span class="eyebrow">03 / Posouzení</span><h1>Ruční revize PM</h1><p>Prohlédni společné zpoždění. U každé kadence rozhodni, jestli je kandidát, a které módy použiješ.</p></div>
+        <section class="card">
+          <div class="fields">
+            <label>Zdroj PM výsledků<select id="reviewSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label>
+            <label>Režim<select id="reviewStyle"><option value="manual">Ruční revize</option><option value="auto">Ruční revize s automatickými návrhy</option></select></label>
+            <label>Seznam k revizi<select id="reviewScope"><option value="regular">Běžná revize</option><option value="extend">Navázat na sjednocení a doplnit TIC</option><option value="cadences">Doplnit kadence schválených TIC</option><option value="union">Sjednotit starší CSV</option></select></label>
+          </div>
+          <label id="unionBox" hidden>Absolutní cesty k CSV nebo složkám (jedna na řádek)<textarea id="unionLists" rows="3"></textarea></label>
+          <div id="reviewPath" class="path muted fine"></div>
+          <div class="row actions"><button data-run="review" class="primary">Otevřít ruční revizi</button><button id="reviewStop" class="outline" hidden>Zavřít revizi</button><a id="openReviewTab" target="_blank" rel="noopener" hidden>Otevřít v samostatné kartě</a><button data-table="candidates" class="text-btn">Schválené kadence a módy</button></div>
+          <p class="muted fine">Automatické návrhy jsou pomůcka. Do seznamu pro fit vstupují ručně schválené kadence s použitelnými podklady.</p>
+          <details class="advanced"><summary>Starší nástroje</summary><div class="row actions"><button data-run="legacy_triage" class="outline">Původní třídění</button><button data-run="legacy_gallery" class="outline">Export PM grafů (kopie PNG)</button></div></details>
+        </section>
+        <iframe id="reviewFrame" title="Ruční revize kandidátů" hidden></iframe>
+      </section>
+
+      <section id="view-fit" class="view" hidden>
+        <div class="intro"><span class="eyebrow">04 / Keplerův model</span><h1>Orbitální fit</h1><p>Fituj schválené kombinace TIC, kadence a módu. Pro opakovaný fit si můžeš vybrat i jeden objekt.</p></div>
+        <section class="card">
+          <div class="fields">
+            <label>Zdroj PM výsledků<select id="fitPmSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label>
+            <label>Vstup pro fit<select id="fitSource"><option value="selection">Seznam schválených kandidátů</option><option value="single">Kontrolní fit jednoho TIC</option></select></label>
+            <label>Práce s kadencemi<select id="fitCombine"><option value="separate">Fitovat zvlášť</option><option value="joint">Společný fit kadencí jednoho TIC</option></select></label>
+          </div>
+          <p class="muted fine" id="fitHint"></p>
+          <div class="fields" id="fitSingle" hidden><label>TIC pro fit<input id="fitTic" type="text" inputmode="numeric" placeholder="např. 260353074"></label><label>Módy (volitelné)<input id="fitModes" type="text" placeholder="např. F1 F3 F4"></label></div>
+          <div class="row cadence" data-cadences="fit"><label class="check"><input type="checkbox" value="120"> 2 min</label><label class="check"><input type="checkbox" value="200"> 200 s</label><label class="check"><input type="checkbox" value="600"> 10 min</label><label class="check"><input type="checkbox" value="1765"> Kepler LC</label><label class="check"><input type="checkbox" value="59"> Kepler SC</label><span class="muted fine">Bez zaškrtnutí: všechny dostupné podle vstupu.</span></div>
+          <label>Výstupní složka orbit<div class="field-pick"><input id="fitOut" type="text" placeholder="/absolutní/cesta"><button data-pick="fitOut" class="tiny outline">Vybrat</button></div></label>
+          <details class="advanced"><summary>Parametry orbitálního fitu</summary>
+            <div class="fields">
+              <label>Dolní mez periody [d]<input id="periodMin" type="number" step="any" placeholder="podle segmentů"></label>
+              <label>Horní mez periody [d]<input id="periodMax" type="number" step="any" placeholder="podle časového základu"></label>
+              <label>Počáteční odhad periody [d]<input id="periodGuess" type="number" step="any" placeholder="volitelné"></label>
+              <label>Známá hmotnost pulsující složky [M☉]<input id="primaryMass" type="number" step="any" placeholder="pro jednotlivý objekt"></label>
+            </div>
+            <div class="row"><label class="check"><input id="noDrift" type="checkbox"> Nepoužívat lineární trend</label><label class="check"><input id="diagonal" type="checkbox"> Použít diagonální aproximaci chyb</label></div>
+          </details>
+          <div class="row actions"><button data-run="fit_list" class="outline">Zkontrolovat seznam pro fit</button><button data-run="fit" class="primary">Spustit orbitální fit</button><button data-run="demo" class="text-btn">Zkusit syntetickou orbitu</button></div>
+          <p class="muted fine">Shodné uložené fity se převezmou, pokud je fitter rozpozná. Fit z jediného módu je slabší kontrola proti záznějům.</p>
+        </section>
+      </section>
+
+      <section id="view-results" class="view" hidden>
+        <div class="intro"><span class="eyebrow">05 / Výstupy</span><h1>Orbitální výsledky</h1><p>Procházej grafy, statistiky a alternativní periody pro jeden vybraný běh.</p></div>
+        <section class="card">
+          <label>Složka orbit<div class="field-pick"><input id="resultDir" type="text" list="resultDirs" placeholder="/absolutní/cesta"><datalist id="resultDirs"></datalist><button data-pick="resultDir" class="tiny outline">Vybrat</button></div></label>
+          <div class="row actions"><button id="loadGallery" class="primary">Načíst výsledky</button><button data-table="orbits" class="outline">Souhrn CSV</button><button data-table="errors" class="outline">Odložené fity</button><button data-run="gallery_export" class="text-btn">Uložit HTML galerii</button></div>
+        </section>
+        <section id="galleryPanel" class="card" hidden>
+          <div id="galleryHint" class="muted fine"></div>
+          <div class="fields">
+            <label>Najít TIC<input id="orbitQuery" type="search" placeholder="číslo TIC"></label>
+            <label>Kadence<select id="orbitCadence"><option value="">Všechny</option></select></label>
+            <label>Rozsah<select id="orbitScope"><option value="current">Poslední souhrn</option><option value="all">Všechny uložené verze</option><option value="problems">Jen problémy</option></select></label>
+          </div>
+          <div class="gallery-nav"><button id="orbitPrev" aria-label="Předchozí orbita">←</button><select id="orbitSelect" aria-label="Vybrat orbitu"></select><button id="orbitNext" aria-label="Další orbita">→</button><span id="orbitPos" class="muted"></span></div>
+          <div id="orbitDetail" hidden>
+            <div class="line orbit-title"><h2 id="orbitName"></h2><span id="orbitStatus" class="pill"></span></div>
+            <div id="orbitFacts" class="facts"></div><p id="orbitError" class="notice warn" hidden></p>
+            <div id="orbitLinks" class="row actions"></div>
+            <div id="orbitFigure" hidden><img id="orbitPlot" class="science-plot" alt="Časová zpoždění, Keplerova orbita, rezidua a periodogram"></div>
+            <details id="orbitNotes" class="advanced" hidden><summary>Poznámky k fitu</summary><ul id="notesList"></ul></details>
+            <div id="orbitStats" hidden></div>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Hvězdné parametry z katalogů</h2>
+          <p class="muted">Dotáže se MAST TIC a volitelně Gaia DR3. Můžeš dodat vlastní hmotnosti pulsujících složek pro odhad minimální hmotnosti průvodce.</p>
+          <div class="fields">
+            <label>Vlastní tabulka hmotností CSV<div class="field-pick"><input type="text" id="catalogMasses" placeholder="volitelné"><button data-pick="catalogMasses" data-file="1" class="tiny outline">Vybrat</button></div></label>
+            <label>Nejvýše N TIC (zkouška)<input id="catalogLimit" type="number" min="1" placeholder="bez limitu"></label>
+          </div>
+          <div class="row"><label class="check"><input id="catalogGaia" type="checkbox"> Přidat Gaia DR3</label><label class="check"><input id="ticMass" type="checkbox"> Povolit odhad hmotnosti z TIC</label></div>
+          <div class="row actions"><button data-run="catalog" class="outline">Načíst parametry z archivů</button><button data-table="catalog" class="text-btn">Otevřít tabulku</button><button data-table="catalog_test" class="text-btn">Tabulka omezeného výběru</button></div>
+        </section>
+      </section>
+
+      <section id="activity" class="card activity" hidden>
+        <div class="line"><h2>Průběh úloh</h2><button id="hideActivity" class="tiny outline">Skrýt</button></div>
+        <div class="row"><select id="jobSelect" aria-label="Úloha"></select><span id="jobState" class="pill"></span><button id="stopJob" class="outline tiny" hidden>Zastavit úlohu</button></div>
+        <progress id="jobProgress" hidden></progress><pre id="jobSummary" class="job-summary" hidden></pre>
+        <pre id="jobLog" class="log">Zatím neběží žádná úloha.</pre>
+        <details class="advanced"><summary>Spuštěný příkaz</summary><pre id="jobCommand" class="path"></pre></details>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="settings">
+    <div class="dialog-body">
+      <div class="line"><h2 id="settingsHeading">Nastavení projektu</h2><button class="icon" data-close="settings" aria-label="Zavřít">×</button></div>
+      <p class="muted">Na JIHu a SEVERu můžeš použít složky, ve kterých už máš výsledky. Pro jiný vzorek založ další projekt.</p>
+      <label>Název projektu<input id="projectName" maxlength="70"></label>
+      <div class="group" id="settingsPaths"></div>
+      <details class="advanced"><summary>Verze výpočtů</summary><div class="fields">
+        <label>Verze analýzy<select id="lsEngine"><option value="auto">Automaticky z run.json</option><option value="compact">Úsporná</option><option value="legacy">Původní</option></select></label>
+        <label>Verze orbitálního fitu<select id="orbitEngine"><option value="compact">Úsporná</option><option value="legacy">Původní · s podrobnými exporty</option></select></label>
+      </div></details>
+      <p id="settingsError" class="error" hidden></p>
+      <div class="row actions"><button id="saveProject" class="primary">Uložit projekt</button><button id="newProject" class="outline">Vytvořit nový projekt</button><button id="fillPaths" class="text-btn">Odvodit cesty ze složky dat</button><button id="quickProject" class="text-btn">Nový projekt z jedné složky</button></div>
+    </div>
+  </dialog>
+  <dialog id="welcome">
+    <div class="dialog-body"><div class="line"><h2>Nový projekt</h2><button class="icon" data-close="welcome" aria-label="Zavřít">×</button></div>
+      <p class="muted">Vyber složku, kam se uloží stažená data i všechny výsledky. Může být na externím disku – data mohou zabrat desítky GB. Složka se vytvoří, pokud neexistuje.</p>
+      <label>Název projektu<input id="welcomeName" maxlength="70" value="Můj projekt"></label>
+      <label>Složka pro data a výsledky<div class="field-pick"><input id="welcomeFolder" placeholder="např. E:\TESS_data nebo /media/disk/TESS_data"><button data-pick="welcomeFolder" class="tiny outline">Vybrat</button></div></label>
+      <p id="welcomeError" class="error" hidden></p>
+      <div class="row actions"><button id="welcomeCreate" class="primary">Vytvořit projekt</button></div>
+    </div>
+  </dialog>
+  <dialog id="picker">
+    <div class="dialog-body"><div class="line"><h2 id="pickerTitle">Vybrat složku</h2><button class="icon" data-close="picker" aria-label="Zavřít">×</button></div>
+      <div class="field-pick"><input id="pickerPath" aria-label="Cesta k procházení"><button id="pickerGo" class="outline">Přejít</button></div>
+      <div class="row actions"><button id="pickerUp" class="outline tiny">O úroveň výš</button><button id="pickerHome" class="outline tiny">Domů</button><button id="pickerAccept" class="primary tiny">Použít tuto složku</button></div>
+      <p id="pickerError" class="error" hidden></p><div id="pickerDrives" class="row wrap"></div><div id="pickerList" class="picker-list"></div>
+    </div>
+  </dialog>
+  <dialog id="tableDialog">
+    <div class="dialog-body wide"><div class="line"><h2 id="tableTitle">Výsledky</h2><button class="icon" data-close="tableDialog" aria-label="Zavřít">×</button></div>
+      <div class="row"><label>Najít TIC nebo stav<input id="tableQuery" type="search"></label><button id="tableDownload" class="outline tiny">Stáhnout celý CSV</button></div>
+      <p id="tableHint" class="muted fine"></p><div id="tableData" class="table-wrap"></div>
+    </div>
+  </dialog>
+</body>
+</html>
