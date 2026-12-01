@@ -1,20 +1,20 @@
-# TESS Studio
+# TauFit
 
 Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb–Scargle / PM / FM / TRACK → ruční výběr → Keplerův fit → výsledky. Běží ve Windows, na Linuxu i macOS v prohlížeči a využívá dosavadní skripty a jejich uložené výstupy.
 
 ## Novinky
 
-- **Windows bez instalace Pythonu:** instalátor `TESS_Studio_Setup.exe` obsahuje Python i všechny knihovny. Instaluje se jen pro tvého uživatele (bez práv správce). Spouští se z nabídky Start; aplikace se otevře v prohlížeči a ukončí se tlačítkem **Ukončit** vlevo dole. Druhé spuštění jen znovu otevře okno.
-- **Data kdekoli, i na externím disku:** při prvním spuštění vyber složku pro data a výsledky (např. `E:\TESS_data`). Výběr složky ukazuje připojené disky. Když je disk odpojený, aplikace to oznámí a nic nespustí. Ponechaná cache FITS je ve složce dat (`.fits_cache`), ne v domovské složce. Nastavení aplikace je v `%APPDATA%\TESS Studio` (Linux `~/.config/tess-studio`).
+- **Windows bez instalace Pythonu:** instalátor `TauFit_Setup.exe` obsahuje Python i všechny knihovny. Instaluje se jen pro tvého uživatele (bez práv správce). Spouští se z nabídky Start; aplikace se otevře v prohlížeči a ukončí se tlačítkem **Ukončit** vlevo dole. Druhé spuštění jen znovu otevře okno.
+- **Data kdekoli, i na externím disku:** při prvním spuštění vyber složku pro data a výsledky (např. `E:\TESS_data`). Výběr složky ukazuje připojené disky. Když je disk odpojený, aplikace to oznámí a nic nespustí. Ponechaná cache FITS je ve složce dat (`.fits_cache`), ne v domovské složce. Nastavení aplikace je v `%APPDATA%\TauFit` (Linux `~/.config/taufit`).
 - **Kepler:** hvězdy zadávej jako `KIC 9651065` (převedou se na TIC přes katalog TIC na MAST). V kartě **Cíle a data** zvol družici TESS, Kepler nebo obojí. Kepler long cadence se ukládá do `TIC_…/1765s`, short cadence do `TIC_…/59s`, vedle TESS kadencí. Analýza, revize i společný fit tak fungují beze změny; společný fit Kepler + TESS má základnu ~10 let. Čas je stále BTJD = BJD_TDB − 2457000, pro Kepler tedy záporný.
 - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
 - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
 
 ## Instalace ve Windows
 
-Stáhni `TESS_Studio_Setup.exe` a spusť ho. Windows může zobrazit upozornění SmartScreen („Neznámý vydavatel“), protože instalátor není podepsaný certifikátem – zvol *Další informace → Přesto spustit*. Přenosná verze: rozbal `TESS_Studio_Windows_portable.zip` a spusť `TESS Studio.cmd`.
+Stáhni `TauFit_Setup.exe` a spusť ho. Windows může zobrazit upozornění SmartScreen („Neznámý vydavatel“), protože instalátor není podepsaný certifikátem – zvol *Další informace → Přesto spustit*. Přenosná verze: rozbal `TauFit_Windows_portable.zip` a spusť `TauFit.cmd`.
 
-Linux: stáhni `TESS_Studio-x86_64.AppImage`, povol spouštění (vlastnosti souboru nebo `chmod +x`) a spusť; při prvním spuštění se přidá do nabídky aplikací. Bez FUSE použij `TESS_Studio-linux-x86_64.tar.gz` a `./tess-studio/install.sh` (odinstalace `~/.local/share/tess-studio/install.sh --remove`).
+Linux: stáhni `TauFit-x86_64.AppImage`, povol spouštění (vlastnosti souboru nebo `chmod +x`) a spusť; při prvním spuštění se přidá do nabídky aplikací. Bez FUSE použij `TauFit-linux-x86_64.tar.gz` a `./taufit/install.sh` (odinstalace `~/.local/share/taufit/install.sh --remove`).
 
 Sestavení instalátoru: nahraj projekt na GitHub; workflow `.github/workflows/release.yml` sestaví a otestuje verzi pro Windows i Linux (záložka Actions); po vytvoření značky `v…` je zveřejní na stránce Releases. Lokálně ve Windows: `packaging\windows\build.ps1 -Installer` (potřebuje Python 3.12 a Inno Setup 6).
 
@@ -23,7 +23,7 @@ Testy: `python tests/check_preparation.py`, `python tests/check_server.py`, `pyt
 ## Spuštění
 
 1. Rozbal ZIP do samostatné složky. Stávající skripty ani výsledky není potřeba měnit nebo přenášet.
-2. V rozbalené složce spusť python3 studio.py nebo bash spustit.sh. Případně otevři terminál a zadej absolutní cestu k souboru studio.py. Funguje i z jiného pracovního adresáře.
+2. V rozbalené složce spusť python3 taufit.py nebo bash spustit.sh. Případně otevři terminál a zadej absolutní cestu k souboru taufit.py. Funguje i z jiného pracovního adresáře.
 3. Nech terminál běžet a otevři adresu, kterou vypíše (obvykle http://127.0.0.1:8765/). Ctrl+C aplikaci zavře a požádá běžící úlohy o korektní zastavení.
 
 Pro rozhraní, běžnou ruční revizi a prohlížení souborů stačí Python 3.10+ ze systému. Pro výpočty můžeš spustit Studio ve stejném prostředí, kde už běží tvoje skripty. Pro nové prostředí (v terminálu otevřeném v rozbalené složce):
@@ -31,7 +31,7 @@ Pro rozhraní, běžnou ruční revizi a prohlížení souborů stačí Python 3
 ~~~bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python studio.py
+.venv/bin/python taufit.py
 ~~~
 
 Lightkurve potřebuješ pro stažení z MAST. Zobrazení grafik, existujících orbit a ručního výběru funguje offline. Pokračování staršího LS běhu vyžaduje shodné verze NumPy, SciPy a Astropy podle jeho run.json; nové prostředí může mít jiné verze. V takovém případě použij staré prostředí, nebo pro nový výpočet nastav jinou složku. Pouhé otevření výstupů tím omezené není.
@@ -57,6 +57,6 @@ Uložené výsledky a kontrolní body zůstávají na disku. Studio má jednu v�
 
 ## Soubory a ověření
 
-Složka engines obsahuje použité verze výpočetních skriptů. Notebooky jsou načtené jako výpočetní moduly a dostávají nastavení z formuláře. Analýza i výběr používají stejné formáty dat; doplněné přepínače slouží k omezení práce na aktivní TIC. TESS Studio nevyžaduje veřejný web ani účet.
+Složka engines obsahuje použité verze výpočetních skriptů. Notebooky jsou načtené jako výpočetní moduly a dostávají nastavení z formuláře. Analýza i výběr používají stejné formáty dat; doplněné přepínače slouží k omezení práce na aktivní TIC. TauFit nevyžaduje veřejný web ani účet.
 
 Oběžná křivka je model a stav „hotovo“ znamená dokončený výpočet. Před interpretací zkontroluj shodu více dobře oddělených módů, rezidua, alternativní periody a časové pokrytí. Analýza sama zázněje vždy nevyloučí.

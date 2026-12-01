@@ -1,4 +1,4 @@
-"""Vloží původní ruční revizi do TESS Studia. Revize si ponechá svou databázi."""
+"""Vloží původní ruční revizi do TauFitu. Revize si ponechá svou databázi."""
 from pathlib import Path
 import re
 import sys

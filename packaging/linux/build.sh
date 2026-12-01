@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds TESS Studio for Linux (x86_64):
-#   build/TESS_Studio-x86_64.AppImage   one file: download, allow executing, run
-#   build/TESS_Studio-linux-x86_64.tar.gz   same app + install.sh (no FUSE needed)
+# Builds TauFit for Linux (x86_64):
+#   build/TauFit-x86_64.AppImage   one file: download, allow executing, run
+#   build/TauFit-linux-x86_64.tar.gz   same app + install.sh (no FUSE needed)
 #
 # Python comes from python-build-standalone (relocatable CPython), so the result
 # needs no system Python. Runs on glibc 2.17+ distributions (Ubuntu 18.04+, Fedora, Debian…).
@@ -12,7 +12,7 @@ PY_VERSION="${PY_VERSION:-3.12.16}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUILD="$ROOT/build"
 APPDIR="$BUILD/AppDir"
-VERSION="${TESS_STUDIO_VERSION:-1.0.0}"
+VERSION="${TAUFIT_VERSION:-1.0.0}"
 mkdir -p "$BUILD"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr"
@@ -39,16 +39,16 @@ PY="$APPDIR/usr/python/bin/python3"
 
 # 3) Application
 mkdir -p "$APPDIR/usr/app"
-cp -r "$ROOT/studio.py" "$ROOT/CTI_ME.md" "$ROOT/requirements.txt" "$ROOT/engines" "$ROOT/web" "$APPDIR/usr/app/"
+cp -r "$ROOT/taufit.py" "$ROOT/CTI_ME.md" "$ROOT/requirements.txt" "$ROOT/engines" "$ROOT/web" "$APPDIR/usr/app/"
 find "$APPDIR" -name "__pycache__" -type d -prune -exec rm -rf {} +
 # Precompile once: the AppImage is read-only at run time.
 "$PY" -m compileall -q -j 0 "$APPDIR/usr/app" "$APPDIR/usr/python/lib" >/dev/null || true
 
 cp "$ROOT/packaging/linux/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
-cp "$ROOT/packaging/linux/tess-studio.desktop" "$APPDIR/tess-studio.desktop"
-cp "$ROOT/packaging/linux/tess-studio.png" "$APPDIR/tess-studio.png"
-cp "$ROOT/packaging/linux/tess-studio.png" "$APPDIR/.DirIcon"
+cp "$ROOT/packaging/linux/taufit.desktop" "$APPDIR/taufit.desktop"
+cp "$ROOT/packaging/linux/taufit.png" "$APPDIR/taufit.png"
+cp "$ROOT/packaging/linux/taufit.png" "$APPDIR/.DirIcon"
 
 # 4) Smoke test of the bundle: imports, synthetic orbit fit, server start + quit.
 "$PY" -X utf8 -c "import numpy, scipy, astropy, matplotlib, lightkurve, astroquery; print('imports ok', numpy.__version__, lightkurve.__version__)"
@@ -63,14 +63,14 @@ if [ ! -f "$TOOL" ]; then
   curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$TOOL"
   chmod +x "$TOOL"
 fi
-rm -f "$BUILD/TESS_Studio-x86_64.AppImage"
-ARCH=x86_64 VERSION="$VERSION" "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$BUILD/TESS_Studio-x86_64.AppImage"
+rm -f "$BUILD/TauFit-x86_64.AppImage"
+ARCH=x86_64 VERSION="$VERSION" "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$BUILD/TauFit-x86_64.AppImage"
 
 # 6) Tarball alternative with installer script
-rm -rf "$BUILD/tess-studio" && cp -a "$APPDIR" "$BUILD/tess-studio"
-cp "$ROOT/packaging/linux/install.sh" "$BUILD/tess-studio/install.sh"
-chmod +x "$BUILD/tess-studio/install.sh"
-tar -C "$BUILD" -czf "$BUILD/TESS_Studio-linux-x86_64.tar.gz" tess-studio
-rm -rf "$BUILD/tess-studio"
+rm -rf "$BUILD/taufit" && cp -a "$APPDIR" "$BUILD/taufit"
+cp "$ROOT/packaging/linux/install.sh" "$BUILD/taufit/install.sh"
+chmod +x "$BUILD/taufit/install.sh"
+tar -C "$BUILD" -czf "$BUILD/TauFit-linux-x86_64.tar.gz" taufit
+rm -rf "$BUILD/taufit"
 echo "Hotovo:"
-ls -lh "$BUILD/TESS_Studio-x86_64.AppImage" "$BUILD/TESS_Studio-linux-x86_64.tar.gz"
+ls -lh "$BUILD/TauFit-x86_64.AppImage" "$BUILD/TauFit-linux-x86_64.tar.gz"

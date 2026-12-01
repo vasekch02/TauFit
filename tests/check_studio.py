@@ -56,12 +56,12 @@ class Ids(HTMLParser):
 @contextlib.contextmanager
 def app(stored, disk):
     with (stored.parent / "server.log").open("w+", encoding="utf-8") as log:
-        proc = subprocess.Popen([sys.executable, "-u", str(STUDIO/"studio.py"), "--port", "0", "--no-open",
+        proc = subprocess.Popen([sys.executable, "-u", str(STUDIO/"taufit.py"), "--port", "0", "--no-open",
                                  "--state-dir", str(stored), "--disk", str(disk)],
                                 stdout=log, stderr=subprocess.STDOUT, cwd=disk)
         try:
             def address():
-                m = re.search(r"TESS Studio: (http://127\.0\.0\.1:\d+)", Path(log.name).read_text())
+                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", Path(log.name).read_text())
                 if proc.poll() is not None:
                     raise AssertionError(Path(log.name).read_text())
                 return m.group(1) if m else None
@@ -77,7 +77,7 @@ def run(legacy_fixture, raw_fixture, calc=False, joint_fixture=None):
     js = (STUDIO/"web/studio.js").read_text()
     for id in re.findall(r"\$\('([^']+)'\)", js):
         assert id in parser.ids or id.startswith("s-"), id
-    with tempfile.TemporaryDirectory(prefix="tess_studio_kontrola_") as name:
+    with tempfile.TemporaryDirectory(prefix="taufit_kontrola_") as name:
         base = Path(name)
         disk = base / "Disk s mezerami a diakritikou"
         disk.mkdir()
@@ -100,7 +100,7 @@ def run(legacy_fixture, raw_fixture, calc=False, joint_fixture=None):
 
         with app(stored,disk) as url:
             code, page, _ = http(url+"/")
-            assert code == 200 and b"TESS Studio" in page and b"__TESS_SESSION__" not in page
+            assert code == 200 and b"TauFit" in page and b"__TESS_SESSION__" not in page
             token = re.search(rb'name="tess-session" content="([^"]+)',page)[1].decode()
             session={"X-Tess-Session":token,"Origin":url}
             meta={**session,"Content-Type":"application/json"}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TESS Studio: místní rozhraní ke skriptům pro měření pulsací a PM orbit."""
+"""TauFit: místní rozhraní ke skriptům pro měření pulsací a PM orbit."""
 from __future__ import annotations
 
 import argparse
@@ -787,7 +787,7 @@ class Job:
         # UTF-8 režim: stejné kódování souborů i výpisů na Linuxu i v české Windows (cp1250).
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
-        self.stop_file = Path(tempfile.gettempdir()) / f"tess_studio_stop_{os.getpid()}_{self.id}"
+        self.stop_file = Path(tempfile.gettempdir()) / f"taufit_stop_{os.getpid()}_{self.id}"
         self.stop_file.unlink(missing_ok=True)
         env[portable.STOP_ENV] = str(self.stop_file)
         self.process = subprocess.Popen(
@@ -1211,7 +1211,7 @@ def serve(a, state):
             atomic_json(state / "server.json", {"address": address, "pid": os.getpid()})
         except OSError:
             pass
-        print(f"TESS Studio: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
+        print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
         if not a.no_open:
             launch = threading.Timer(.3, lambda: webbrowser.open(address))
             launch.daemon = True
@@ -1227,7 +1227,7 @@ def serve(a, state):
         except KeyboardInterrupt:
             pass
         finally:
-            print("\nUkončuji TESS Studio.", flush=True)
+            print("\nUkončuji TauFit.", flush=True)
             jobs.close()
             (state / "server.json").unlink(missing_ok=True)
 
@@ -1246,6 +1246,13 @@ def cli():
         p.error("Port musí být 0 až 65535.")
     state = a.state_dir or portable.config_dir()
     state = state.expanduser().resolve()
+    if a.state_dir is None:
+        try:
+            moved = portable.migrate_config(state)
+            if moved:
+                print(f"Převzaty projekty z dřívější verze: {moved}", flush=True)
+        except OSError as exc:
+            print(f"Projekty z dřívější verze se nepodařilo převzít: {exc}", flush=True)
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         with studio_lock(state):
@@ -1254,9 +1261,9 @@ def cli():
         address = running_address(state)
         if address and not a.no_open:
             webbrowser.open(address)
-            print(f"TESS Studio už běží: {address}", flush=True)
+            print(f"TauFit už běží: {address}", flush=True)
             return
-        p.exit(2, "Chyba: TESS Studio už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
+        p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
     except (OSError, Problem) as exc:
         p.exit(2, f"Chyba: {exc}\n")
 

@@ -1,4 +1,4 @@
-# TESS Studio
+# TauFit
 
 Aplikace pro hledání dvojhvězd s pulsujícími hvězdami (δ Scuti) metodou fázové modulace: data z **TESS** a **Kepleru** → Lombův–Scargleův periodogram a časová zpoždění pulsací (PM) → ruční revize → fit Keplerovy orbity (perioda, a₁ sin i / c, excentricita, funkce hmotnosti).
 
@@ -8,9 +8,9 @@ Hotové soubory jsou na stránce **[Releases](../../releases/latest)**. Python a
 
 | Systém | Soubor | Jak spustit |
 |---|---|---|
-| Windows 10/11 | `TESS_Studio_Setup.exe` | Spusť a projdi instalací (bez práv správce). Pak v nabídce Start „TESS Studio“. |
-| Linux (x86_64) | `TESS_Studio-x86_64.AppImage` | Vlastnosti souboru → *Povolit spouštění* (nebo `chmod +x`), pak dvojklik. Sám se přidá do nabídky aplikací. |
-| Linux bez FUSE | `TESS_Studio-linux-x86_64.tar.gz` | Rozbal a spusť `./tess-studio/install.sh`. |
+| Windows 10/11 | `TauFit_Setup.exe` | Spusť a projdi instalací (bez práv správce). Pak v nabídce Start „TauFit“. |
+| Linux (x86_64) | `TauFit-x86_64.AppImage` | Vlastnosti souboru → *Povolit spouštění* (nebo `chmod +x`), pak dvojklik. Sám se přidá do nabídky aplikací. |
+| Linux bez FUSE | `TauFit-linux-x86_64.tar.gz` | Rozbal a spusť `./taufit/install.sh`. |
 
 Aplikace se otevře v prohlížeči. Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: tlačítko **Ukončit** vlevo dole.
 
@@ -24,7 +24,7 @@ Viz [CTI_ME.md](CTI_ME.md): práce s projekty, Kepler (zadávání `KIC …`), d
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python studio.py
+.venv/bin/python taufit.py
 ```
 
 Testy: `tests/check_preparation.py`, `tests/check_server.py`, `tests/check_kepler.py`, `node tests/check_frontend.cjs`.

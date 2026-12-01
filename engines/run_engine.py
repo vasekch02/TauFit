@@ -2,9 +2,9 @@
 
 Použití: python run_engine.py skript.py [argumenty...]
 
-Navíc zajišťuje korektní zastavení ve Windows: TESS Studio tam nemůže poslat
+Navíc zajišťuje korektní zastavení ve Windows: TauFit tam nemůže poslat
 Ctrl+C skupině procesů, proto vytvoří soubor, jehož cestu předá v proměnné
-TESS_STUDIO_STOP_FILE. Jakmile soubor vznikne, hlavní vlákno dostane
+TAUFIT_STOP_FILE. Jakmile soubor vznikne, hlavní vlákno dostane
 KeyboardInterrupt stejně jako po Ctrl+C a skript uloží rozpracovaný stav.
 """
 from pathlib import Path
@@ -35,7 +35,7 @@ def main():
         sys.exit(f"Neznámý výpočetní skript: {sys.argv[1]}")
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
-    stop = os.environ.get("TESS_STUDIO_STOP_FILE")
+    stop = os.environ.get("TAUFIT_STOP_FILE")
     if stop:
         threading.Thread(target=watch, args=(Path(stop),), daemon=True).start()
     sys.argv = [str(script), *sys.argv[2:]]

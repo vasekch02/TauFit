@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=TESS Studio
+Name=TauFit
 Comment=Pulsace δ Scuti a orbity dvojhvězd z TESS a Kepleru
 Exec=AppRun
-Icon=tess-studio
+Icon=taufit
 Terminal=false
 Categories=Science;Astronomy;Education;

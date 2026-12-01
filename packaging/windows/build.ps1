@@ -1,7 +1,7 @@
-# Builds a self-contained TESS Studio folder for Windows (no Python install needed).
+# Builds a self-contained TauFit folder for Windows (no Python install needed).
 #
 #   build\app\                 everything the installer copies
-#     studio.py, engines\, web\
+#     taufit.py, engines\, web\
 #     python\                  official embeddable Python + all libraries
 #
 # Requirements on the build machine: a normal Python of the SAME minor version
@@ -48,13 +48,13 @@ if ($hostVersion -ne $Short) { throw "Build Python is $hostVersion, embeddable i
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 # 4) Application files
-Copy-Item (Join-Path $Root "studio.py") $App
+Copy-Item (Join-Path $Root "taufit.py") $App
 Copy-Item (Join-Path $Root "CTI_ME.md") $App
 Copy-Item (Join-Path $Root "requirements.txt") $App
 Copy-Item (Join-Path $Root "engines") $App -Recurse
 Copy-Item (Join-Path $Root "web") $App -Recurse
-Copy-Item (Join-Path $PSScriptRoot "tess_studio.ico") $App
-Copy-Item (Join-Path $PSScriptRoot "TESS Studio.cmd") $App     # launcher for the portable zip
+Copy-Item (Join-Path $PSScriptRoot "taufit.ico") $App
+Copy-Item (Join-Path $PSScriptRoot "TauFit.cmd") $App     # launcher for the portable zip
 Get-ChildItem $App -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
 # 5) Smoke test of the bundle itself: imports, synthetic orbit fit, server start + quit.
@@ -74,5 +74,5 @@ if ($Installer) {
     if (-not $iscc) { throw "Inno Setup 6 not found (https://jrsoftware.org/isinfo.php)" }
     & $iscc (Join-Path $PSScriptRoot "installer.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-    Write-Host "Installer: $(Join-Path $Build 'TESS_Studio_Setup.exe')"
+    Write-Host "Installer: $(Join-Path $Build 'TauFit_Setup.exe')"
 }

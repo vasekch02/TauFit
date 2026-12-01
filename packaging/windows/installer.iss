@@ -1,25 +1,25 @@
-; Inno Setup 6 script for TESS Studio (per-user install, no admin rights needed).
+; Inno Setup 6 script for TauFit (per-user install, no admin rights needed).
 ; Build with packaging\windows\build.ps1 -Installer, or via GitHub Actions.
-#define AppVersion GetEnv("TESS_STUDIO_VERSION")
+#define AppVersion GetEnv("TAUFIT_VERSION")
 #if AppVersion == ""
   #define AppVersion "1.0.0"
 #endif
 
 [Setup]
 AppId={{6C1E7D52-4F0B-4B3E-9C1A-7E5D2A9B1F30}
-AppName=TESS Studio
+AppName=TauFit
 AppVersion={#AppVersion}
-AppPublisher=TESS Studio
-DefaultDirName={localappdata}\Programs\TESS Studio
-DefaultGroupName=TESS Studio
+AppPublisher=TauFit
+DefaultDirName={localappdata}\Programs\TauFit
+DefaultGroupName=TauFit
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\build
-OutputBaseFilename=TESS_Studio_Setup
-SetupIconFile=tess_studio.ico
-UninstallDisplayIcon={app}\tess_studio.ico
+OutputBaseFilename=TauFit_Setup
+SetupIconFile=taufit.ico
+UninstallDisplayIcon={app}\taufit.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -36,14 +36,14 @@ Source: "..\..\build\app\*"; DestDir: "{app}"; Flags: recursesubdirs createallsu
 
 [Icons]
 ; pythonw = no console window; the app opens in the default browser.
-Name: "{autoprograms}\TESS Studio"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\studio.py"""; WorkingDir: "{app}"; IconFilename: "{app}\tess_studio.ico"
-Name: "{autoprograms}\TESS Studio (s výpisem pro řešení problémů)"; Filename: "{app}\python\python.exe"; Parameters: "-X utf8 ""{app}\studio.py"""; WorkingDir: "{app}"; IconFilename: "{app}\tess_studio.ico"
-Name: "{autodesktop}\TESS Studio"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\studio.py"""; WorkingDir: "{app}"; IconFilename: "{app}\tess_studio.ico"; Tasks: desktopicon
+Name: "{autoprograms}\TauFit"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
+Name: "{autoprograms}\TauFit (s výpisem pro řešení problémů)"; Filename: "{app}\python\python.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
+Name: "{autodesktop}\TauFit"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\studio.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,TESS Studio}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,TauFit}"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 ; Only the program folder (incl. Python caches). Your data folders and
-; settings in %APPDATA%\TESS Studio are never touched.
+; settings in %APPDATA%\TauFit are never touched.
 Type: filesandordirs; Name: "{app}"

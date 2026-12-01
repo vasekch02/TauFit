@@ -18,11 +18,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
         base = Path(name); state = base / "nastaveni"
         log = (base / "server.log").open("w+", encoding="utf-8")
-        proc = subprocess.Popen([sys.executable, str(STUDIO / "studio.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
+        proc = subprocess.Popen([sys.executable, str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
                                 stdout=log, stderr=subprocess.STDOUT)
         try:
             for _ in range(60):
-                m = re.search(r"TESS Studio: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text())
+                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text())
                 if m: break
                 time.sleep(.2)
             url = m[1]

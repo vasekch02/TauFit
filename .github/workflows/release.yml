@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  TESS_STUDIO_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.0.0-dev' }}
+  TAUFIT_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.0.0-dev' }}
 
 jobs:
   tests:
@@ -52,17 +52,17 @@ jobs:
       - name: Build bundle and installer
         shell: pwsh
         run: |
-          $env:TESS_STUDIO_VERSION = "$env:TESS_STUDIO_VERSION".TrimStart("v")
+          $env:TAUFIT_VERSION = "$env:TAUFIT_VERSION".TrimStart("v")
           ./packaging/windows/build.ps1 -Installer
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path build/app/* -DestinationPath build/TESS_Studio_Windows_portable.zip
+        run: Compress-Archive -Path build/app/* -DestinationPath build/TauFit_Windows_portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
-            build/TESS_Studio_Setup.exe
-            build/TESS_Studio_Windows_portable.zip
+            build/TauFit_Setup.exe
+            build/TauFit_Windows_portable.zip
 
   linux:
     name: Linux AppImage
@@ -72,14 +72,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build AppImage and tarball
         run: |
-          export TESS_STUDIO_VERSION="${TESS_STUDIO_VERSION#v}"
+          export TAUFIT_VERSION="${TAUFIT_VERSION#v}"
           ./packaging/linux/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: |
-            build/TESS_Studio-x86_64.AppImage
-            build/TESS_Studio-linux-x86_64.tar.gz
+            build/TauFit-x86_64.AppImage
+            build/TauFit-linux-x86_64.tar.gz
 
   release:
     name: GitHub Release
@@ -91,12 +91,12 @@ jobs:
         with: { path: dist, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with:
-          name: TESS Studio ${{ github.ref_name }}
+          name: TauFit ${{ github.ref_name }}
           generate_release_notes: true
           body: |
             ## Stažení
-            **Windows:** `TESS_Studio_Setup.exe` – spusť a nainstaluj (bez práv správce). Při upozornění SmartScreen zvol *Další informace → Přesto spustit*.
-            **Linux:** `TESS_Studio-x86_64.AppImage` – stáhni, povol spouštění (vlastnosti souboru, nebo `chmod +x`) a spusť dvojklikem. Při prvním spuštění se přidá do nabídky aplikací.
-            Pokud AppImage nejde spustit (chybí FUSE), použij `TESS_Studio-linux-x86_64.tar.gz`: rozbal a spusť `./tess-studio/install.sh`.
-            Přenosná verze pro Windows bez instalace: `TESS_Studio_Windows_portable.zip`.
+            **Windows:** `TauFit_Setup.exe` – spusť a nainstaluj (bez práv správce). Při upozornění SmartScreen zvol *Další informace → Přesto spustit*.
+            **Linux:** `TauFit-x86_64.AppImage` – stáhni, povol spouštění (vlastnosti souboru, nebo `chmod +x`) a spusť dvojklikem. Při prvním spuštění se přidá do nabídky aplikací.
+            Pokud AppImage nejde spustit (chybí FUSE), použij `TauFit-linux-x86_64.tar.gz`: rozbal a spusť `./taufit/install.sh`.
+            Přenosná verze pro Windows bez instalace: `TauFit_Windows_portable.zip`.
           files: dist/*

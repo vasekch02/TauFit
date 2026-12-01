@@ -1,7 +1,7 @@
 """Přenositelné pomůcky pro Linux, macOS i Windows.
 
 Původní skripty používaly fcntl.flock a skupiny procesů POSIX. Tento modul nabízí
-stejné chování na všech systémech, aby šlo TESS Studio spustit i ve Windows.
+stejné chování na všech systémech, aby šlo TauFit spustit i ve Windows.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 WINDOWS = os.name == "nt"
-STOP_ENV = "TESS_STUDIO_STOP_FILE"
+STOP_ENV = "TAUFIT_STOP_FILE"
 
 
 @contextmanager
@@ -52,14 +52,37 @@ def exclusive_lock(path):
         stream.close()
 
 
-def config_dir(app="tess-studio"):
+def config_dir(app="taufit"):
     """Místo pro nastavení aplikace (ne pro data)."""
     if WINDOWS:
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(base) / "TESS Studio"
+        return Path(base) / "TauFit"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "TESS Studio"
+        return Path.home() / "Library" / "Application Support" / "TauFit"
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / app
+
+
+def legacy_config_dirs():
+    """Kde ukládala nastavení dřívější verze pod názvem TESS Studio."""
+    if WINDOWS:
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return [Path(base) / "TESS Studio"]
+    if sys.platform == "darwin":
+        return [Path.home() / "Library" / "Application Support" / "TESS Studio"]
+    return [Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "tess-studio"]
+
+
+def migrate_config(target):
+    """Jednorázově převezme projekty z dřívější verze (TESS Studio); originál nechá beze změny."""
+    import shutil
+    target = Path(target)
+    if target.exists():
+        return None
+    for old in legacy_config_dirs():
+        if (old / "projekty.json").is_file():
+            shutil.copytree(old, target, ignore=shutil.ignore_patterns(".studio.lock", "server.json"))
+            return old
+    return None
 
 
 def engine_python(executable=None):

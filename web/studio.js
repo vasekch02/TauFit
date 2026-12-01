@@ -67,8 +67,8 @@ function button(text, fn, cls='tiny outline') {
 }
 function preferences(getKey, setVal) {
   try {
-    if(setVal === undefined) return localStorage.getItem('tess-studio:' + getKey);
-    localStorage.setItem('tess-studio:' + getKey,setVal);
+    if(setVal === undefined) return localStorage.getItem('taufit:' + getKey);
+    localStorage.setItem('taufit:' + getKey,setVal);
   } catch (_) {}
   return null;
 }
@@ -775,13 +775,13 @@ async function createQuickProject() {
   } catch(e) {smallError('welcomeError',e);}
 }
 async function quitStudio() {
-  if(!window.confirm('Ukončit TESS Studio? Otevřená karta přestane fungovat.')) return;
+  if(!window.confirm('Ukončit TauFit? Otevřená karta přestane fungovat.')) return;
   try { await api('/api/quit',{}); }
   catch(e) {
     if(!/Běží výpočetní úloha/.test(e.message) || !window.confirm(e.message+' Přesto ukončit? Rozpracovaný stav se uloží.')) throw e;
     await api('/api/quit',{force:true});
   }
-  document.body.replaceChildren(el('p','TESS Studio bylo ukončeno. Okno prohlížeče můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
+  document.body.replaceChildren(el('p','TauFit byl ukončen. Okno prohlížeče můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
 }
 $('segmentBy').onchange=refreshSegmentation;
 $('pointsTarget').oninput=refreshSegmentation;
