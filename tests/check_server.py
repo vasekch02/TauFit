@@ -18,11 +18,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
         base = Path(name); state = base / "nastaveni"
         log = (base / "server.log").open("w+", encoding="utf-8")
-        proc = subprocess.Popen([sys.executable, str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
+        proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
                                 stdout=log, stderr=subprocess.STDOUT)
         try:
             for _ in range(60):
-                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text())
+                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text(encoding="utf-8", errors="replace"))
                 if m: break
                 time.sleep(.2)
             url = m[1]
@@ -40,25 +40,26 @@ def main():
             assert folder.is_dir() and prof["pm"] == str(folder / "analyza_usporna"), prof
             st = get(f"/api/state?id={pid}")
             assert st["storage"]["data"] == "ok" and st["sep"] == os.sep
-            picker = get("/api/picker?" + "path=" + str(base).replace(" ", "%20") + "&kind=dir")
+            from urllib.parse import urlencode
+            picker = get("/api/picker?" + urlencode({"path": str(base), "kind": "dir"}))
             assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {
                 "mission": "both", "kepler_cadence": "both", "segment_by": "days", "lc_target": "6", "lc_min": "5", "lc_max": "8"}}, 201)
             assert "--mission both --kepler-cadence both" in job["command"] and "run_engine.py" in job["command"], job["command"]
             post("/api/stop", {"job": job["id"]})
-            for _ in range(100):
+            for _ in range(150):
                 if get(f"/api/job?job={job['id']}")["code"] is not None: break
-                time.sleep(.2)
+                time.sleep(.3)
             bad = http(url + "/api/start", "POST", hj, {"id": pid, "kind": "download", "options": {"segment_by": "points", "points_target": "100", "points_min": "200", "points_max": "300"}})
             assert bad[0] == 400 and "minimum" in json.loads(bad[1])["error"], bad
             down = post("/api/start", {"id": pid, "kind": "download", "options": {"mission": "kepler", "segment_by": "points",
                        "points_target": "500", "points_min": "400", "points_max": "700"}}, 201)
             assert "--segment-points 500 400 700" in down["command"], down["command"]
             post("/api/stop", {"job": down["id"]})
-            for _ in range(100):
+            for _ in range(150):
                 if get(f"/api/job?job={down['id']}")["code"] is not None: break
-                time.sleep(.2)
+                time.sleep(.3)
             assert post("/api/quit", {})["ok"]
             proc.wait(timeout=20)
             assert not (state / "server.json").exists()

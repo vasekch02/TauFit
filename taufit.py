@@ -129,17 +129,24 @@ def json_file(path, cap=CAP):
         raise Problem(f"Nelze přečíst {path}: {exc}") from exc
 
 
-def atomic_json(path, value):
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as out:
+def atomic_text(path, text, encoding="utf-8"):
+    """Zapíše soubor atomicky. Dočasný soubor se zavře PŘED přejmenováním:
+    Windows otevřený soubor přejmenovat nedovolí (WinError 32)."""
+    path = Path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding=encoding, newline="", delete=False) as out:
         tmp = Path(out.name)
-        try:
-            json.dump(value, out, ensure_ascii=False, indent=2)
-            out.write("\n")
+    try:
+        with tmp.open("w", encoding=encoding, newline="") as out:
+            out.write(text)
             out.flush()
             os.fsync(out.fileno())
-            tmp.replace(path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def atomic_json(path, value):
+    atomic_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
 
 KIC_CACHE_LOCK = threading.Lock()
@@ -321,14 +328,7 @@ class Projects:
         dest.mkdir(exist_ok=True, parents=True)
         path = dest / (name + ".txt")
         if not path.is_file():
-            with tempfile.NamedTemporaryFile(dir=dest, mode="w", encoding="ascii", delete=False) as out:
-                temp = Path(out.name)
-                try:
-                    out.write("\n".join(targets) + "\n")
-                    out.flush()
-                    temp.replace(path)
-                finally:
-                    temp.unlink(missing_ok=True)
+            atomic_text(path, "\n".join(targets) + "\n", encoding="ascii")
         return path
 
 
@@ -745,14 +745,7 @@ def filter_candidates(path, selected, state):
         permanent = state / ("kandidati_" + content_hash + ".csv")
         if permanent.is_file():
             return permanent
-        with tempfile.NamedTemporaryFile(dir=state, mode="w", encoding="utf-8", newline="", delete=False) as out:
-            temp = Path(out.name)
-            try:
-                out.write(content)
-                out.flush()
-                temp.replace(permanent)
-            finally:
-                temp.unlink(missing_ok=True)
+        atomic_text(permanent, content)
         return permanent
     except (UnicodeError, csv.Error) as exc:
         raise Problem(f"Nepodařilo se načíst seznam kandidátů: {exc}") from exc
@@ -818,7 +811,9 @@ class Job:
     def active(self):
         return self.process.poll() is None
 
-    def stop(self, grace=60):
+    def stop(self, grace=None):
+        # Windows nemá Ctrl+C pro skupinu procesů; čekání na síť tam přerušení zdrží.
+        grace = grace if grace is not None else (20 if portable.WINDOWS else 60)
         with self.lock:
             if self.active() and not self.stopping:
                 self.stopping = True
@@ -1232,7 +1227,17 @@ def serve(a, state):
             (state / "server.json").unlink(missing_ok=True)
 
 
+def utf8_console():
+    """Výpisy v UTF-8 i v konzoli Windows s cp1250/cp1252; nikdy kvůli nim nespadnout."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def cli():
+    utf8_console()
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
     p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")

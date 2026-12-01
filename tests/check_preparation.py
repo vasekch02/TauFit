@@ -57,16 +57,17 @@ def run():
         (work/"lightkurve.py").write_text(SURROGATE, encoding="utf-8")
         env = os.environ.copy()
         env["PYTHONPATH"] = str(work)+os.pathsep+env.get("PYTHONPATH","")
+        env["PYTHONUTF8"] = "1"
         targets = work/"vzorek.txt"
         targets.write_text("260353074\n279613634\n")
         for fmt in ("compact","legacy"):
             out = work/(fmt+" výstup")
             args = [sys.executable, str(BASE/"engines/preparation_cli.py"),
                     "--list", str(targets),"--out", str(out),"--format",fmt,"--cadence","2min"]
-            inventory = subprocess.run(args + ["--inventory"], env=env, capture_output=True, text=True, timeout=20)
+            inventory = subprocess.run(args + ["--inventory"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             assert inventory.returncode == 0, (inventory.stdout,inventory.stderr)
             assert not list(out.glob("TIC_*/*/stitched.txt"))
-            analysis = subprocess.run(args, env=env, capture_output=True, text=True, timeout=25)
+            analysis = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
             assert analysis.returncode == 0, (analysis.stdout,analysis.stderr)
             with (out/"prehled.csv").open(encoding="utf-8-sig") as f:
                 rows=list(csv.DictReader(f))
