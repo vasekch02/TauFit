@@ -48,7 +48,7 @@ ACTIONS = {
     "analysis_list": "Kontrola vstupů analýzy", "analysis_new": "Analýza pulsací",
     "analysis_resume": "Pokračování analýzy", "reference_plots": "Referenční grafy",
     "fit_list": "Kontrola seznamu pro fit", "fit": "Orbitální fit",
-    "demo": "Syntetická orbita", "auto": "Automatický režim", "gallery_export": "Export HTML galerie",
+    "demo": "Syntetická orbita", "auto": "Automatický režim", "variability": "Charakterizace proměnnosti", "gallery_export": "Export HTML galerie",
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
 }
@@ -482,6 +482,8 @@ def tables(p):
         "errors": orbit / "chyby.csv",
         "catalog": orbit / "vlastnosti_kandidatu.csv",
         "triage": pm / "trideni_vysledku" / "prehled.csv",
+        "variability": ls / "promennost" / "charakteristiky_modu.csv",
+        "variability_groups": ls / "promennost" / "charakteristiky_skupin.csv",
     }
 
 
@@ -607,6 +609,9 @@ def build_auto(p, o, url, target_file):
     # Skutečná výstupní složka analýzy (u výběru hvězd samostatná podsložka výběru).
     analysis = Path(an.output)
     # Oddělené složky: ruční revize a ruční fity zůstanou nedotčené.
+    var = variability_command(p, analysis)
+    steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
+                      attention_ok=True, optional=True))
     review_auto = analysis / "PM_grafy" / "revize_automaticka"
     candidates = review_auto / "kandidati_automaticky.csv"
     orbit_auto = analysis / "orbitalni_fity_automaticke"
@@ -623,16 +628,26 @@ def build_auto(p, o, url, target_file):
     steps.append(dict(title="Galerie výsledků", script="prohlizet_orbity.py",
                       args=["--root", str(orbit_auto), "--no-open"], attention_ok=True))
     plan = dict(steps=steps, candidates=str(candidates),
-                results={"Seznam automatických kandidátů": str(candidates),
+                results={"Charakteristiky proměnnosti": str(analysis / "promennost" / "charakteristiky_modu.csv"),
+                         "Seznam automatických kandidátů": str(candidates),
                          "Orbitální fity": str(orbit_auto / "souhrn_orbit.csv")})
     return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], orbit_auto,
                    ("PRUBEH_ORBITY.txt",))
+
+
+def variability_command(p, analysis=None):
+    analysis = Path(analysis or effective_analysis(p))
+    return Command("charakterizace_pm.py", ["--root", str(analysis), "--data", str(Path(p["data"]))],
+                   analysis / "promennost")
 
 
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
     if kind == "auto":
         return build_auto(p, o, url, target_file)
+    if kind == "variability":
+        existing(effective_analysis(p), "dir", "Výsledky analýzy pulsací (nejdřív spusť analýzu)")
+        return variability_command(p)
     data, analysis, pm, review, orbit = (Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits"))
     selected = p.get("targets") or []
     if "active" in o and o.get("active") is True:
@@ -956,7 +971,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1029,6 +1044,7 @@ class Jobs:
 
 ANALYSIS_FILES = {
     "nyquist": "nyquist.json",
+    "variability_plot": "graphs/promennost.png",
     "pm_plot": "graphs/pm_evolution.png", "track_plot": "graphs/track_evolution.png",
     "fm_plot": "graphs/fm.png", "reference_plot": "graphs/reference.png",
     "pm": "pm.csv", "track": "track.csv", "fm": "fm.csv",
@@ -1216,7 +1232,7 @@ class Handler(BaseHTTPRequestHandler):
                 ids = profile.get("targets") or []
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto"}
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability"}
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)

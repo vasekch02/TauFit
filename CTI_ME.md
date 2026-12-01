@@ -29,6 +29,12 @@ Cesty není potřeba znát: na kartě **Cíle a data** jsou tlačítka **Otevř�
 
 Při dočasném výpadku archivu MAST („Request failed…“) zkusí stahování každý dotaz znovu (po 15 s, 1 min a 3 min); automatický režim se bez stažených dat zastaví se srozumitelnou zprávou.
 
+## Proměnnost pulsací
+
+Graf `pm_evolution.png` má u každého módu tři panely: časové zpoždění, amplitudu a **spektrum okolí frekvence** (šedě data, oranžově rezidua po odečtení všech módů; pás = rozlišení 1/T). Symetrické postranní píky ve vzdálenosti 1/P u všech módů ukazují dvojhvězdu, jednostranný pík nevyřešený blízký mód (zázněj).
+
+Tlačítko **Charakterizovat proměnnost** (stránka Analýza pulsací; v automatickém režimu se spustí samo) změří u každého módu změny amplitudy a fáze, jejich periodu a vazbu a nejsilnější zbytek ve spektru okolí, a předběžně je pojmenuje: *společné zpoždění módů (dvojhvězda?)*, *zázněj*, *periodická modulace amplitudy*, *periodická změna fáze jen tohoto módu*, *společná změna amplitudy (přístroj/kontaminace?)*, *trend*, *nepravidelná změna*, *stabilní*, *málo dat*. Výstupy: `promennost/charakteristiky_modu.csv`, `promennost/charakteristiky_skupin.csv` a graf `graphs/promennost.png` (komplexní amplituda segmentů: oblouk = změna fáze, paprsek = změna amplitudy, smyčka = zázněj). Štítky jsou pracovní pravidla ověřená na syntetických hvězdách, ne kalibrované pravděpodobnosti.
+
 ## Automatický režim
 
 Na kartě **Cíle a data** tlačítko **Spustit automatický režim** projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se výsledky ukládají zvlášť (`PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize ani ruční fity se nemění. Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.

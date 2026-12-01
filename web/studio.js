@@ -8,7 +8,8 @@ const names = {targets:'Cíle a data', analysis:'Analýza pulsací', review:'Ru�
 const labels = {
   data:'Přehled stažených dat', inventory:'Dostupnost v archivu', analysis:'Přehled analýzy',
   candidates:'Schválené kadence a módy', orbits:'Souhrn orbit', errors:'Odložené fity',
-  catalog:'Parametry z katalogů', catalog_test:'Katalogy pro omezený výběr'
+  catalog:'Parametry z katalogů', catalog_test:'Katalogy pro omezený výběr',
+  variability:'Charakteristiky módů (proměnnost)', variability_groups:'Charakteristiky hvězd (společné chování módů)'
 };
 const states = {running:'Běží', stopping:'Zastavuje se', done:'Hotovo', attention:'Ke kontrole', stopped:'Přerušeno', error:'Chyba'};
 const orbitKinds = {fit:'Fit k posouzení', partial:'Neúplný výsledek', failed:'Fit odložen', error:'Chyba výstupu'};
@@ -23,7 +24,8 @@ const artifactNames = {
   'rezidua.csv':'Rezidua CSV', 'pouzita_pm.csv':'Použitá PM CSV', 'vyrazena_pm.csv':'Vyřazená PM CSV'
 };
 const analysisNames = {pm_plot:'PM graf', fm_plot:'FM graf', track_plot:'TRACK graf',
-  reference_plot:'Referenční graf', pm:'PM CSV', fm:'FM CSV', track:'TRACK CSV', nyquist:'Kontrola Nyquistu'};
+  reference_plot:'Referenční graf', pm:'PM CSV', fm:'FM CSV', track:'TRACK CSV', nyquist:'Kontrola Nyquistu',
+  variability_plot:'Proměnnost (komplexní rovina)'};
 const cadenceSeconds = {'TESS 2 min':120, 'TESS 200 s':200, 'TESS 10 min':600, 'Kepler LC':1765.46, 'Kepler SC':58.85};
 const blockDays = {'TESS 2 min':25, 'TESS 200 s':25, 'TESS 10 min':25, 'Kepler LC':85, 'Kepler SC':28};
 
@@ -253,6 +255,7 @@ async function saveTargets(mode) {
 const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
 
 function actionOptions(kind) {
+  if(kind==='variability') return {};
   if(kind==='auto') {
     return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
             joint:checked('autoJoint'), no_drift:checked('autoNoDrift')};
@@ -287,7 +290,7 @@ async function start(kind) {
   const o=actionOptions(kind);
   const ids=projects[pid].targets||[];
   if(!ids.length && ['download','inventory','auto'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
-  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog'].includes(kind)) {
+  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability'].includes(kind)) {
     if(!window.confirm('Spustit tento krok pro celý projekt '+projects[pid].name+'?')) return;
     o.all_confirmed=true;
   }
@@ -511,7 +514,8 @@ async function refreshTable() {
 }
 function tableFilename(key) {
   return ({data:'prehled.csv',inventory:'prehled.csv',analysis:'prehled.csv',candidates:'kandidati_pro_fit.csv',
-    orbits:'souhrn_orbit.csv',errors:'chyby.csv',catalog:'vlastnosti_kandidatu.csv',catalog_test:'vlastnosti_kandidatu_zkouska.csv'})[key]||'vysledky.csv';
+    orbits:'souhrn_orbit.csv',errors:'chyby.csv',catalog:'vlastnosti_kandidatu.csv',catalog_test:'vlastnosti_kandidatu_zkouska.csv',
+    variability:'charakteristiky_modu.csv',variability_groups:'charakteristiky_skupin.csv'})[key]||'vysledky.csv';
 }
 
 async function loadAnalysis() {

@@ -93,6 +93,10 @@ def main():
                 return 0
             print(f"\n[AUTO] Kandidátů pro fit: {found}", flush=True)
         code, ok = run_step(index, total, step)
+        if not ok and step.get("optional"):
+            print(f"[AUTO] Krok „{step['title']}“ se nepovedl, ale není nutný; pokračuji dál.", flush=True)
+            attention = True
+            continue
         if not ok:
             print(f"\n[AUTO] Zastaveno: krok „{step['title']}“ selhal. Předchozí výsledky zůstávají uložené; "
                   "po opravě spusť automatiku znovu, hotové části se převezmou.", flush=True)

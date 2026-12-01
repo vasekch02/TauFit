@@ -134,6 +134,8 @@
             <label class="check"><input id="inTic" type="checkbox"> Uložit výsledky celého projektu přímo do složek TIC</label>
           </details>
           <div class="row actions"><button data-run="analysis_list" class="outline">Ověřit vstupy</button><button data-run="analysis_new" class="primary">Spustit analýzu</button><button data-run="analysis_resume" class="outline">Pokračovat z run.json</button></div>
+          <div class="row actions"><button data-run="variability" class="outline">Charakterizovat proměnnost</button><button data-table="variability" class="text-btn">Charakteristiky módů</button><button data-table="variability_groups" class="text-btn">Charakteristiky hvězd</button></div>
+          <p class="muted fine">Charakterizace změří u každého módu změny amplitudy a fáze, jejich vzájemnou vazbu a zbytky ve spektru okolí a předběžně je pojmenuje (dvojhvězda, zázněj, modulace amplitudy, trend, přístrojový efekt, stabilní). Výsledky jsou ve složce <code>promennost</code> a graf v komplexní rovině mezi grafy analýzy.</p>
           <div class="row secondary"><button data-run="reference_plots" class="text-btn">Doplnit referenční grafy</button><button data-table="analysis" class="text-btn">Přehled zpracování</button><button id="openAnalysisOutputs" class="text-btn">Grafy a tabulky módů</button></div>
           <p class="muted fine">Pokračování používá nastavení uloženého běhu. Dokončený výpočet PM ještě nepotvrzuje binaritu.</p>
         </section>

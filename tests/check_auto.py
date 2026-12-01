@@ -77,6 +77,11 @@ def main():
             lines = "\n".join(view["log"][-40:])
             assert view["code"] in (0, 1), lines
             assert "[AUTO] Hotovo" in "\n".join(view["log"]), lines
+            chars = list((base / "disk").rglob("charakteristiky_modu.csv"))
+            assert chars, "variability characterisation missing in automatic mode"
+            char_rows = list(csv.DictReader(chars[0].open(encoding="utf-8")))
+            assert char_rows and all("dvojhvězda" in r["labels"] for r in char_rows if r["cadence"] == "1765s"), char_rows
+            print("Characterisation in automatic mode:", {r["mode"]: r["labels"] for r in char_rows})
             lists = list((base / "disk").rglob("kandidati_automaticky.csv"))
             assert lists, lines
             rows = list(csv.DictReader(lists[0].open(encoding="utf-8")))
