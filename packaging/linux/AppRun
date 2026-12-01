@@ -17,4 +17,7 @@ if [ -n "${APPIMAGE:-}" ] && [ "${TAUFIT_NO_MENU:-}" != "1" ]; then
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
   fi
 fi
+# Přibalené knihovny pro okno (Qt/X11); TauFit je nepředává externím programům.
+export TAUFIT_BUNDLED_LIBS="$HERE/usr/lib"
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$HERE/usr/python/bin/python3" -X utf8 "$HERE/usr/app/taufit.py" "$@"

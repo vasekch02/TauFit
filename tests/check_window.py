@@ -28,7 +28,8 @@ def run(base, life, wait):
         browser.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
         browser.chmod(0o755)
     log = base / f"log_{life}.json"
-    env = {**os.environ, "TAUFIT_APP_BROWSER": str(browser), "FB_LOG": str(log), "FB_LIFE": str(life)}
+    # TAUFIT_WINDOW=app: test the browser-window fallback (the native window is tested by the build).
+    env = {**os.environ, "TAUFIT_WINDOW": "app", "TAUFIT_APP_BROWSER": str(browser), "FB_LOG": str(log), "FB_LIFE": str(life)}
     proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0",
                              "--state-dir", str(base / f"state_{life}")], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")

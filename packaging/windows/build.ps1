@@ -67,6 +67,13 @@ if (Test-Path $demo) { Remove-Item $demo -Recurse -Force }
 if ($LASTEXITCODE -ne 0) { throw "synthetic orbit demo failed in the bundle" }
 & $exe -X utf8 (Join-Path $Root "tests\check_server.py")
 if ($LASTEXITCODE -ne 0) { throw "server smoke test failed in the bundle" }
+# Native window (WebView2) from inside the bundle. Non-fatal: if it cannot open,
+# TauFit falls back to an Edge app window, so the build still succeeds.
+$env:TAUFIT_WINDOW_SELFTEST = "1"
+$selftest = & $exe -X utf8 (Join-Path $App "taufit.py") --port 0 --state-dir (Join-Path $Build "okno-test") 2>&1 | Out-String
+Remove-Item Env:TAUFIT_WINDOW_SELFTEST
+Write-Host ($selftest -split "`n" | Select-String "TAUFIT-SELFTEST|okno|Okno")
+if ($selftest -match '"api": true') { Write-Host "Native window: OK" } else { Write-Host "::warning::Native window self-test did not pass; the app will use the Edge window fallback." }
 Write-Host "Bundle ready: $App"
 
 if ($Installer) {

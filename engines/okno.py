@@ -1,0 +1,167 @@
+"""Vlastní okno aplikace TauFit (pywebview).
+
+Rozhraní zůstává stejné (HTML ze místního serveru), ale zobrazuje se ve
+skutečném okně programu: ve Windows přes WebView2 (součást systému), na Linuxu
+přes přibalené Qt WebEngine, na macOS přes WebKit. Žádný prohlížeč se neotevírá.
+
+Když vlastní okno spustit nejde (chybí knihovna, starý systém), TauFit
+pokračuje náhradou: okno aplikace v Edge/Chrome, případně karta prohlížeče.
+"""
+from __future__ import annotations
+
+import base64
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import webbrowser
+
+TITLE = "TauFit"
+# Značka v User-Agent: server podle ní povolí okně komunikaci se stránkou (eval).
+USER_AGENT_MARK = "TauFitWindow/1"
+
+
+def backend():
+    if os.name == "nt":
+        return "edgechromium"
+    if sys.platform == "darwin":
+        return "cocoa"
+    return "qt"
+
+
+def prepare_environment():
+    if not sys.platform.startswith("linux"):
+        return
+    # Chromium v Qt WebEngine pod rootem (kontejnery, CI) vyžaduje --no-sandbox.
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        if "--no-sandbox" not in flags:
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " --no-sandbox").strip()
+    os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false;js=false")
+
+
+_QT_PROBE = (
+    "import sys\n"
+    "from PyQt6.QtWidgets import QApplication\n"
+    "from PyQt6 import QtWebEngineWidgets\n"
+    "app = QApplication(sys.argv)\n"
+    "print('taufit-okno-ok')\n"
+)
+
+
+def available():
+    """Lze otevřít vlastní okno? Qt se zkouší v samostatném procesu: chybějící
+    systémová knihovna by jinak shodila celý program bez možnosti zachytit chybu."""
+    if os.environ.get("TAUFIT_WINDOW", "").lower() in {"browser", "app", "none"}:
+        return False
+    try:
+        import webview  # noqa: F401
+    except Exception:
+        return False
+    if backend() != "qt":
+        return True
+    prepare_environment()
+    try:
+        probe = subprocess.run([sys.executable, "-c", _QT_PROBE], capture_output=True, text=True,
+                               timeout=60, env=os.environ)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0 and "taufit-okno-ok" in probe.stdout
+
+
+def _user_agent():
+    """Výchozí User-Agent daného enginu + naše značka."""
+    base = {"edgechromium": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
+            "qt": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine Chrome/130.0 Safari/537.36",
+            "cocoa": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"}[backend()]
+    return f"{base} {USER_AGENT_MARK}"
+
+
+class Api:
+    """Funkce, které stránka volá přes window.pywebview.api."""
+
+    def __init__(self):
+        self.window = None
+
+    def save_file(self, name, data_base64):
+        import webview
+        name = Path(str(name)).name or "vysledek"
+        chosen = self.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=name)
+        if not chosen:
+            return ""
+        path = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        path.write_bytes(base64.b64decode(data_base64))
+        return str(path)
+
+    def open_external(self, url):
+        if isinstance(url, str) and url.startswith(("http://127.0.0.1:", "https://")):
+            webbrowser.open(url)
+
+    def quit(self):
+        threading.Timer(.3, self.window.destroy).start()
+
+
+def run(address, stopped, busy, storage):
+    """Otevře okno a blokuje, dokud není zavřené.
+
+    stopped: threading.Event, nastaví se po zastavení serveru (tlačítko Ukončit).
+    busy(): True, pokud běží výpočet – zavření okna se pak potvrzuje.
+    Vrací False, pokud okno vůbec nešlo otevřít (volající použije náhradu).
+    """
+    import webview
+    prepare_environment()
+    api = Api()
+    window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
+                                   min_size=(960, 620), text_select=True, background_color="#f0f4f3")
+    api.window = window
+
+    def closing():
+        if busy():
+            return window.create_confirmation_dialog(
+                "Ukončit TauFit?",
+                "Běží výpočet. Zavřením okna se korektně zastaví a rozpracovaný stav zůstane uložený, "
+                "takže ho později můžeš dokončit. Opravdu ukončit?")
+        return True
+
+    window.events.closing += closing
+
+    def follow_server():
+        stopped.wait()
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+    threading.Thread(target=follow_server, daemon=True).start()
+    storage = Path(storage)
+    storage.mkdir(parents=True, exist_ok=True)
+    icon = Path(__file__).resolve().parent.parent / "web" / "taufit.png"
+    selftest = None
+    if os.environ.get("TAUFIT_WINDOW_SELFTEST"):
+        def selftest():
+            """Kontrola zevnitř skutečného okna (testy na GitHubu i ručně)."""
+            import json
+            import time
+            result = {}
+            for _ in range(120):
+                time.sleep(.5)
+                try:
+                    result = json.loads(window.evaluate_js(
+                        "JSON.stringify({title: document.title, ui: !!document.getElementById('project'),"
+                        " api: !!(window.pywebview && window.pywebview.api && window.pywebview.api.save_file),"
+                        " welcome: !!document.querySelector('dialog#welcome[open]')})") or "{}")
+                except Exception as exc:
+                    result = {"error": str(exc)}
+                if result.get("api") and result.get("ui"):
+                    break
+            print("TAUFIT-SELFTEST " + json.dumps(result, ensure_ascii=False), flush=True)
+            window.destroy()
+    try:
+        webview.start(selftest, gui=backend(), private_mode=False, storage_path=str(storage),
+                      user_agent=_user_agent(),
+                      icon=str(icon) if icon.is_file() else None)
+    except Exception as exc:  # WebView2/Qt se nepodařilo spustit
+        print(f"Vlastní okno nelze otevřít ({exc}); použiji náhradní způsob.", flush=True)
+        return False
+    return True

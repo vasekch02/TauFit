@@ -35,6 +35,7 @@ WEB = BASE / "web"
 sys.path.insert(0, str(ENGINES))
 import prohlizet_orbity as orbit_gallery
 import portable
+import okno
 
 DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
 PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
@@ -1003,8 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if mime.startswith("text/html"):
+            # Vlastní okno (pywebview) komunikuje se stránkou přes eval; povolíme ho jen jemu.
+            script = "'self' 'unsafe-eval'" if okno.USER_AGENT_MARK in self.headers.get("User-Agent", "") else "'self'"
             self.send_header("Content-Security-Policy",
-                             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                             f"default-src 'none'; script-src {script}; style-src 'self'; connect-src 'self'; "
                              "img-src 'self' blob: data:; frame-src http://127.0.0.1:*; frame-ancestors 'none'; "
                              "base-uri 'none'; form-action 'none'")
         if filename:
@@ -1196,7 +1199,7 @@ def open_ui(address, state, server, prefer_tab=False):
     time.sleep(.3)
     window = None if prefer_tab else portable.open_app_window(address, state)
     if window is None:
-        webbrowser.open(address)
+        portable.open_in_browser(address)
         return
     started = time.monotonic()
     code = window.wait()
@@ -1204,7 +1207,7 @@ def open_ui(address, state, server, prefer_tab=False):
         # Prohlížeč okno předal jiné své instanci a skončil hned; zavření pak nepoznáme.
         print("Okno aplikace nelze sledovat; TauFit ukonči tlačítkem Ukončit.", flush=True)
         if code not in (0, None):
-            webbrowser.open(address)
+            portable.open_in_browser(address)
         return
     print("Okno aplikace bylo zavřeno.", flush=True)
     server.shutdown()
@@ -1226,20 +1229,45 @@ def serve(a, state):
         except OSError:
             pass
         print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
-        if not a.no_open:
-            threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
 
         def shutdown_signal(*_):
             raise KeyboardInterrupt
 
         if hasattr(signal, "SIGTERM"):
             signal.signal(signal.SIGTERM, shutdown_signal)
+        stopped = threading.Event()
+
+        def serve_loop():
+            try:
+                server.serve_forever(poll_interval=.3)
+            finally:
+                stopped.set()
+
+        native = not a.no_open and not a.browser and okno.available()
         try:
-            server.serve_forever(poll_interval=.3)
+            if native:
+                # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
+                thread = threading.Thread(target=serve_loop, daemon=True)
+                thread.start()
+                busy = lambda: any(j.active() and j.cmd.role != "review" for j in list(jobs.jobs))
+                if okno.run(address, stopped, busy, state / "okno-data"):
+                    print("Okno aplikace bylo zavřeno.", flush=True)
+                    if not stopped.is_set():
+                        server.shutdown()
+                else:  # okno nešlo otevřít: náhradní okno v prohlížeči, server běží dál
+                    threading.Thread(target=open_ui, args=(address, state, server, False), daemon=True).start()
+                    while not stopped.wait(.5):
+                        pass
+            else:
+                if not a.no_open:
+                    threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
+                serve_loop()
         except KeyboardInterrupt:
             pass
         finally:
             print("\nUkončuji TauFit.", flush=True)
+            if not stopped.is_set():
+                threading.Thread(target=server.shutdown, daemon=True).start()
             jobs.close()
             (state / "server.json").unlink(missing_ok=True)
 
@@ -1286,7 +1314,7 @@ def cli():
         if address and not a.no_open:
             # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
             if a.browser or portable.open_app_window(address, state) is None:
-                webbrowser.open(address)
+                portable.open_in_browser(address)
             print(f"TauFit už běží: {address}", flush=True)
             return
         p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")

@@ -123,3 +123,5 @@ td {max-width:300px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
   .nav-setting {margin-top:0}.navfoot {display:none}.layout {grid-template-columns:1fr}.topbar {min-height:57px}
   .intro {margin-top:1.28rem}.options {grid-template-columns:1fr}
 }
+.navfoot button{margin-left:auto;background:transparent;color:#dcebe7;border:1px solid #4f6e6b}
+.navfoot button:hover{background:#25463f;color:#fff}

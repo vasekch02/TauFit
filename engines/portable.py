@@ -229,6 +229,33 @@ def app_profile_dir(browser, state):
     return Path(state) / "okno"
 
 
+def external_env():
+    """Prostředí pro cizí programy (prohlížeč): bez našich přibalených knihoven."""
+    env = os.environ.copy()
+    bundled = env.get("TAUFIT_BUNDLED_LIBS")
+    if bundled and env.get("LD_LIBRARY_PATH"):
+        kept = [p for p in env["LD_LIBRARY_PATH"].split(os.pathsep) if p and p != bundled]
+        if kept:
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
+        else:
+            env.pop("LD_LIBRARY_PATH")
+    return env
+
+
+def open_in_browser(address):
+    """Běžná karta prohlížeče (poslední náhrada), bez přibalených knihoven v prostředí."""
+    import webbrowser
+    if not os.environ.get("TAUFIT_BUNDLED_LIBS") or WINDOWS:
+        return webbrowser.open(address)
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    try:
+        subprocess.Popen([opener, address], env=external_env(), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError:
+        return webbrowser.open(address)
+
+
 def open_app_window(address, state):
     """Otevře TauFit jako samostatné okno. Vrátí proces okna, nebo None (pak běžná karta)."""
     browser = app_browser()
@@ -239,7 +266,8 @@ def open_app_window(address, state):
         profile.mkdir(parents=True, exist_ok=True)
         args = [browser, f"--app={address}", f"--user-data-dir={profile}", "--window-size=1440,920",
                 "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-features=Translate"]
-        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                   "env": external_env()}
         if not WINDOWS:
             options["start_new_session"] = True
         return subprocess.Popen(args, **options)

@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const value = id => $(id).value.trim();
+const fieldValue = id => $(id).value.trim();
 const checked = id => $(id).checked;
 const token = document.querySelector('meta[name=tess-session]').content;
 const names = {targets:'Cíle a data', analysis:'Analýza pulsací', review:'Ruční revize', fit:'Orbitální fit', results:'Výsledky'};
@@ -110,8 +110,8 @@ function tabs(which) {
     else nav.removeAttribute('aria-current');
   }
   $('breadcrumbs').textContent=(projects[pid]?.name||'Pracovní prostor')+' / '+names[which];
-  if(which==='results' && !currentGallery && value('resultDir')) {
-    if(projectState?.tables.orbits || projectState?.fit_ready_dirs?.includes(value('resultDir'))) {
+  if(which==='results' && !currentGallery && fieldValue('resultDir')) {
+    if(projectState?.tables.orbits || projectState?.fit_ready_dirs?.includes(fieldValue('resultDir'))) {
       loadGallery(false).catch(error);
     }
   }
@@ -153,34 +153,34 @@ function useFormat(project) {
 function refreshFitFields(resetOutput=false) {
   const p=projects[pid];
   if(!p) return;
-  const ids=p.targets||[], fromScope=value('fitPmSource')==='scoped';
-  const single=value('fitSource')==='single';
+  const ids=p.targets||[], fromScope=fieldValue('fitPmSource')==='scoped';
+  const single=fieldValue('fitSource')==='single';
   const filt=cadences('fit').length>0;
   $('fitSingle').hidden=!single;
-  $('fitModes').disabled=value('fitCombine')==='joint';
-  if(ids.length===1&&(!value('fitTic')||resetOutput)) $('fitTic').value=ids[0];
+  $('fitModes').disabled=fieldValue('fitCombine')==='joint';
+  if(ids.length===1&&(!fieldValue('fitTic')||resetOutput)) $('fitTic').value=ids[0];
   const base=(ids.length ? projectState?.analysis_used : p.pm) || p.pm;
   let suggested=p.orbits;
-  const joint=value('fitCombine')==='joint';
+  const joint=fieldValue('fitCombine')==='joint';
   if(joint && !p.orbits.endsWith('_spolecne')) suggested=p.orbits+'_spolecne';
   if(!joint && p.orbits.endsWith('_spolecne')) suggested=p.orbits.replace(/_spolecne$/,'');
   if(ids.length || single || filt) {
-    const suffix=single && !ids.length && /^\d+$/.test(value('fitTic')) ? '_TIC_'+value('fitTic') : '';
+    const suffix=single && !ids.length && /^\d+$/.test(fieldValue('fitTic')) ? '_TIC_'+fieldValue('fitTic') : '';
     suggested=pathJoin(base, 'orbitalni_fity_'+(fromScope?'aktivni_':'vybrane_')+
-      (value('fitCombine')==='joint'?'spolecne':'zvlast')+suffix);
+      (fieldValue('fitCombine')==='joint'?'spolecne':'zvlast')+suffix);
   }
-  if(resetOutput || !value('fitOut') || value('fitOut')===desiredFitOut) $('fitOut').value=suggested;
+  if(resetOutput || !fieldValue('fitOut') || fieldValue('fitOut')===desiredFitOut) $('fitOut').value=suggested;
   desiredFitOut=suggested;
   $('fitHint').textContent=single?'Použij jen pro ověření konkrétního TIC. Vynechané módy se berou podle filtrů fitteru.'
     : 'Seznam pro fit: '+(fromScope ? pathJoin(base,'PM_grafy/revize/kandidati_pro_fit.csv') : (projectState?.candidate_path||p.candidates||pathJoin(p.review,'kandidati_pro_fit.csv')));
 }
 function refreshReviewFields(preferDefault=false) {
   if(!projects[pid]) return;
-  const p=projects[pid], isScoped=value('reviewSource')==='scoped';
+  const p=projects[pid], isScoped=fieldValue('reviewSource')==='scoped';
   if(preferDefault) $('reviewScope').value=(isScoped?projectState?.scoped_review_union:projectState?.review_is_union)?'extend':'regular';
-  if(isScoped && ['extend','cadences'].includes(value('reviewScope')) && !projectState?.scoped_review_union) $('reviewScope').value='regular';
-  $('unionBox').hidden=value('reviewScope')!=='union';
-  $('reviewStyle').disabled=value('reviewScope')!=='regular';
+  if(isScoped && ['extend','cadences'].includes(fieldValue('reviewScope')) && !projectState?.scoped_review_union) $('reviewScope').value='regular';
+  $('unionBox').hidden=fieldValue('reviewScope')!=='union';
+  $('reviewStyle').disabled=fieldValue('reviewScope')!=='regular';
   if($('reviewStyle').disabled) $('reviewStyle').value='manual';
   $('reviewPath').textContent='Rozhodnutí: '+(isScoped && projectState ? pathJoin(projectState.analysis_used,'PM_grafy/revize') : p.review);
 }
@@ -218,7 +218,7 @@ async function refreshState(reset=false) {
     updateOption(key,'scoped',available);
     if(!available) $(key).value='project';
   }
-  const resultDirs=Array.from(new Set([...(d.orbit_dirs||[]),value('resultDir'),lastJobOut].filter(Boolean)));
+  const resultDirs=Array.from(new Set([...(d.orbit_dirs||[]),fieldValue('resultDir'),lastJobOut].filter(Boolean)));
   $('resultDirs').replaceChildren();
   for(const folder of resultDirs) option($('resultDirs'),folder,folder);
   refreshFitFields(reset);
@@ -239,7 +239,7 @@ async function switchProject(id) {
   await poll();
 }
 async function saveTargets(mode) {
-  const text=mode==='single'?value('singleTic'):mode==='txt'?$('txtText').value:'';
+  const text=mode==='single'?fieldValue('singleTic'):mode==='txt'?$('txtText').value:'';
   const r=await api('/api/targets',{id:pid,mode,text});
   projects[pid].targets=r.targets;
   if(r.targets.join(',')!==previousTargets) {
@@ -253,27 +253,27 @@ const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] inp
 
 function actionOptions(kind) {
   if(['download','inventory'].includes(kind)) {
-    return {mission:value('mission'), kepler_cadence:value('keplerCadence'), segment_by:value('segmentBy'),
-            lc_target:value('lcTarget'), lc_min:value('lcMin'), lc_max:value('lcMax'),
-            sc_target:value('scTarget'), sc_min:value('scMin'), sc_max:value('scMax'),
-            points_target:value('pointsTarget'), points_min:value('pointsMin'), points_max:value('pointsMax'),
-            cadence_mode:value('downloadCadence'), format:value('downloadFormat'), limit:value('downloadLimit'),
-            segment_days:value('segmentDays'), min_days:value('minDays'), max_days:value('maxDays'),
-            coverage:value('coverage'), gap_days:value('gapDays'), refresh_archive:checked('refreshArchive'), keep_fits:checked('keepFits')};
+    return {mission:fieldValue('mission'), kepler_cadence:fieldValue('keplerCadence'), segment_by:fieldValue('segmentBy'),
+            lc_target:fieldValue('lcTarget'), lc_min:fieldValue('lcMin'), lc_max:fieldValue('lcMax'),
+            sc_target:fieldValue('scTarget'), sc_min:fieldValue('scMin'), sc_max:fieldValue('scMax'),
+            points_target:fieldValue('pointsTarget'), points_min:fieldValue('pointsMin'), points_max:fieldValue('pointsMax'),
+            cadence_mode:fieldValue('downloadCadence'), format:fieldValue('downloadFormat'), limit:fieldValue('downloadLimit'),
+            segment_days:fieldValue('segmentDays'), min_days:fieldValue('minDays'), max_days:fieldValue('maxDays'),
+            coverage:fieldValue('coverage'), gap_days:fieldValue('gapDays'), refresh_archive:checked('refreshArchive'), keep_fits:checked('keepFits')};
   }
   if(kind.startsWith('analysis_')) {
     return {modes:[['pm','modePm'],['fm','modeFm'],['track','modeTrack']].filter(([,k])=>checked(k)).map(([m])=>m),
-      cadences:cadences('analysis'), plot_level:value('plotLevel'), nfreq:value('nfreq'), workers:value('workers'),
-      group_limit:value('groupLimit'), limit:value('segmentLimit'), in_tic:checked('inTic'),
-      nyquist:value('nyquistMode'), nyquist_fmax:value('nyquistFmax')};
+      cadences:cadences('analysis'), plot_level:fieldValue('plotLevel'), nfreq:fieldValue('nfreq'), workers:fieldValue('workers'),
+      group_limit:fieldValue('groupLimit'), limit:fieldValue('segmentLimit'), in_tic:checked('inTic'),
+      nyquist:fieldValue('nyquistMode'), nyquist_fmax:fieldValue('nyquistFmax')};
   }
-  if(kind==='review') return {scope:value('reviewScope'),style:value('reviewStyle'),lists:value('unionLists'),active:value('reviewSource')==='scoped'};
-  if(kind==='fit' || kind==='fit_list') return {source:value('fitSource'), active:value('fitPmSource')==='scoped',
-      out:value('fitOut'), tic:value('fitTic'), fit_modes:value('fitModes'), cadences:cadences('fit'),
-      joint:value('fitCombine')==='joint', period_min:value('periodMin'), period_max:value('periodMax'),
-      period_guess:value('periodGuess'), primary_mass:value('primaryMass'), no_drift:checked('noDrift'), diagonal:checked('diagonal')};
-  if(kind==='catalog') return {directory:value('resultDir'),masses:value('catalogMasses'),catalog_limit:value('catalogLimit'),gaia:checked('catalogGaia'),tic_mass:checked('ticMass')};
-  if(kind==='gallery_export') return {directory:value('resultDir')};
+  if(kind==='review') return {scope:fieldValue('reviewScope'),style:fieldValue('reviewStyle'),lists:fieldValue('unionLists'),active:fieldValue('reviewSource')==='scoped'};
+  if(kind==='fit' || kind==='fit_list') return {source:fieldValue('fitSource'), active:fieldValue('fitPmSource')==='scoped',
+      out:fieldValue('fitOut'), tic:fieldValue('fitTic'), fit_modes:fieldValue('fitModes'), cadences:cadences('fit'),
+      joint:fieldValue('fitCombine')==='joint', period_min:fieldValue('periodMin'), period_max:fieldValue('periodMax'),
+      period_guess:fieldValue('periodGuess'), primary_mass:fieldValue('primaryMass'), no_drift:checked('noDrift'), diagonal:checked('diagonal')};
+  if(kind==='catalog') return {directory:fieldValue('resultDir'),masses:fieldValue('catalogMasses'),catalog_limit:fieldValue('catalogLimit'),gaia:checked('catalogGaia'),tic_mass:checked('ticMass')};
+  if(kind==='gallery_export') return {directory:fieldValue('resultDir')};
   return {};
 }
 async function start(kind) {
@@ -334,7 +334,7 @@ function renderReview() {
     $('reviewFrame').hidden=!next;
     if(next) $('reviewFrame').src=next;
     else {$('reviewFrame').src='about:blank';$('reviewFrame').removeAttribute('src');}
-    $('openReviewTab').hidden=!next;
+    $('openReviewTab').hidden=!next || !!nativeApi();
     if(next) $('openReviewTab').href=next;
     else $('openReviewTab').removeAttribute('href');
     if(next && view==='review') say('');
@@ -404,8 +404,8 @@ function fillProjectForm(p) {
 async function saveProject() {
   smallError('settingsError',null);
   try {
-    const data={id:settingsId,name:value('projectName'),ls_engine:value('lsEngine'),orbit_engine:value('orbitEngine')};
-    for(const key of Object.keys(fieldNames)) data[key]=value('s-'+key);
+    const data={id:settingsId,name:fieldValue('projectName'),ls_engine:fieldValue('lsEngine'),orbit_engine:fieldValue('orbitEngine')};
+    for(const key of Object.keys(fieldNames)) data[key]=fieldValue('s-'+key);
     const r=await api('/api/projects',data);
     projects=r.projects;$('settings').close();
     await switchProject(r.id);
@@ -416,7 +416,7 @@ function pick(field,isFile) {
   $('pickerTitle').textContent=isFile?'Vybrat soubor':'Vybrat složku';
   $('pickerAccept').hidden=isFile;
   $('picker').showModal();
-  browse(value(field)||projects[pid]?.data||'').catch(e=>smallError('pickerError',e));
+  browse(fieldValue(field)||projects[pid]?.data||'').catch(e=>smallError('pickerError',e));
 }
 async function browse(path) {
   smallError('pickerError',null);
@@ -459,9 +459,18 @@ function makeTable(columns, rows) {
   table.append(body);wrap.append(table);
   return wrap;
 }
+const nativeApi=()=>window.pywebview?.api;
+function base64Of(blob) {
+  return new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=fail;r.readAsDataURL(blob);});
+}
 async function download(url, name) {
   const r=await request(url);
   const blob=await r.blob();
+  if(nativeApi()?.save_file) {   // vlastní okno: běžné dialogové okno „Uložit jako“
+    const saved=await nativeApi().save_file(name, await base64Of(blob));
+    if(saved) say('Uloženo: '+saved);
+    return;
+  }
   const link=el('a');
   link.href=URL.createObjectURL(blob);link.download=name;
   document.body.append(link);link.click();link.remove();
@@ -469,8 +478,8 @@ async function download(url, name) {
 }
 function openTable(key) {
   tableKey=key;currentTableOptions={};
-  if(['orbits','errors','catalog','catalog_test'].includes(key)) currentTableOptions.directory=value('resultDir');
-  if(key==='candidates' && value('reviewSource')==='scoped') currentTableOptions.active='1';
+  if(['orbits','errors','catalog','catalog_test'].includes(key)) currentTableOptions.directory=fieldValue('resultDir');
+  if(key==='candidates' && fieldValue('reviewSource')==='scoped') currentTableOptions.active='1';
   $('tableTitle').textContent=labels[key]||key;
   $('tableQuery').value='';$('tableData').replaceChildren();$('tableHint').textContent='Načítám…';
   if(!$('tableDialog').open) $('tableDialog').showModal();
@@ -479,7 +488,7 @@ function openTable(key) {
 async function refreshTable() {
   const gen=++tableLoading;
   try {
-    const d=await api(endpoint('/api/table',{key:tableKey,q:value('tableQuery'),...currentTableOptions}));
+    const d=await api(endpoint('/api/table',{key:tableKey,q:fieldValue('tableQuery'),...currentTableOptions}));
     if(gen!==tableLoading) return;
     $('tableHint').textContent=d.path+' · '+human(d.match)+' odpovídajících řádků'+(d.match>d.rows.length?' · prvních '+d.rows.length:'');
     $('tableData').replaceChildren(makeTable(d.columns,d.rows));
@@ -495,7 +504,7 @@ function tableFilename(key) {
 async function loadAnalysis() {
   const generation=++analysisGeneration;
   $('analysisOutputs').hidden=false;
-  const source=value('analysisOutputSource');
+  const source=fieldValue('analysisOutputSource');
   $('analysisHint').textContent='Načítám…';
   $('analysisPlot').hidden=true;
   try {
@@ -507,8 +516,8 @@ async function loadAnalysis() {
   }
 }
 function filterAnalysis(updateText=true) {
-  const q=value('scanQuery').replace(/^TIC[_ ]*/i,'');
-  const old=value('analysisGroup'), s=$('analysisGroup');
+  const q=fieldValue('scanQuery').replace(/^TIC[_ ]*/i,'');
+  const old=fieldValue('analysisGroup'), s=$('analysisGroup');
   const groups=analysisRows.filter(g=>g.tic.includes(q));
   s.replaceChildren();
   for(const x of groups) option(s,x.id,x.tic+' / '+x.cadence);
@@ -517,19 +526,19 @@ function filterAnalysis(updateText=true) {
   showAnalysis();
 }
 function showAnalysis() {
-  const x=analysisRows.find(g=>g.id===value('analysisGroup'));
+  const x=analysisRows.find(g=>g.id===fieldValue('analysisGroup'));
   const bar=$('analysisFileActions');
   bar.replaceChildren();
   $('analysisPlot').hidden=true;
   if(!x) {analysisImageGeneration++;return;}
   const select=x.files.find(k=>k.endsWith('_plot'));
   for(const key of x.files) {
-    const selectFile={source:value('analysisOutputSource'),group:x.id,file:key};
+    const selectFile={source:fieldValue('analysisOutputSource'),group:x.id,file:key};
     const url=endpoint('/api/analysis-file',selectFile);
     bar.append(button(analysisNames[key]||key,guard(()=>key.endsWith('_plot')?
       setAnalysisImage(url):key==='nyquist'?showNyquist(url):download(url,key+'.csv'))));
   }
-  if(select) setAnalysisImage(endpoint('/api/analysis-file',{source:value('analysisOutputSource'),group:x.id,file:select})).catch(error);
+  if(select) setAnalysisImage(endpoint('/api/analysis-file',{source:fieldValue('analysisOutputSource'),group:x.id,file:select})).catch(error);
 }
 async function showNyquist(url) {
   const r=await (await request(url)).json();
@@ -555,7 +564,7 @@ async function setAnalysisImage(url) {
 
 async function loadGallery(explicit=true) {
   const gen=++galleryGeneration;
-  const dir=value('resultDir');
+  const dir=fieldValue('resultDir');
   if(!dir) { if(explicit) throw new Error('Vyber složku s orbitami.'); return; }
   $('galleryPanel').hidden=false;
   $('galleryHint').textContent='Načítám přehled fitů…';
@@ -583,8 +592,8 @@ async function loadGallery(explicit=true) {
 function filterGallery(keep=true) {
   if(!currentGallery) return;
   const old=keep?galleryRows[orbitIndex]?.id:'';
-  const query=value('orbitQuery').replace(/^TIC[_ ]*/i,'');
-  const scope=value('orbitScope'), cad=value('orbitCadence');
+  const query=fieldValue('orbitQuery').replace(/^TIC[_ ]*/i,'');
+  const scope=fieldValue('orbitScope'), cad=fieldValue('orbitCadence');
   galleryRows=currentGallery.items.filter(r=>(!query||r.tic.includes(query))&&(!cad||r.cadence===cad)
     &&(scope==='all'||scope==='current'&&r.current||scope==='problems'&&r.kind!=='fit'));
   orbitIndex=Math.max(0,galleryRows.findIndex(r=>r.id===old));
@@ -692,7 +701,7 @@ for(const [key,label] of Object.entries(fieldNames)) {
 }
 $('newProject').onclick=()=>{settingsId='';fillProjectForm({});};
 $('fillPaths').onclick=()=>{
-  const base=normPath(value('s-data'));
+  const base=normPath(fieldValue('s-data'));
   if(!base) {smallError('settingsError','Nejdřív vyber složku dat.');return;}
   const pm=pathJoin(base,'analyza_usporna');
   $('s-analysis').value=$('s-pm').value=pm;
@@ -700,7 +709,7 @@ $('fillPaths').onclick=()=>{
   $('s-orbits').value=pathJoin(pm,'orbitalni_fity_spolecne');
 };
 $('saveProject').onclick=saveProject;
-$('project').onchange=guard(()=>switchProject(value('project')));
+$('project').onchange=guard(()=>switchProject(fieldValue('project')));
 $('typeSingle').onclick=()=>setMode('single');
 $('typeTxt').onclick=()=>setMode('txt');
 for(const k of ['singleTic','txtText']) $(k).oninput=()=>{targetDirty=true;updateScope();};
@@ -715,8 +724,8 @@ $('txtFile').onchange=guard(async ()=>{
   targetDirty=true;updateScope();
   await saveTargets('txt');
 });
-$('pickerGo').onclick=guard(()=>browse(value('pickerPath')));
-$('pickerPath').onkeydown=guard(e=>{if(e.key==='Enter')return browse(value('pickerPath'));});
+$('pickerGo').onclick=guard(()=>browse(fieldValue('pickerPath')));
+$('pickerPath').onkeydown=guard(e=>{if(e.key==='Enter')return browse(fieldValue('pickerPath'));});
 $('pickerUp').onclick=guard(()=>picker?.location&&browse(picker.location.parent));
 $('pickerHome').onclick=guard(()=>picker?.location&&browse(picker.location.home));
 $('pickerAccept').onclick=()=>picker?.location&&acceptPick(picker.location.path);
@@ -724,7 +733,7 @@ $('tableQuery').oninput=()=>{clearTimeout(window.tessTableDelay);window.tessTabl
 $('tableDownload').onclick=guard(()=>download(endpoint('/api/table-file',{key:tableKey,...currentTableOptions}),tableFilename(tableKey)));
 $('activityToggle').onclick=()=>showActivity($('activity').hidden);
 $('hideActivity').onclick=()=>showActivity(false);
-$('jobSelect').onchange=()=>{jobId=value('jobSelect');poll();};
+$('jobSelect').onchange=()=>{jobId=fieldValue('jobSelect');poll();};
 $('stopJob').onclick=guard(()=>stopJob(jobId));
 $('reviewStop').onclick=guard(()=>stopJob(jobs.find(j=>j.role==='review'&&j.project===pid&&isActive(j))?.id));
 $('reviewSource').onchange=()=>refreshReviewFields(true);
@@ -735,7 +744,7 @@ $('loadGallery').onclick=guard(()=>loadGallery());
 $('resultDir').onchange=()=>{currentGallery=null;$('galleryPanel').hidden=true;};
 for(const k of ['orbitCadence','orbitScope']) $(k).onchange=()=>filterGallery();
 $('orbitQuery').oninput=()=>filterGallery();
-$('orbitSelect').onchange=()=>{orbitIndex=Number(value('orbitSelect'));showOrbit().catch(error);};
+$('orbitSelect').onchange=()=>{orbitIndex=Number(fieldValue('orbitSelect'));showOrbit().catch(error);};
 $('orbitPrev').onclick=()=>moveOrbit(-1);$('orbitNext').onclick=()=>moveOrbit(1);
 $('openAnalysisOutputs').onclick=$('analysisOutputSource').onchange=$('reloadAnalysisOutputs').onclick=guard(loadAnalysis);
 $('scanQuery').oninput=()=>filterAnalysis();
@@ -746,9 +755,9 @@ window.addEventListener('keydown',e=>{
 });
 
 function refreshSegmentation() {
-  const points=value('segmentBy')==='points';
+  const points=fieldValue('segmentBy')==='points';
   $('segDays').hidden=points;$('segPoints').hidden=!points;
-  const n=Number(value('pointsTarget'));
+  const n=Number(fieldValue('pointsTarget'));
   if(points && n>0) {
     const parts=Object.entries(cadenceSeconds).map(([name,sec])=>{
       const days=n*sec/86400;
@@ -758,16 +767,16 @@ function refreshSegmentation() {
   }
 }
 function refreshMission() {
-  const kepler=value('mission')!=='tess';
+  const kepler=fieldValue('mission')!=='tess';
   $('keplerCadence').disabled=!kepler;
-  $('downloadCadence').disabled=value('mission')==='kepler';
+  $('downloadCadence').disabled=fieldValue('mission')==='kepler';
   updateOption('downloadFormat','legacy',!kepler);
   if(kepler) $('downloadFormat').value='compact';
 }
 async function createQuickProject() {
   smallError('welcomeError',null);
   try {
-    const r=await api('/api/projects/quick',{name:value('welcomeName'),folder:value('welcomeFolder')});
+    const r=await api('/api/projects/quick',{name:fieldValue('welcomeName'),folder:fieldValue('welcomeFolder')});
     projects=r.projects;$('welcome').close();
     if(!pid) setInterval(poll,1600);
     await switchProject(r.id);
@@ -783,12 +792,12 @@ async function quitStudio() {
   }
   quitting=true;
   document.body.replaceChildren(el('p','TauFit byl ukončen. Okno můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
-  setTimeout(()=>window.close(),600);  // samostatné okno aplikace se zavře samo
+  setTimeout(()=>nativeApi()?.quit ? nativeApi().quit() : window.close(),600);  // okno aplikace se zavře samo
 }
 let quitting=false;
 // Zavření okna ukončí TauFit; běžící výpočet by se zastavil (stav se uloží), proto se zeptáme.
 window.addEventListener('beforeunload',e=>{
-  if(quitting || !jobs.some(j=>isActive(j) && j.role!=='review')) return;
+  if(quitting || nativeApi() || !jobs.some(j=>isActive(j) && j.role!=='review')) return;
   e.preventDefault(); e.returnValue='';
 });
 $('segmentBy').onchange=refreshSegmentation;

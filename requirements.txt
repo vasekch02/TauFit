@@ -3,3 +3,8 @@ scipy>=1.11,<2
 astropy>=6,<8
 matplotlib>=3.8,<4
 lightkurve>=2.5,<3
+# Vlastní okno aplikace (ve Windows přes systémové WebView2, na Linuxu přes přibalené Qt)
+pywebview>=5,<7
+PyQt6>=6.5,<7 ; sys_platform == "linux"
+PyQt6-WebEngine>=6.5,<7 ; sys_platform == "linux"
+qtpy>=2 ; sys_platform == "linux"

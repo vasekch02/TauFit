@@ -37,6 +37,21 @@ PY="$APPDIR/usr/python/bin/python3"
 "$PY" -m pip install --upgrade --no-warn-script-location pip
 "$PY" -m pip install --no-warn-script-location -r "$ROOT/requirements.txt"
 
+# 2b) Small X11 libraries Qt needs for its window but many systems lack
+#     (e.g. libxcb-cursor0). Taken from the build system (Ubuntu 22.04 in CI) for
+#     broad compatibility. If unavailable, TauFit falls back to a browser window.
+mkdir -p "$APPDIR/usr/lib"
+DEBS="$(mktemp -d)"
+if (cd "$DEBS" && apt-get download libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+        libxcb-render-util0 libxkbcommon-x11-0 libxcb-util1 >/dev/null 2>&1); then
+  for deb in "$DEBS"/*.deb; do dpkg-deb -x "$deb" "$DEBS/x"; done
+  find "$DEBS/x" -name "*.so*" \( -type f -o -type l \) -exec cp -a {} "$APPDIR/usr/lib/" \;
+  echo "Přibaleny knihovny X11: $(ls "$APPDIR/usr/lib" | tr '\n' ' ')"
+else
+  echo "VAROVÁNÍ: knihovny X11 se nepodařilo stáhnout; vlastní okno bude záviset na systému."
+fi
+rm -rf "$DEBS"
+
 # 3) Application
 mkdir -p "$APPDIR/usr/app"
 cp -r "$ROOT/taufit.py" "$ROOT/CTI_ME.md" "$ROOT/requirements.txt" "$ROOT/engines" "$ROOT/web" "$APPDIR/usr/app/"
@@ -55,6 +70,15 @@ cp "$ROOT/packaging/linux/taufit.png" "$APPDIR/.DirIcon"
 rm -rf "$BUILD/demo_fit"
 "$PY" -X utf8 "$APPDIR/usr/app/engines/run_engine.py" fittovani_orbit_kompaktni.py --demo --root "$BUILD" --out "$BUILD/demo_fit" --quiet
 "$PY" -X utf8 "$ROOT/tests/check_server.py"
+# Vlastní okno (Qt) zevnitř balíčku, pokud je k dispozici virtuální displej. Nezávazné:
+# stroj bez grafických knihoven okno neotevře a TauFit pak použije náhradní okno.
+if command -v xvfb-run >/dev/null 2>&1; then
+  out="$(LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" TAUFIT_WINDOW_SELFTEST=1 \
+         timeout 180 xvfb-run -a "$PY" -X utf8 "$APPDIR/usr/app/taufit.py" --port 0 --state-dir "$BUILD/okno-test" 2>&1 || true)"
+  echo "$out" | grep "TAUFIT-SELFTEST" || echo "VAROVÁNÍ: test vlastního okna nic nevrátil"
+  echo "$out" | grep -q '"api": true' && echo "Vlastní okno: OK" || echo "::warning::Vlastní okno se v testu neotevřelo (použije se náhradní okno)."
+  rm -rf "$BUILD/okno-test"
+fi
 find "$APPDIR/usr/app" -name "__pycache__" -path "*tests*" -prune -exec rm -rf {} + 2>/dev/null || true
 
 # 5) AppImage
@@ -63,6 +87,7 @@ if [ ! -f "$TOOL" ]; then
   curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$TOOL"
   chmod +x "$TOOL"
 fi
+chmod -R a+rX "$APPDIR"
 rm -f "$BUILD/TauFit-x86_64.AppImage"
 ARCH=x86_64 VERSION="$VERSION" "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$BUILD/TauFit-x86_64.AppImage"
 
