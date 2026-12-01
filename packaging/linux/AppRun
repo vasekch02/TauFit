@@ -20,4 +20,6 @@ fi
 # Přibalené knihovny pro okno (Qt/X11); TauFit je nepředává externím programům.
 export TAUFIT_BUNDLED_LIBS="$HERE/usr/lib"
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Spuštěno bez terminálu (ikona, dvojklik): výpis do ~/.config/taufit/taufit.log
+[ -t 1 ] || export TAUFIT_LOG=1
 exec "$HERE/usr/python/bin/python3" -X utf8 "$HERE/usr/app/taufit.py" "$@"

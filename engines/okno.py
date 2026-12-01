@@ -92,6 +92,29 @@ def _user_agent():
     return f"{base} {USER_AGENT_MARK}"
 
 
+CURRENT = {"window": None}
+
+
+def focus():
+    """Přenese otevřené okno TauFitu do popředí (při opakovaném spuštění z ikony)."""
+    window = CURRENT["window"]
+    if window is None:
+        return False
+    import time
+    for action in ("restore", "show"):
+        try:
+            getattr(window, action)()
+        except Exception:
+            pass
+    try:  # krátké „vždy navrchu“ spolehlivě přenese okno dopředu ve Windows i Linuxu
+        window.on_top = True
+        time.sleep(.3)
+        window.on_top = False
+    except Exception:
+        pass
+    return True
+
+
 class Api:
     """Funkce, které stránka volá přes window.pywebview.api."""
 
@@ -130,13 +153,17 @@ def run(address, stopped, busy, storage):
     window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
                                    min_size=(960, 620), text_select=True, background_color="#f0f4f3")
     api.window = window
+    CURRENT["window"] = window
 
     def closing():
-        if busy():
-            return window.create_confirmation_dialog(
-                "Ukončit TauFit?",
-                "Běží výpočet. Zavřením okna se korektně zastaví a rozpracovaný stav zůstane uložený, "
-                "takže ho později můžeš dokončit. Opravdu ukončit?")
+        try:
+            if busy():
+                return bool(window.create_confirmation_dialog(
+                    "Ukončit TauFit?",
+                    "Běží výpočet. Zavřením okna se korektně zastaví a rozpracovaný stav zůstane uložený, "
+                    "takže ho později můžeš dokončit. Opravdu ukončit?"))
+        except Exception as exc:   # dialog nesmí zablokovat zavření okna
+            print(f"Potvrzení zavření selhalo: {exc}", flush=True)
         return True
 
     window.events.closing += closing
@@ -177,6 +204,10 @@ def run(address, stopped, busy, storage):
                       user_agent=_user_agent(),
                       icon=str(icon) if icon.is_file() else None)
     except Exception as exc:  # WebView2/Qt se nepodařilo spustit
+        import traceback
         print(f"Vlastní okno nelze otevřít ({exc}); použiji náhradní způsob.", flush=True)
+        traceback.print_exc()
+        CURRENT["window"] = None
         return False
+    CURRENT["window"] = None
     return True

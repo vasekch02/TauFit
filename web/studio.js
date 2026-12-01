@@ -79,7 +79,12 @@ async function request(path, body) {
     opt.headers['Content-Type']='application/json';
     opt.body=JSON.stringify(body);
   }
-  const resp=await fetch(path,opt);
+  let resp;
+  try { resp=await fetch(path,opt); }
+  catch(e) {
+    // Program za oknem neběží (byl ukončen nebo spadl): srozumitelná zpráva místo „Failed to fetch“.
+    throw new Error('Spojení s TauFitem se přerušilo – program pravděpodobně už neběží. Zavři toto okno a spusť TauFit znovu z ikony. Rozpracované výpočty zůstaly uložené.');
+  }
   if(!resp.ok) {
     let details;
     try { details=(await resp.json()).error; } catch (_) {}

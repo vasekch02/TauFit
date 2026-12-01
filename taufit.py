@@ -1114,6 +1114,8 @@ class StudioServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.token = secrets.token_urlsafe(34)
+        self.focus_key = secrets.token_urlsafe(24)   # jen pro „přenes okno do popředí“ z druhého spuštění
+        self.focus = None
         self.projects, self.jobs = projects, jobs
         self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
 
@@ -1172,6 +1174,11 @@ class Handler(BaseHTTPRequestHandler):
             mime = {"/studio.js": "application/javascript; charset=utf-8", "/studio.css": "text/css; charset=utf-8",
                     "/favicon.svg": "image/svg+xml"}[route]
             return self.send(200, (WEB / route[1:]).read_bytes(), mime)
+        if method == "POST" and route == "/api/focus":
+            if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
+                raise Problem("Neplatný požadavek.", 403)
+            done = bool(server.focus and server.focus())
+            return self.obj({"focused": done})
         if not secrets.compare_digest(self.headers.get("X-Tess-Session", ""), server.token):
             raise Problem("Neplatná relace. Obnov stránku.", 403)
         if method == "POST":
@@ -1319,14 +1326,36 @@ def studio_lock(state):
         context.__exit__(None, None, None)
 
 
+def running_info(state, wait=0.):
+    """Údaje o už běžící instanci. Když se teprve spouští, chvíli počká na server.json."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            info = json.loads((state / "server.json").read_text(encoding="utf-8"))
+            if re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d{0,4}/", str(info.get("address", ""))):
+                return info
+        except (OSError, ValueError, AttributeError):
+            pass
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(.5)
+
+
 def running_address(state):
-    """Adresa už běžící instance (pro opakované spuštění z nabídky Start)."""
+    info = running_info(state)
+    return info["address"] if info else None
+
+
+def focus_running(info):
+    """Požádá běžící instanci, aby své okno přenesla do popředí."""
+    from urllib.request import Request, urlopen
     try:
-        info = json.loads((state / "server.json").read_text(encoding="utf-8"))
-        address = info.get("address", "")
-        return address if re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d{0,4}/", address) else None
-    except (OSError, ValueError, AttributeError):
-        return None
+        request = Request(info["address"] + "api/focus", data=b"{}", method="POST",
+                          headers={"X-TauFit-Focus": info.get("focus_key", ""), "Content-Type": "application/json"})
+        with urlopen(request, timeout=10) as response:
+            return bool(json.loads(response.read()).get("focused"))
+    except Exception:
+        return False
 
 
 def open_ui(address, state, server, prefer_tab=False):
@@ -1359,10 +1388,6 @@ def serve(a, state):
         server = StudioServer(0, projects, jobs)
     with server:
         address = server.origin + "/"
-        try:
-            atomic_json(state / "server.json", {"address": address, "pid": os.getpid()})
-        except OSError:
-            pass
         print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
 
         def shutdown_signal(*_):
@@ -1379,6 +1404,13 @@ def serve(a, state):
                 stopped.set()
 
         native = not a.no_open and not a.browser and okno.available()
+        if native:
+            server.focus = okno.focus
+        try:
+            atomic_json(state / "server.json", {"address": address, "pid": os.getpid(), "native": native,
+                                                "focus_key": server.focus_key})
+        except OSError:
+            pass
         try:
             if native:
                 # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
@@ -1416,6 +1448,24 @@ def utf8_console():
             pass
 
 
+def log_to_file(state):
+    """Bez konzole (ikona ve Windows, dvojklik na Linuxu) jde výpis do state/taufit.log."""
+    import faulthandler
+    import platform
+    path = state / "taufit.log"
+    try:
+        if path.is_file() and path.stat().st_size > 2_000_000:
+            os.replace(path, path.with_suffix(".log.1"))
+        stream = path.open("a", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        return None
+    sys.stdout = sys.stderr = stream
+    faulthandler.enable(stream)
+    print(f"\n===== TauFit {time.strftime('%Y-%m-%d %H:%M:%S')} | pid {os.getpid()} | "
+          f"{platform.platform()} | Python {platform.python_version()} | {sys.executable}", flush=True)
+    return path
+
+
 def cli():
     utf8_console()
     p = argparse.ArgumentParser(description=__doc__)
@@ -1433,6 +1483,12 @@ def cli():
         p.error("Port musí být 0 až 65535.")
     state = a.state_dir or portable.config_dir()
     state = state.expanduser().resolve()
+    if sys.stdout is None or os.environ.get("TAUFIT_LOG"):
+        try:
+            state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            pass
+        log_to_file(state)
     if a.state_dir is None:
         try:
             moved = portable.migrate_config(state)
@@ -1445,7 +1501,13 @@ def cli():
         with studio_lock(state):
             serve(a, state)
     except AlreadyRunning:
-        address = running_address(state)
+        # TauFit už běží nebo se právě spouští (typicky opakované kliknutí na ikonu).
+        info = running_info(state, wait=0 if a.no_open else 120)
+        if info and info.get("native") and not a.no_open:
+            focus_running(info)
+            print("TauFit už běží; jeho okno je v popředí.", flush=True)
+            return
+        address = info["address"] if info else None
         if address and not a.no_open:
             # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
             if a.browser or portable.open_app_window(address, state) is None:

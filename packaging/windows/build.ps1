@@ -55,7 +55,10 @@ Copy-Item (Join-Path $Root "engines") $App -Recurse
 Copy-Item (Join-Path $Root "web") $App -Recurse
 Copy-Item (Join-Path $PSScriptRoot "taufit.ico") $App
 Copy-Item (Join-Path $PSScriptRoot "TauFit.cmd") $App     # launcher for the portable zip
-Get-ChildItem $App -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+Get-ChildItem (Join-Path $App "engines"), (Join-Path $App "web") -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+# Předkompilovat vše předem: první spuštění pak nečeká na překlad tisíců souborů
+# (a antivirus je kontroluje jen jednou při instalaci).
+& (Join-Path $Py "python.exe") -m compileall -q -j 0 $App | Out-Null
 
 # 5) Smoke test of the bundle itself: imports, synthetic orbit fit, server start + quit.
 $exe = Join-Path $Py "python.exe"
