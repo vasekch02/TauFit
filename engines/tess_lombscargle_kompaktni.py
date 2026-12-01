@@ -970,12 +970,59 @@ def spectrum_plot(curve,fit,cfg,cache_folder,output,key,title,original_spectrum=
     return str(output)
 
 
-def evolution_plot(rows,mode,output,title):
-    key=digest([rows,mode,"evolution_v1"])
+def amplitude_spectrum(t,y,freq):
+    """Amplitudové spektrum (stejná jednotka jako y) na rovnoměrné mřížce frekvencí.
+
+    Lombův–Scargleův periodogram v normalizaci PSD odpovídá pro sinusovku
+    amplitudy A hodnotě ~N·A²/4, odtud A = sqrt(4P/N). Rychlá metoda
+    (Press & Rybicki) zvládne i miliony bodů Kepler short cadence.
+    """
+    from astropy.timeseries import LombScargle
+    model=LombScargle(t,y,fit_mean=False,center_data=True,normalization="psd")
+    try: power=np.asarray(model.power(freq,method="fast"))
+    except Exception: power=np.asarray(model.power(freq,method="cython"))
+    return np.sqrt(np.maximum(4*power/len(t),0))
+
+
+def neighbourhood_panels(axes,modes,curve,reference):
+    """Třetí sloupec: okolí každé frekvence – spektrum dat a reziduí po odečtení všech módů."""
+    freqs=np.asarray(reference["frequencies"],dtype=float)
+    span=float(np.ptp(curve.t))
+    half=float(np.clip(20/span,.05,1.))
+    residual=curve.y-evaluate(curve,freqs,reference["coefficients"],reference["epoch"])
+    for index,identity in enumerate(modes):
+        ax=axes[index,2]
+        try: k=int(str(identity).lstrip("F"))-1
+        except ValueError: k=-1
+        if not 0<=k<len(freqs):
+            ax.set_axis_off(); continue
+        f0=freqs[k]
+        grid=np.linspace(max(f0-half,1e-6),f0+half,900)
+        data=amplitude_spectrum(curve.t,curve.y,grid)*1e6
+        rest=amplitude_spectrum(curve.t,residual,grid)*1e6
+        offset=grid-f0
+        ax.plot(offset,data,color="#9aa5a2",lw=.8,label="data")
+        ax.plot(offset,rest,color="#cb4a25",lw=.9,label="rezidua (bez všech módů)")
+        ax.axvline(0,color="#285f8f",ls="--",lw=.9)
+        for j,other in enumerate(freqs):
+            if j!=k and abs(other-f0)<half:
+                ax.axvline(other-f0,color="#285f8f",ls=":",lw=.8)
+                ax.text(other-f0,ax.get_ylim()[1]*.92,f"F{j+1}",fontsize=7,color="#285f8f",ha="center")
+        res=1/span
+        ax.axvspan(-res/2,res/2,color="#285f8f",alpha=.08,lw=0)
+        ax.set(xlim=(-half,half),xlabel=f"f − {f0:.5f} [d⁻¹]  (pás = rozlišení 1/T)",ylabel=f"{identity}\nAmplitude [ppm]")
+        ax.legend(fontsize=7,loc="upper right")
+
+
+def evolution_plot(rows,mode,output,title,curve=None,reference=None):
+    spectrum=curve is not None and reference is not None and mode=="pm"
+    key=digest([rows,mode,"evolution_v2",
+                [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None])
     if figure_cached(output,key): return str(output)
     plt=plot_modules(); modes=list(dict.fromkeys(row["mode"] for row in rows))
     if not modes: return None
-    fig,axes=plt.subplots(len(modes),2,figsize=(12,max(3,2.5*len(modes))),squeeze=False,constrained_layout=True)
+    columns=3 if spectrum else 2
+    fig,axes=plt.subplots(len(modes),columns,figsize=(6*columns,max(3,2.5*len(modes))),squeeze=False,constrained_layout=True)
     for index,identity in enumerate(modes):
         selected=sorted([r for r in rows if r["mode"]==identity],key=lambda r:r["t_mid_btjd"])
         for row in selected:
@@ -992,6 +1039,11 @@ def evolution_plot(rows,mode,output,title):
         axes[index,0].set(ylabel=f"{identity}\n{ylabel}",xlabel="BTJD (TDB)")
         axes[index,1].set(ylabel=f"{identity}\nAmplitude [ppm]",xlabel="BTJD (TDB)")
         for ax in axes[index]: ax.grid(alpha=.2)
+    if spectrum:
+        try: neighbourhood_panels(axes,modes,curve,reference)
+        except Exception as exc:
+            for index in range(len(modes)):
+                axes[index,2].text(.5,.5,f"Spektrum okolí nelze spočítat:\n{exc}",ha="center",va="center",fontsize=8,transform=axes[index,2].transAxes)
     fig.suptitle(f"{title} | {mode.upper()} | red = diagnostic flag; reference requires review\nError bars: local formal errors; reference and correlated noise not fully propagated",fontsize=11)
     save_figure(fig,output,key); plt.close(fig); return str(output)
 
@@ -1311,12 +1363,18 @@ def process_with_store(group,cfg,execution):
                 stage(mode,segment=Path(path).name,index=count,total=len(group["segments"]))
         segments_processed=count; stage("segments")
     stage("summary_plots" if execution["plots"] else "exports")
+    spectrum_curve=None
     for mode,rows in rows_by_mode.items():
         with measured("exports"): write_csv(out/f"{mode}.csv",rows)
         if execution["plots"] and rows:
+            if mode=="pm" and spectrum_curve is None:
+                # Křivka byla kvůli paměti uvolněna; pro spektrum okolí ji načteme znovu.
+                try: spectrum_curve=read_curve(group["stitched"],group["cadence_s"])
+                except Exception as exc: plot_errors.append(dict(stage="pm_neighbourhood",error=str(exc)))
             try:
                 with measured("plots_summary"):
-                    images.append(evolution_plot(rows,mode,out/f"graphs/{mode}_evolution.png",label))
+                    images.append(evolution_plot(rows,mode,out/f"graphs/{mode}_evolution.png",label,
+                                                 curve=spectrum_curve if mode=="pm" else None,reference=reference))
             except Exception as exc: plot_errors.append(dict(stage=mode+"_evolution",error=str(exc)))
     if execution["plots"] and rows_by_mode and plot_level=="all":
         try:
