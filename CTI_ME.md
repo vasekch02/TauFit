@@ -10,6 +10,14 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
 - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
 
+## Automatický režim
+
+Na kartě **Cíle a data** tlačítko **Spustit automatický režim** projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se výsledky ukládají zvlášť (`PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize ani ruční fity se nemění. Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
+
+## Graf orbitálního fitu
+
+Pravý dolní panel ukazuje LS periodogram časových zpoždění v orbitální frekvenci [d⁻¹] (rovnoměrná mřížka); horní osa ukazuje odpovídající periodu ve dnech a svislá čára nejlepší orbitu.
+
 ## Vlastní okno
 
 TauFit je samostatný program s vlastním oknem; žádný prohlížeč se neotevírá. Okno zobrazuje vestavěná komponenta: ve Windows WebView2 (součást Windows 10/11), na Linuxu přibalené Qt WebEngine. **Zavřením okna se TauFit ukončí**; když běží výpočet, okno se nejdřív zeptá, výpočet se pak korektně zastaví a rozpracovaný stav zůstane uložený. Soubory (CSV, PNG, JSON) se ukládají přes běžné okno „Uložit jako“.

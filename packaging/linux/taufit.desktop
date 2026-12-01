@@ -6,3 +6,4 @@ Exec=AppRun
 Icon=taufit
 Terminal=false
 Categories=Science;Astronomy;Education;
+StartupWMClass=taufit

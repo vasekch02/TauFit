@@ -41,6 +41,20 @@ def prepare_environment():
     os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false;js=false")
 
 
+def identify_window():
+    """Linux: okno se představí jako „taufit“ (X11 WM_CLASS, Wayland app_id).
+    Dock pak okno spojí se zástupcem taufit.desktop a ukáže ikonu TauFitu."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        from PyQt6.QtCore import QCoreApplication
+        from PyQt6.QtGui import QGuiApplication
+        QCoreApplication.setApplicationName("taufit")
+        QGuiApplication.setDesktopFileName("taufit")
+    except Exception:
+        pass
+
+
 _QT_PROBE = (
     "import sys\n"
     "from PyQt6.QtWidgets import QApplication\n"
@@ -111,6 +125,7 @@ def run(address, stopped, busy, storage):
     """
     import webview
     prepare_environment()
+    identify_window()
     api = Api()
     window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
                                    min_size=(960, 620), text_select=True, background_color="#f0f4f3")

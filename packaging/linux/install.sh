@@ -16,7 +16,7 @@ fi
 rm -rf "$DEST"; mkdir -p "$DEST" "$APPS" "$ICONS" "$BIN"
 cp -a "$SRC/." "$DEST/"
 cp "$DEST/taufit.png" "$ICONS/taufit.png"
-sed "s|^Exec=.*|Exec=\"$DEST/AppRun\"|" "$DEST/taufit.desktop" > "$APPS/taufit.desktop"
+sed -e "s|^Exec=.*|Exec=\"$DEST/AppRun\"|" -e "s|^Icon=.*|Icon=$ICONS/taufit.png|" "$DEST/taufit.desktop" > "$APPS/taufit.desktop"
 ln -sf "$DEST/AppRun" "$BIN/taufit"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || true
 echo "Nainstalováno. Spusť „TauFit“ z nabídky aplikací nebo příkazem: taufit"

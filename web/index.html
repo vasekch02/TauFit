@@ -99,6 +99,15 @@
           </details>
           <div class="row actions"><button data-run="inventory" class="outline">Ověřit dostupnost</button><button data-run="download" class="primary">Stáhnout a segmentovat</button><button data-table="data" class="text-btn">Přehled stažených dat</button><button data-table="inventory" class="text-btn">Výsledek dotazu</button></div>
         </section>
+        <section class="card" id="autoCard">
+          <div class="card-head"><div><h2>Automatický režim</h2><p class="muted">Jedním tlačítkem projde všechny kroky bez obsluhy: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků.</p></div></div>
+          <p class="muted fine">Použije nastavení stažení výše a nastavení z karty <b>Analýza pulsací</b>. Ruční revizi nahradí automatické třídění: do fitu jdou hvězdy, jejichž módy mají společné časové zpoždění (pracovní pravidla, ne potvrzení dvojhvězdy). Výsledky se ukládají do oddělených složek <code>revize_automaticka</code> a <code>orbitalni_fity_automaticke</code>, takže ruční revize ani ruční fity se nezmění. Hotové části se při opakovaném spuštění převezmou.</p>
+          <div class="fields">
+            <label class="check"><input id="autoJoint" type="checkbox" checked> Společná orbita přes kadence (TESS i Kepler dohromady)</label>
+            <label class="check"><input id="autoNoDrift" type="checkbox"> Bez lineárního driftu fáze</label>
+          </div>
+          <div class="row actions"><button data-run="auto" class="primary">Spustit automatický režim</button></div>
+        </section>
       </section>
 
       <section id="view-analysis" class="view" hidden>

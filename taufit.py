@@ -48,7 +48,7 @@ ACTIONS = {
     "analysis_list": "Kontrola vstupů analýzy", "analysis_new": "Analýza pulsací",
     "analysis_resume": "Pokračování analýzy", "reference_plots": "Referenční grafy",
     "fit_list": "Kontrola seznamu pro fit", "fit": "Orbitální fit",
-    "demo": "Syntetická orbita", "gallery_export": "Export HTML galerie",
+    "demo": "Syntetická orbita", "auto": "Automatický režim", "gallery_export": "Export HTML galerie",
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
 }
@@ -508,8 +508,54 @@ def ensure_drives(p):
             raise Problem(f"Disk pro {label} není připojený ({path}). Připoj ho, nebo změň cesty v Nastavení projektu.", 409)
 
 
+def build_auto(p, o, url, target_file):
+    """Plán automatického režimu ze stejných kroků jako ruční tlačítka."""
+    if not target_file:
+        raise Problem("Automatický režim potřebuje vybrané hvězdy (jedno TIC/KIC nebo TXT).")
+    download = o.get("download") if isinstance(o.get("download"), dict) else {}
+    analysis_options = o.get("analysis") if isinstance(o.get("analysis"), dict) else {}
+    data, analysis = Path(p["data"]), Path(p["analysis"])
+    try:
+        data.mkdir(parents=True, exist_ok=True)   # analýza ověřuje existenci složky dat už při plánování
+    except OSError as exc:
+        raise Problem(f"Složku dat nelze vytvořit: {exc}") from exc
+    steps = []
+    dl = build(p, "download", download, url, target_file)
+    steps.append(dict(title="Stažení a segmentace", script=dl.script, args=list(dl.args), attention_ok=True))
+    an = build(p, "analysis_resume" if (effective_analysis(p) / "run.json").is_file() else "analysis_new",
+               analysis_options, url, target_file)
+    steps.append(dict(title="Analýza pulsací", script=an.script, args=list(an.args), attention_ok=True))
+    if not an.script.endswith("_kompaktni.py"):
+        raise Problem("Automatický režim podporuje úsporný formát analýzy (nový engine).")
+    # Skutečná výstupní složka analýzy (u výběru hvězd samostatná podsložka výběru).
+    analysis = Path(an.output)
+    # Oddělené složky: ruční revize a ruční fity zůstanou nedotčené.
+    review_auto = analysis / "PM_grafy" / "revize_automaticka"
+    candidates = review_auto / "kandidati_automaticky.csv"
+    orbit_auto = analysis / "orbitalni_fity_automaticke"
+    steps.append(dict(title="Automatické třídění (místo ruční revize)", script="trideni_pm_kompaktni.py",
+                      args=["--root", str(analysis), "--out", str(review_auto), "--jen-trideni", "--no-open",
+                            "--port", "0", "--automaticky-seznam", str(candidates)]))
+    fit = ["--root", str(analysis), "--out", str(orbit_auto), "--candidates", str(candidates)]
+    if o.get("joint", True) is not False:
+        fit.append("--joint-cadences")
+    if flag(o, "no_drift"):
+        fit.append("--no-drift")
+    steps.append(dict(title="Orbitální fit", script="fittovani_orbit_kompaktni.py", args=fit,
+                      needs_candidates=True, attention_ok=True))
+    steps.append(dict(title="Galerie výsledků", script="prohlizet_orbity.py",
+                      args=["--root", str(orbit_auto), "--no-open"], attention_ok=True))
+    plan = dict(steps=steps, candidates=str(candidates),
+                results={"Seznam automatických kandidátů": str(candidates),
+                         "Orbitální fity": str(orbit_auto / "souhrn_orbit.csv")})
+    return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], orbit_auto,
+                   ("PRUBEH_ORBITY.txt",))
+
+
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
+    if kind == "auto":
+        return build_auto(p, o, url, target_file)
     data, analysis, pm, review, orbit = (Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits"))
     selected = p.get("targets") or []
     if "active" in o and o.get("active") is True:
@@ -830,7 +876,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1076,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
                 ids = profile.get("targets") or []
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog"}
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto"}
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)

@@ -10,10 +10,10 @@ if [ -n "${APPIMAGE:-}" ] && [ "${TAUFIT_NO_MENU:-}" != "1" ]; then
   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
   entry="$apps/taufit.desktop"
-  if [ ! -f "$entry" ] || ! grep -qF "Exec=\"$APPIMAGE\"" "$entry"; then
+  if [ ! -f "$entry" ] || ! grep -qF "Exec=\"$APPIMAGE\"" "$entry" || ! grep -qF "Icon=$icons/taufit.png" "$entry"; then
     mkdir -p "$apps" "$icons" 2>/dev/null &&
     cp "$HERE/taufit.png" "$icons/taufit.png" 2>/dev/null &&
-    sed "s|^Exec=.*|Exec=\"$APPIMAGE\"|" "$HERE/taufit.desktop" > "$entry" 2>/dev/null &&
+    sed -e "s|^Exec=.*|Exec=\"$APPIMAGE\"|" -e "s|^Icon=.*|Icon=$icons/taufit.png|" "$HERE/taufit.desktop" > "$entry" 2>/dev/null &&
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
   fi
 fi

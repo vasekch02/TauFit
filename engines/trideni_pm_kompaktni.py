@@ -605,6 +605,33 @@ function switchTab(which)""")
     return page
 
 
+def write_automatic_list(app, path):
+    """Seznam pro fit z automatických návrhů (bez lidského potvrzení).
+
+    Zahrnuje jen kategorii „navrzeni“ s určenou podporující skupinou módů. Formát je
+    stejný jako u ruční revize: tic, cadence, cadence_s, pm_support_modes.
+    """
+    rows = []
+    with app.lock:
+        for key in app.order:
+            entry, auto = app.items.get(key), app.automatic.get(key)
+            if not entry or not auto or auto.get("category") != "navrzeni" or not auto.get("support_modes"):
+                continue
+            if STUDIO_TARGETS is not None and entry.tic not in STUDIO_TARGETS:
+                continue
+            rows.append({"tic": entry.tic, "cadence": entry.cadence, "cadence_s": review.secstr(entry.sec),
+                         "pm_support_modes": ";".join(auto["support_modes"])})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["tic", "cadence", "cadence_s", "pm_support_modes"])
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp, path)
+    print(f"[AUTO] Automatický seznam pro fit: {len(rows)} dvojic TIC/kadence -> {path}", flush=True)
+    return len(rows)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--root", type=Path, required=True, help="Kořen hotových výsledků, např. SEVER/analyza_usporna")
@@ -612,6 +639,9 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8772)
     p.add_argument("--no-open", action="store_true")
     p.add_argument("--jen-trideni", action="store_true", help="Aktualizovat návrhy a skončit bez serveru")
+    p.add_argument("--automaticky-seznam", type=Path,
+                   help="Automatický režim: zapsat návrhy (kategorie Navržené, s podporující skupinou módů) "
+                        "přímo jako seznam pro fit, bez ručního potvrzení. Ruční revize zůstává beze změny.")
     p.add_argument("--min-segments", type=int, default=DEFAULTS["min_segments"])
     p.add_argument("--min-signal", type=float, default=DEFAULTS["min_signal"], help="Pracovní minimum 75. percentilu |reziduum/chyba| (3)")
     p.add_argument("--min-correlation", type=float, default=DEFAULTS["min_correlation"])
@@ -644,6 +674,8 @@ def main(argv=None):
             for key, label in CATEGORIES.items():
                 print(f"  {label}: {counts[key]}", flush=True)
             print("Ruční seznam pro fit: "+str(out/"kandidati_pro_fit.csv"), flush=True)
+            if args.automaticky_seznam:
+                write_automatic_list(app, args.automaticky_seznam.expanduser().resolve())
             if args.jen_trideni:
                 return 0
             try:

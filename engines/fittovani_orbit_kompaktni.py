@@ -1047,10 +1047,29 @@ def plot_fit(data, result, output, title, show=False):
         axs[0, 1].set(xlabel="Orbitální fáze od periastra", ylabel="Zpoždění − nulový bod a trend [s]", xlim=(0, 1))
         axs[1, 0].axhline(0, color="k", lw=.8, ls="--")
         axs[1, 0].set(xlabel="Čas [původní dny]", ylabel="Pozorování − model segmentu [s]")
-        order = np.argsort(1/result.frequency)
-        axs[1, 1].plot((1/result.frequency)[order], result.power[order], color="#176b91", lw=1)
-        axs[1, 1].axvline(p[0], color="#cb4a25", lw=1.2, label="Nejlepší orbitální perioda")
-        axs[1, 1].set(xlabel="Zkoušená perioda [d]", ylabel="LS power (pouze inicializace)")
+        # Periodogram ve frekvenci (rovnoměrná mřížka), perioda pro orientaci na horní ose.
+        order = np.argsort(result.frequency)
+        axs[1, 1].plot(result.frequency[order], result.power[order], color="#176b91", lw=1)
+        axs[1, 1].axvline(1/p[0], color="#cb4a25", lw=1.2, label=f"Nejlepší orbita: f = {1/p[0]:.5f} d⁻¹ (P = {p[0]:.2f} d)")
+        axs[1, 1].set(xlabel="Orbitální frekvence [d⁻¹]", ylabel="LS power (pouze inicializace)")
+        def _inverse(x):
+            x = np.asarray(x, dtype=float)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return np.where(np.abs(x) > 1e-12, 1/np.where(np.abs(x) > 1e-12, x, 1), np.inf)
+        top = axs[1, 1].secondary_xaxis("top", functions=(_inverse, _inverse))
+        top.set_xlabel("Perioda [d]", fontsize=9)
+        # Popisky period rozmístěné tak, aby se na ose frekvence nepřekrývaly.
+        f_lo, f_hi = axs[1, 1].get_xlim()
+        width = max(f_hi - f_lo, 1e-12)
+        nice = sorted({m * 10**k for k in range(-1, 5) for m in (1, 1.5, 2, 3, 5, 7)}, reverse=True)
+        ticks, last = [], None
+        for period in nice:
+            f = 1/period
+            if f_lo < f < f_hi and (last is None or f - last > .09*width):
+                ticks.append(period); last = f
+        if ticks:
+            top.set_xticks(ticks)
+            top.set_xticklabels([f"{t:g}" for t in ticks], fontsize=8)
         axs[1, 1].legend(fontsize=8)
         for ax in axs.flat: ax.grid(alpha=.18)
         fig.savefig(output, dpi=170)

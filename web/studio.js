@@ -252,6 +252,10 @@ async function saveTargets(mode) {
 const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
 
 function actionOptions(kind) {
+  if(kind==='auto') {
+    return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
+            joint:checked('autoJoint'), no_drift:checked('autoNoDrift')};
+  }
   if(['download','inventory'].includes(kind)) {
     return {mission:fieldValue('mission'), kepler_cadence:fieldValue('keplerCadence'), segment_by:fieldValue('segmentBy'),
             lc_target:fieldValue('lcTarget'), lc_min:fieldValue('lcMin'), lc_max:fieldValue('lcMax'),
@@ -281,7 +285,7 @@ async function start(kind) {
   if(targetDirty) throw new Error('Vstup se změnil. Potvrď ho tlačítkem Použít tento výběr.');
   const o=actionOptions(kind);
   const ids=projects[pid].targets||[];
-  if(!ids.length && ['download','inventory'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
+  if(!ids.length && ['download','inventory','auto'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
   if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog'].includes(kind)) {
     if(!window.confirm('Spustit tento krok pro celý projekt '+projects[pid].name+'?')) return;
     o.all_confirmed=true;
