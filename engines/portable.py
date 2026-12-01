@@ -182,3 +182,66 @@ def storage_status(path):
             mount = Path(*parts[:depth])
             return "missing_folder" if mount.is_dir() else "missing_drive"
     return "missing_folder"
+
+
+def app_browser():
+    """Prohlížeč, který umí okno aplikace (--app): Edge, Chrome, Chromium, Brave.
+
+    TAUFIT_APP_BROWSER může určit vlastní cestu; hodnota "none" vynutí běžnou kartu.
+    """
+    import shutil
+    forced = os.environ.get("TAUFIT_APP_BROWSER", "").strip()
+    if forced.lower() == "none":
+        return None
+    if forced:
+        return forced if Path(forced).is_file() or shutil.which(forced) else None
+    if WINDOWS:
+        roots = [os.environ.get(k, "") for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+        tails = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe",
+                 r"BraveSoftware\Brave-Browser\Application\brave.exe"]
+        for tail in tails:                        # Edge má přednost: je v každých Windows 10/11
+            for root in roots:
+                if root and Path(root, tail).is_file():
+                    return str(Path(root, tail))
+        return shutil.which("msedge") or shutil.which("chrome")
+    if sys.platform == "darwin":
+        for app in ("Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"):
+            exe = Path("/Applications") / f"{app}.app" / "Contents" / "MacOS" / app
+            if exe.is_file():
+                return str(exe)
+        return None
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+                 "microsoft-edge", "microsoft-edge-stable", "brave-browser", "brave"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def app_profile_dir(browser, state):
+    """Vlastní profil prohlížeče = samostatné okno, jehož zavření TauFit pozná.
+
+    Chromium ze Snapu smí zapisovat jen do ~/snap/…; skrytou ~/.config mu nedáme.
+    """
+    resolved = str(Path(browser).resolve()) if Path(browser).exists() else str(browser)
+    if "/snap/" in resolved or resolved.startswith("/snap"):
+        return Path.home() / "snap" / "chromium" / "common" / "taufit-okno"
+    return Path(state) / "okno"
+
+
+def open_app_window(address, state):
+    """Otevře TauFit jako samostatné okno. Vrátí proces okna, nebo None (pak běžná karta)."""
+    browser = app_browser()
+    if not browser:
+        return None
+    profile = app_profile_dir(browser, state)
+    try:
+        profile.mkdir(parents=True, exist_ok=True)
+        args = [browser, f"--app={address}", f"--user-data-dir={profile}", "--window-size=1440,920",
+                "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-features=Translate"]
+        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if not WINDOWS:
+            options["start_new_session"] = True
+        return subprocess.Popen(args, **options)
+    except OSError:
+        return None

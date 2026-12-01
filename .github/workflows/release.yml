@@ -34,6 +34,7 @@ jobs:
       - run: python -X utf8 tests/check_preparation.py
       - run: python -X utf8 tests/check_server.py
       - run: python -X utf8 tests/check_kepler.py
+      - run: python -X utf8 tests/check_window.py
       - if: runner.os == 'Linux'
         run: node tests/check_frontend.cjs
 

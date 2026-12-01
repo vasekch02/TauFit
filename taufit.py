@@ -1191,6 +1191,25 @@ def running_address(state):
         return None
 
 
+def open_ui(address, state, server, prefer_tab=False):
+    """Samostatné okno aplikace; jeho zavřením se TauFit ukončí. Jinak karta prohlížeče."""
+    time.sleep(.3)
+    window = None if prefer_tab else portable.open_app_window(address, state)
+    if window is None:
+        webbrowser.open(address)
+        return
+    started = time.monotonic()
+    code = window.wait()
+    if time.monotonic() - started < 4:
+        # Prohlížeč okno předal jiné své instanci a skončil hned; zavření pak nepoznáme.
+        print("Okno aplikace nelze sledovat; TauFit ukonči tlačítkem Ukončit.", flush=True)
+        if code not in (0, None):
+            webbrowser.open(address)
+        return
+    print("Okno aplikace bylo zavřeno.", flush=True)
+    server.shutdown()
+
+
 def serve(a, state):
     projects = Projects(state, a.disk.expanduser().resolve() if a.disk else None)
     jobs = Jobs(portable.engine_python())
@@ -1208,9 +1227,7 @@ def serve(a, state):
             pass
         print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
         if not a.no_open:
-            launch = threading.Timer(.3, lambda: webbrowser.open(address))
-            launch.daemon = True
-            launch.start()
+            threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
 
         def shutdown_signal(*_):
             raise KeyboardInterrupt
@@ -1241,6 +1258,8 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
     p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")
+    p.add_argument("--browser", action="store_true",
+                   help="Otevřít v běžné kartě prohlížeče místo samostatného okna aplikace")
     p.add_argument("--state-dir", type=Path, help="Kam ukládat nastavení projektů")
     p.add_argument("--disk", type=Path, default=None,
                    help="Základ pro předvolby JIH a SEVER (výchozí: původní disk, pokud je připojený)")
@@ -1265,7 +1284,9 @@ def cli():
     except AlreadyRunning:
         address = running_address(state)
         if address and not a.no_open:
-            webbrowser.open(address)
+            # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
+            if a.browser or portable.open_app_window(address, state) is None:
+                webbrowser.open(address)
             print(f"TauFit už běží: {address}", flush=True)
             return
         p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")

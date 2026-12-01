@@ -781,8 +781,16 @@ async function quitStudio() {
     if(!/Běží výpočetní úloha/.test(e.message) || !window.confirm(e.message+' Přesto ukončit? Rozpracovaný stav se uloží.')) throw e;
     await api('/api/quit',{force:true});
   }
-  document.body.replaceChildren(el('p','TauFit byl ukončen. Okno prohlížeče můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
+  quitting=true;
+  document.body.replaceChildren(el('p','TauFit byl ukončen. Okno můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
+  setTimeout(()=>window.close(),600);  // samostatné okno aplikace se zavře samo
 }
+let quitting=false;
+// Zavření okna ukončí TauFit; běžící výpočet by se zastavil (stav se uloží), proto se zeptáme.
+window.addEventListener('beforeunload',e=>{
+  if(quitting || !jobs.some(j=>isActive(j) && j.role!=='review')) return;
+  e.preventDefault(); e.returnValue='';
+});
 $('segmentBy').onchange=refreshSegmentation;
 $('pointsTarget').oninput=refreshSegmentation;
 $('mission').onchange=refreshMission;

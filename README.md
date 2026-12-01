@@ -12,7 +12,7 @@ Hotové soubory jsou na stránce **[Releases](../../releases/latest)**. Python a
 | Linux (x86_64) | `TauFit-x86_64.AppImage` | Vlastnosti souboru → *Povolit spouštění* (nebo `chmod +x`), pak dvojklik. Sám se přidá do nabídky aplikací. |
 | Linux bez FUSE | `TauFit-linux-x86_64.tar.gz` | Rozbal a spusť `./taufit/install.sh`. |
 
-Aplikace se otevře v prohlížeči. Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: tlačítko **Ukončit** vlevo dole.
+Aplikace se otevře ve vlastním okně (přes Edge ve Windows, Chrome/Chromium na Linuxu; jinak v běžné kartě prohlížeče). Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: zavři okno, nebo tlačítko **Ukončit** vlevo dole.
 
 Windows může u instalátoru ukázat upozornění SmartScreen („neznámý vydavatel“), protože instalátor není podepsaný placeným certifikátem: *Další informace → Přesto spustit*.
 

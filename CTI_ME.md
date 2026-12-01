@@ -10,6 +10,10 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
 - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
 
+## Samostatné okno
+
+TauFit se otevře ve vlastním okně bez záložek a adresního řádku (Edge ve Windows; Chrome, Chromium, Edge nebo Brave na Linuxu). **Zavřením okna se TauFit ukončí**; běžící výpočet se korektně zastaví a jeho rozpracovaný stav zůstane uložený (okno se předtím zeptá). Když vhodný prohlížeč chybí, otevře se běžná karta – pak aplikaci ukonči tlačítkem **Ukončit**. Vynutit kartu: `taufit.py --browser`; vlastní prohlížeč: proměnná `TAUFIT_APP_BROWSER=/cesta/k/prohlizeci` (`none` = vždy karta).
+
 ## Instalace ve Windows
 
 Stáhni `TauFit_Setup.exe` a spusť ho. Windows může zobrazit upozornění SmartScreen („Neznámý vydavatel“), protože instalátor není podepsaný certifikátem – zvol *Další informace → Přesto spustit*. Přenosná verze: rozbal `TauFit_Windows_portable.zip` a spusť `TauFit.cmd`.
