@@ -132,7 +132,7 @@ class _kept:
 def main():
     keep = os.environ.get("TESS_TEST_KEEP")
     with (tempfile.TemporaryDirectory(prefix="studio_kepler_") if not keep else _kept(keep)) as name:
-        work = Path(name)
+        work = Path(name).resolve()
         fake = work / "fake"
         (fake / "astroquery").mkdir(parents=True)
         (fake / "lightkurve.py").write_text(SURROGATE_LK, encoding="utf-8")

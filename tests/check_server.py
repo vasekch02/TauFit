@@ -16,7 +16,9 @@ def http(url, method="GET", headers=None, data=None):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
-        base = Path(name); state = base / "nastaveni"
+        # resolve(): Windows may hand out the short 8.3 form (C:/Users/RUNNER~1/...);
+        # the app stores full paths, so compare against the full form too.
+        base = Path(name).resolve(); state = base / "nastaveni"
         log = (base / "server.log").open("w+", encoding="utf-8")
         proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
                                 stdout=log, stderr=subprocess.STDOUT)
