@@ -46,6 +46,11 @@ def main():
             picker = get("/api/picker?" + urlencode({"path": str(base), "kind": "dir"}))
             assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
+            st = get(f"/api/state?id={pid}")
+            assert "vysledky_vyberu" in st["analysis_used"] and "seznam_2_hvezd_" in st["analysis_used"], st["analysis_used"]
+            assert get(f"/api/runs?id={pid}") == {"runs": []}
+            outside = http(url + "/api/open", "POST", hj, {"id": pid, "path": str(base)})
+            assert outside[0] == 403, outside
             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {
                 "mission": "both", "kepler_cadence": "both", "segment_by": "days", "lc_target": "6", "lc_min": "5", "lc_max": "8"}}, 201)
             assert "--mission both --kepler-cadence both" in job["command"] and "run_engine.py" in job["command"], job["command"]

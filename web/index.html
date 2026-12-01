@@ -47,7 +47,7 @@
           </section>
           <section class="card overview">
             <h2>Aktuální projekt</h2>
-            <div class="group"><div><span class="eyebrow">Složka dat</span><div id="dataPath" class="path">—</div></div><div><span class="eyebrow">Složka analýzy</span><div id="analysisPath" class="path">—</div></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
+            <div class="group"><div><span class="eyebrow">Stažená data</span><div id="dataPath" class="path">—</div><button class="text-btn" data-open="data">Otevřít složku</button></div><div><span class="eyebrow">Výsledky tohoto výběru</span><div id="analysisPath" class="path">—</div><button class="text-btn" data-open="analysis">Otevřít složku</button></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
             <button id="editProject" class="outline tiny">Změnit cesty</button>
           </section>
         </div>
@@ -57,7 +57,7 @@
             <label>Družice<select id="mission"><option value="tess">TESS</option><option value="kepler">Kepler</option><option value="both">TESS i Kepler (stejná hvězda)</option></select></label>
             <label>Kadence Kepleru<select id="keplerCadence"><option value="lc">Long cadence · 29,4 min</option><option value="sc">Short cadence · 58,8 s</option><option value="both">Obě (odděleně)</option></select></label>
             <label>Kadence TESS<select id="downloadCadence"><option value="all">2 min, 200 s a 10 min (odděleně)</option><option value="2min">2 min</option><option value="200s">200 s</option><option value="10min">10 min</option><option value="both">2 min a 10 min</option><option value="auto">Automatický výběr podle sektorů</option></select></label>
-            <label>Formát segmentů<select id="downloadFormat"><option value="compact">Úsporný · index segmentů</option><option value="legacy">Původní · soubory v s_chybami</option></select></label>
+            <label hidden>Formát segmentů<select id="downloadFormat"><option value="compact">Úsporný · index segmentů</option><option value="legacy">Původní · soubory v s_chybami</option></select></label>
             <label>Omezit na prvních N TIC<input id="downloadLimit" type="number" step="1" min="1" placeholder="všechna z výběru"></label>
           </div>
           <details class="advanced"><summary>Délka segmentů</summary>
@@ -190,8 +190,12 @@
       <section id="view-results" class="view" hidden>
         <div class="intro"><span class="eyebrow">05 / Výstupy</span><h1>Orbitální výsledky</h1><p>Procházej grafy, statistiky a alternativní periody pro jeden vybraný běh.</p></div>
         <section class="card">
+          <label>Které výsledky zobrazit<select id="resultRun"><option value="">Načítám seznam…</option></select></label>
+          <p id="resultRunHint" class="muted fine"></p>
+          <details class="advanced"><summary>Vlastní složka (pokročilé)</summary>
           <label>Složka orbit<div class="field-pick"><input id="resultDir" type="text" list="resultDirs" placeholder="/absolutní/cesta"><datalist id="resultDirs"></datalist><button data-pick="resultDir" class="tiny outline">Vybrat</button></div></label>
-          <div class="row actions"><button id="loadGallery" class="primary">Načíst výsledky</button><button data-table="orbits" class="outline">Souhrn CSV</button><button data-table="errors" class="outline">Odložené fity</button><button data-run="gallery_export" class="text-btn">Uložit HTML galerii</button></div>
+          </details>
+          <div class="row actions"><button id="loadGallery" class="primary">Načíst výsledky</button><button data-open="results" class="outline">Otevřít složku</button><button data-table="orbits" class="outline">Souhrn CSV</button><button data-table="errors" class="outline">Odložené fity</button><button data-run="gallery_export" class="text-btn">Uložit HTML galerii</button></div>
         </section>
         <section id="galleryPanel" class="card" hidden>
           <div id="galleryHint" class="muted fine"></div>
@@ -239,8 +243,8 @@
       <label>Název projektu<input id="projectName" maxlength="70"></label>
       <div class="group" id="settingsPaths"></div>
       <details class="advanced"><summary>Verze výpočtů</summary><div class="fields">
-        <label>Verze analýzy<select id="lsEngine"><option value="auto">Automaticky z run.json</option><option value="compact">Úsporná</option><option value="legacy">Původní</option></select></label>
-        <label>Verze orbitálního fitu<select id="orbitEngine"><option value="compact">Úsporná</option><option value="legacy">Původní · s podrobnými exporty</option></select></label>
+        <label hidden>Verze analýzy<select id="lsEngine"><option value="auto">Automaticky z run.json</option><option value="compact">Úsporná</option><option value="legacy">Původní</option></select></label>
+        <label hidden>Verze orbitálního fitu<select id="orbitEngine"><option value="compact">Úsporná</option><option value="legacy">Původní · s podrobnými exporty</option></select></label>
       </div></details>
       <p id="settingsError" class="error" hidden></p>
       <div class="row actions"><button id="saveProject" class="primary">Uložit projekt</button><button id="newProject" class="outline">Vytvořit nový projekt</button><button id="fillPaths" class="text-btn">Odvodit cesty ze složky dat</button><button id="quickProject" class="text-btn">Nový projekt z jedné složky</button></div>

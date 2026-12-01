@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import os
+import time
 import io
 import tempfile
 from contextlib import nullcontext
@@ -133,6 +135,34 @@ def save_json(path, content):
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(json.dumps(content, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     temporary.replace(path)
+
+
+def retry_delays():
+    """Prodlevy mezi opakováními při výpadku archivu (s); TAUFIT_RETRY_DELAYS="0,0" pro testy."""
+    raw = os.environ.get("TAUFIT_RETRY_DELAYS")
+    if raw is not None:
+        return [float(x) for x in raw.split(",") if x.strip()]
+    return [15.0, 60.0, 180.0]
+
+
+def with_retry(action, what):
+    """Archiv MAST občas krátce neodpovídá („Request failed…“). Zkusí to znovu s prodlevou.
+
+    Opakuje jen síťové a serverové chyby; chyby obsahu (ValueError: nesouhlasí
+    identita, kadence…) se neopakují, protože by dopadly stejně.
+    """
+    delays = retry_delays()
+    for attempt in range(len(delays) + 1):
+        try:
+            return action()
+        except (ValueError, KeyboardInterrupt):
+            raise
+        except Exception as exc:
+            if attempt == len(delays):
+                raise
+            print(f"    Archiv neodpověděl ({what}): {str(exc).strip()[:120]} – zkusím znovu za {delays[attempt]:g} s "
+                  f"({attempt + 1}/{len(delays)}).", flush=True)
+            time.sleep(delays[attempt])
 
 
 def group_spec(label):
@@ -693,7 +723,8 @@ def process_group(search, products, tic, label, outdir, cached=None):
                 context = tempfile.TemporaryDirectory(dir=outdir, prefix="docasne_fits_")
             with context as download_dir:
                 opts = {"download_dir": download_dir}
-                lc = search[product["index"]].download(quality_bitmask="none", flux_column="pdcsap_flux", **opts)
+                lc = with_retry(lambda: search[product["index"]].download(quality_bitmask="none", flux_column="pdcsap_flux", **opts),
+                                f"stažení {label}")
                 if lc is None:
                     raise RuntimeError("download() nevrátil světelnou křivku.")
                 data, meta = clean_sector(lc, product)
@@ -779,13 +810,13 @@ def process_kepler(tic, outdir):
             groups = None
     if groups is None:
         cached = {}
-        kic = kic_for_tic(tic)
+        kic = with_retry(lambda: kic_for_tic(tic), "katalog TIC")
         if kic is None:
             print("  Kepler: hvězda nemá KIC (není v poli Kepleru).", flush=True)
             groups = collect_kepler_groups(None, tic, None)
         else:
             print(f"  Kepler: KIC {kic}", flush=True)
-            search = lk.search_lightcurve(f"KIC {kic}", mission="Kepler", author="Kepler")
+            search = with_retry(lambda: lk.search_lightcurve(f"KIC {kic}", mission="Kepler", author="Kepler"), "hledání Kepler")
             groups = collect_kepler_groups(search, tic, kic)
     row = dict(tic=tic, kic=kic or "", status="no_data", chosen="", reason="",
                **{f"n_segments_{label}": 0 for label in KEPLER_GROUPS})
@@ -847,7 +878,7 @@ def process_tess(tic, outdir):
             groups = None
     if groups is None:
         cached = {}
-        search = lk.search_lightcurve(f"TIC {tic}", mission="TESS", author=("SPOC", "TESS-SPOC"))
+        search = with_retry(lambda: lk.search_lightcurve(f"TIC {tic}", mission="TESS", author=("SPOC", "TESS-SPOC")), "hledání TESS")
         groups = collect_groups(search, tic)
     row = dict(tic=tic, status="no_data", chosen="", reason="",
                **{f"n_segments_{label}": 0 for label in GROUPS})

@@ -110,11 +110,7 @@ function tabs(which) {
     else nav.removeAttribute('aria-current');
   }
   $('breadcrumbs').textContent=(projects[pid]?.name||'Pracovní prostor')+' / '+names[which];
-  if(which==='results' && !currentGallery && fieldValue('resultDir')) {
-    if(projectState?.tables.orbits || projectState?.fit_ready_dirs?.includes(fieldValue('resultDir'))) {
-      loadGallery(false).catch(error);
-    }
-  }
+  if(which==='results') loadRuns().then(()=>{ if(!currentGallery && fieldValue('resultDir')) loadGallery(false).catch(error); }).catch(error);
   window.scrollTo({top:0});
 }
 function renderProjects() {
@@ -364,6 +360,14 @@ async function poll() {
       if(j.role==='review' && j.status==='error') {
         say('Ruční revize se neotevřela. Podrobnost je v průběhu úloh.',true);showActivity(true);
       } else if(j.status==='error') say(j.title+': úloha skončila chybou. Podrobnost je v průběhu.',true);
+      else if(j.kind==='auto' && ['done','attention'].includes(j.status) && j.output) {
+        lastJobOut=j.output; outputPreferences[pid]=j.output; $('resultDir').value=j.output;
+        const runs=await loadRuns(j.output).catch(()=>[]);
+        if(runs?.some(r=>r.path===j.output)) {
+          say('Automatický režim je hotový. Zobrazuji jeho výsledky.');
+          tabs('results'); await loadGallery(false);
+        } else say('Automatický režim skončil. Kandidáti na dvojhvězdu nebyli nalezeni nebo fit nevznikl; podrobnosti jsou v průběhu úloh.',true);
+      }
       else if(j.kind==='fit'||j.kind==='demo') {
         if(j.status==='done'||j.status==='attention') {
           lastJobOut=j.output; outputPreferences[pid]=j.output; $('resultDir').value=j.output;
@@ -566,6 +570,28 @@ async function setAnalysisImage(url) {
   $('analysisPlot').src=analysisUrl;$('analysisPlot').hidden=false;
 }
 
+async function loadRuns(prefer) {
+  if(!pid) return;
+  const d=await api(endpoint('/api/runs',{id:pid}));
+  const sel=$('resultRun');
+  const when=t=>t?new Date(t*1000).toLocaleString('cs-CZ',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+  sel.replaceChildren(...(d.runs.length?d.runs.map(r=>{
+    const o=document.createElement('option');o.value=r.path;
+    o.textContent=r.label+' · '+r.fits+(r.fits===1?' fit':' fitů')+(r.modified?' · '+when(r.modified):'');
+    return o;
+  }):[Object.assign(document.createElement('option'),{value:'',textContent:'Zatím žádné výsledky orbit'})]));
+  const want=prefer||fieldValue('resultDir');
+  if(want && d.runs.some(r=>r.path===want)) sel.value=want;
+  if(sel.value) $('resultDir').value=sel.value;
+  $('resultRunHint').textContent=d.runs.length?'Nejnovější výsledky jsou nahoře.':'Výsledky se tu objeví po orbitálním fitu nebo automatickém režimu.';
+  return d.runs;
+}
+async function openFolder(which) {
+  const st=projectState||{};
+  const path={data:st.paths?.data, analysis:st.analysis_used, results:fieldValue('resultDir')}[which];
+  if(!path) throw new Error('Složka zatím neexistuje.');
+  await api('/api/open',{id:pid,path});
+}
 async function loadGallery(explicit=true) {
   const gen=++galleryGeneration;
   const dir=fieldValue('resultDir');
@@ -677,6 +703,10 @@ async function showStats(row,gen) {
     ['Příspěvky kadencí','cadence_checks',['cadence_s','used_measurements','used_segments','weighted_residual_rms_s']],
     ['Alternativní periody','alternatives',['P_orb_days','e','delta_chi2']]
   ]) {
+    if(key==='alternatives' && Array.isArray(p[key]) && !p[key].length) {
+      dst.append(el('h3',heading),el('p','Žádná konkurenční perioda: jiné periody v hledaném rozsahu vycházejí výrazně hůř, výsledek je jednoznačný.','muted'));
+      continue;
+    }
     if(!Array.isArray(p[key])||!p[key].length) continue;
     dst.append(el('h3',heading),makeTable(columns,p[key].map(r=>Object.fromEntries(columns.map(c=>[c,typeof r[c]==='number'?human(r[c]):(r[c]??'—')])))));
   }
@@ -745,6 +775,8 @@ $('reviewScope').onchange=()=>refreshReviewFields(false);
 for(const k of ['fitSource','fitPmSource','fitCombine','fitTic']) $(k).onchange=()=>refreshFitFields();
 for(const el of document.querySelectorAll('[data-cadences=fit] input')) el.onchange=()=>refreshFitFields();
 $('loadGallery').onclick=guard(()=>loadGallery());
+$('resultRun').onchange=guard(()=>{ if(fieldValue('resultRun')) { $('resultDir').value=fieldValue('resultRun'); return loadGallery(); } });
+for(const b of document.querySelectorAll('[data-open]')) b.addEventListener('click',guard(()=>openFolder(b.dataset.open)));
 $('resultDir').onchange=()=>{currentGallery=null;$('galleryPanel').hidden=true;};
 for(const k of ['orbitCadence','orbitScope']) $(k).onchange=()=>filterGallery();
 $('orbitQuery').oninput=()=>filterGallery();

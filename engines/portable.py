@@ -273,3 +273,14 @@ def open_app_window(address, state):
         return subprocess.Popen(args, **options)
     except OSError:
         return None
+
+
+def open_folder(path):
+    """Otevře složku ve správci souborů (Průzkumník, Soubory, Finder)."""
+    path = Path(path)
+    if WINDOWS:
+        os.startfile(str(path))  # noqa: S606 – místní aplikace, cesta ověřená volajícím
+        return
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    subprocess.Popen([opener, str(path)], env=external_env(), stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

@@ -333,13 +333,89 @@ class Projects:
         return path
 
 
+SELECTIONS_DIR = "vysledky_vyberu"
+
+
+def selection_name(ids):
+    if len(ids) == 1:
+        return "TIC_" + ids[0]
+    return f"seznam_{len(ids)}_hvezd_" + hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:8]
+
+
 def effective_analysis(p):
+    """Složka výsledků aktuálního výběru hvězd (bez výběru: analýza celého projektu).
+
+    Nové výběry: viditelná složka vysledky_vyberu/TIC_… nebo vysledky_vyberu/seznam_…
+    Dříve spočtené výsledky ve skryté .tess_studio_vybery se dál používají.
+    """
     original = Path(p["analysis"])
     ids = p.get("targets") or []
     if not ids:
         return original
     digest = hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:14]
-    return original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
+    legacy = original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
+    if legacy.is_dir():
+        return legacy
+    return original.parent / SELECTIONS_DIR / selection_name(ids)
+
+
+RUN_KINDS = {"orbitalni_fity_automaticke": "Automatické fity", "orbitalni_fity_spolecne": "Ruční fity",
+             "orbitalni_fity_demo": "Syntetická ukázka"}
+
+
+def selection_label(folder):
+    name = folder.name
+    if name.startswith("TIC_"):
+        return "TIC " + name[4:]
+    if name.startswith("seznam_"):
+        return "seznam " + name.split("_")[1] + " hvězd"
+    if name.startswith("TXT_"):
+        return "seznam z TXT"
+    return name
+
+
+def list_runs(p):
+    """Všechny složky s orbitálními výsledky v projektu, s lidskými názvy."""
+    analysis = Path(p["analysis"])
+    places = [(analysis, "celý projekt"), (Path(p["pm"]), "celý projekt"), (Path(p["orbits"]).parent, "celý projekt")]
+    for base in (analysis.parent / SELECTIONS_DIR, analysis.parent / ".tess_studio_vybery" / analysis.name):
+        try:
+            places += [(d, selection_label(d)) for d in sorted(base.iterdir()) if d.is_dir()]
+        except OSError:
+            pass
+    runs, seen = [], set()
+    for folder, scope in places:
+        try:
+            children = [folder] + [d for d in folder.iterdir() if d.is_dir()]
+        except OSError:
+            continue
+        for d in children:
+            summary = d / "souhrn_orbit.csv"
+            if not summary.is_file() or d in seen:
+                continue
+            seen.add(d)
+            try:
+                rows = max(0, sum(1 for _ in summary.open(encoding="utf-8-sig")) - 1)
+                modified = summary.stat().st_mtime
+            except OSError:
+                rows, modified = 0, 0
+            kind = RUN_KINDS.get(d.name, "Fity (" + d.name + ")")
+            runs.append(dict(path=str(d), label=f"{kind} – {scope}", fits=rows, modified=modified,
+                             automatic=d.name == "orbitalni_fity_automaticke"))
+    runs.sort(key=lambda r: r["modified"], reverse=True)
+    return runs
+
+
+def allowed_folder(p, value):
+    """Otevírat jde jen složky uvnitř projektu."""
+    path = path_value(value, "složka")
+    roots = [Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits") if p.get(k)]
+    roots += [Path(p["analysis"]).parent]
+    if not any(path == r or path.is_relative_to(r) for r in roots):
+        raise Problem("Tahle složka nepatří k projektu.", 403)
+    while not path.is_dir() and path != path.parent:
+        path = path.parent
+    return path
 
 
 def chosen_tic(value, ids):
@@ -524,7 +600,8 @@ def build_auto(p, o, url, target_file):
     steps.append(dict(title="Stažení a segmentace", script=dl.script, args=list(dl.args), attention_ok=True))
     an = build(p, "analysis_resume" if (effective_analysis(p) / "run.json").is_file() else "analysis_new",
                analysis_options, url, target_file)
-    steps.append(dict(title="Analýza pulsací", script=an.script, args=list(an.args), attention_ok=True))
+    steps.append(dict(title="Analýza pulsací", script=an.script, args=list(an.args), attention_ok=True,
+                      needs_data=dict(root=str(data), tics=[str(t) for t in (p.get("targets") or [])])))
     if not an.script.endswith("_kompaktni.py"):
         raise Problem("Automatický režim podporuje úsporný formát analýzy (nový engine).")
     # Skutečná výstupní složka analýzy (u výběru hvězd samostatná podsložka výběru).
@@ -566,7 +643,10 @@ def build(p, kind, o, url, target_file=None):
             raise Problem("Nejdřív zadej TIC nebo nahraj TXT na kartě Cíle a data.")
         source = target_file
         cadence = enum(o, "cadence_mode", {"all", "both", "auto", "2min", "200s", "10min"}, "all")
-        form = enum(o, "format", {"compact", "legacy"}, "compact")
+        # Vždy úsporný formát; původní jen tam, kde už stažená data v původním formátu jsou.
+        form = "compact"
+        if (data / "nastaveni.json").is_file() and "PONECHAT_FITS_CACHE" not in (json_file(data / "nastaveni.json").get("settings") or {}):
+            form = "legacy"
         out = data / ".tess_studio_inventar" if kind == "inventory" else data
         if data == Path(data.anchor):
             raise Problem("Pro data zvol vlastní složku, ne kořen disku.")
@@ -1102,6 +1182,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.obj({"id": server.projects.save(body), "projects": server.projects.list()})
             if route == "/api/projects/quick":
                 return self.obj({"id": server.projects.quick(body), "projects": server.projects.list()})
+            if route == "/api/open":
+                folder = allowed_folder(server.projects.get(body.get("id")), body.get("path"))
+                try:
+                    portable.open_folder(folder)
+                except OSError as exc:
+                    raise Problem(f"Složku nelze otevřít: {exc}") from exc
+                return self.obj({"opened": str(folder)})
             if route == "/api/quit":
                 if any(j["status"] in {"running", "stopping"} and j["role"] != "review"
                        for j in server.jobs.summaries(None)) and body.get("force") is not True:
@@ -1181,6 +1268,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem("Soubor je mimo složku výsledků.", 403)
             mime = {".png": "image/png", ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/csv; charset=utf-8")
             return self.send(200, limited(path, 32 * 1024 * 1024), mime, None if path.suffix in {".png", ".json"} else path.name)
+        if route == "/api/runs":
+            return self.obj({"runs": list_runs(p)})
         if route == "/api/gallery":
             root = normalized_fit_dir(p, q)
             return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})

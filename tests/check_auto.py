@@ -19,13 +19,22 @@ def main():
         base = Path(name).resolve()
         fake = base / "fake"
         (fake / "astroquery").mkdir(parents=True)
-        (fake / "lightkurve.py").write_text(ck.SURROGATE_LK, encoding="utf-8")
+        outage = base / "mast_down"          # while this file exists, the fake archive fails like MAST does
+        down = ('\nimport os as _os\n'
+                'def _down():\n'
+                '    if _os.path.exists(_os.environ.get("FAKE_MAST_DOWN", "")):\n'
+                '        raise RuntimeError("Request failed.  If this problem persists, please notify archive[at]stsci.edu.")\n')
+        (fake / "lightkurve.py").write_text(ck.SURROGATE_LK + down +
+            "_search = search_lightcurve\ndef search_lightcurve(*a, **k):\n    _down()\n    return _search(*a, **k)\n", encoding="utf-8")
         (fake / "astroquery" / "__init__.py").write_text("", encoding="utf-8")
-        (fake / "astroquery" / "mast.py").write_text(ck.SURROGATE_ASTROQUERY, encoding="utf-8")
+        (fake / "astroquery" / "mast.py").write_text(ck.SURROGATE_ASTROQUERY + down +
+            "_query = Catalogs.query_criteria\nCatalogs.query_criteria = staticmethod(lambda *a, **k: (_down(), _query(*a, **k))[1])\n",
+            encoding="utf-8")
         (fake / "synthetic_star.py").write_text(ck.STAR.format(
             engines=str(STUDIO / "engines"), tic=ck.TIC, kic=ck.KIC, p=ck.P_ORB, x=ck.A1SINI_C, e=ck.ECC,
             w=ck.OMEGA, t0=ck.T0), encoding="utf-8")
-        env = {**os.environ, "PYTHONPATH": str(fake) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1"}
+        env = {**os.environ, "PYTHONPATH": str(fake) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1",
+               "FAKE_MAST_DOWN": str(outage), "TAUFIT_RETRY_DELAYS": "0,0"}
         log = (base / "server.log").open("w+", encoding="utf-8")
         server = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open",
                                    "--state-dir", str(base / "state")], stdout=log, stderr=subprocess.STDOUT, env=env)
@@ -41,6 +50,21 @@ def main():
                                                                       data=None if data is None else json.dumps(data).encode()), timeout=60).read())
             pid = call("/api/projects/quick", {"name": "Automatika", "folder": str(base / "disk" / "data")})["id"]
             call("/api/targets", {"id": pid, "mode": "single", "text": str(ck.TIC)})
+            # 1) Archive outage: retries, then a clear stop before the analysis.
+            outage.write_text("down")
+            failed = call("/api/start", {"id": pid, "kind": "auto", "options": {
+                "download": {"mission": "kepler", "kepler_cadence": "lc"},
+                "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2"}, "joint": True}})
+            for _ in range(200):
+                view = call(f"/api/job?job={failed['id']}")
+                if view["code"] is not None: break
+                time.sleep(1)
+            text = "\n".join(view["log"])
+            assert "zkusím znovu" in text and "nejsou stažená žádná data" in text, text[-2500:]
+            assert "Krok 2/5" not in text, "analysis must not start without data"
+            print("Archive outage: retried, then stopped with a clear message.")
+            outage.unlink()
+            # 2) Archive back: the normal automatic run.
             job = call("/api/start", {"id": pid, "kind": "auto", "options": {
                 "download": {"mission": "kepler", "kepler_cadence": "lc", "cadence_mode": "all", "format": "compact"},
                 "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2", "plot_level": "summary", "nyquist": "resolve"},
@@ -64,6 +88,13 @@ def main():
             print("Automatic mode fit:", {k: round(v, 3) for k, v in got.items()}, "| modes:", rows[0]["pm_support_modes"])
             assert abs(got["P_orb_days"] - ck.P_ORB) < .03 * ck.P_ORB and abs(got["a1_sini_c_s"] - ck.A1SINI_C) < .08 * ck.A1SINI_C, got
             assert list((base / "disk").rglob("prehled_orbit*.html")), "gallery missing"
+            # Visible, named results (no hidden folders) offered on the Results page.
+            runs = call(f"/api/runs?id={pid}")["runs"]
+            auto_runs = [r for r in runs if r["automatic"]]
+            assert auto_runs and auto_runs[0]["label"] == f"Automatické fity – TIC {ck.TIC}", runs
+            assert "vysledky_vyberu" in auto_runs[0]["path"] and ".tess_studio_vybery" not in auto_runs[0]["path"], runs
+            assert Path(auto_runs[0]["path"]) == Path(view["output"]), (auto_runs, view["output"])
+            print("Results page offers:", auto_runs[0]["label"], f"({auto_runs[0]['fits']} fit)")
             # Second run: must continue/reuse the finished analysis instead of failing.
             again = call("/api/start", {"id": pid, "kind": "auto", "options": {
                 "download": {"mission": "kepler", "kepler_cadence": "lc"},

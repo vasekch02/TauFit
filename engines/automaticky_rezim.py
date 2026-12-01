@@ -52,6 +52,13 @@ def count_candidates(path):
         return 0
 
 
+def downloaded(spec):
+    """Hvězdy z výběru, které mají stažená a segmentovaná data (metadata.json v kadenci)."""
+    root = Path(spec["root"])
+    tics = spec.get("tics") or [d.name[4:] for d in root.glob("TIC_*") if d.is_dir()]
+    return [t for t in tics if any((root / f"TIC_{t}").glob("*/metadata.json"))]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--plan-json", required=True, help="Plán kroků od TauFitu (JSON)")
@@ -65,6 +72,17 @@ def main():
           flush=True)
     attention = False
     for index, step in enumerate(steps, 1):
+        if step.get("needs_data"):
+            ready = downloaded(step["needs_data"])
+            if not ready:
+                print("\n[AUTO] Zastaveno: pro vybrané hvězdy nejsou stažená žádná data, takže není co analyzovat.", flush=True)
+                print("[AUTO] Nejčastější příčina je dočasný výpadek archivu MAST („Request failed…“) nebo chybějící "
+                      "internet. Zkus automatiku spustit znovu později; hotové části se převezmou.", flush=True)
+                return 2
+            wanted = step["needs_data"].get("tics") or []
+            if wanted and len(ready) < len(wanted):
+                print(f"\n[AUTO] Data má {len(ready)} z {len(wanted)} hvězd; pokračuji s nimi, ostatní zkus stáhnout později.",
+                      flush=True)
         if step.get("needs_candidates"):
             found = count_candidates(candidates)
             if not found:
