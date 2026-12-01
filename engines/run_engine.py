@@ -45,6 +45,18 @@ def patient_replace():
     os.replace = replace
 
 
+def quiet_irrelevant_warnings():
+    """Skryje opakovaná varování, která se výpočtů netýkají (výpis zůstane čitelný).
+
+    - Lightkurve: chybí volitelný modul oktopus pro modelování PRF (nepoužíváme).
+    - astroquery: stahování z cloudu AWS by potřebovalo boto3; data jdou přímo z MAST.
+    Varování o kvalitě dat (quality mask) zůstávají, nesou užitečnou informaci.
+    """
+    import warnings
+    warnings.filterwarnings("ignore", message=r".*tpfmodel submodule is not available.*")
+    warnings.filterwarnings("ignore", message=r".*install the `boto3` and `botocore` packages.*")
+
+
 def main():
     # Výpočty vždy v UTF-8 režimu (české texty v souborech i výpisech). Česká
     # Windows mají cp1250, GitHub Windows cp1252; bez -X utf8 by skript spadl
@@ -62,6 +74,7 @@ def main():
     if script.parent != HERE or script.suffix != ".py" or not script.is_file():
         sys.exit(f"Neznámý výpočetní skript: {sys.argv[1]}")
     patient_replace()
+    quiet_irrelevant_warnings()
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     stop = os.environ.get("TAUFIT_STOP_FILE")
