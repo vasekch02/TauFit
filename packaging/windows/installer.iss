@@ -37,6 +37,7 @@ Source: "..\..\build\app\*"; DestDir: "{app}"; Flags: recursesubdirs createallsu
 [Icons]
 ; pythonw = no console window; the app opens in the default browser.
 Name: "{autoprograms}\TauFit"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
+Name: "{autoprograms}\TauFit (náhradní okno)"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"" --app-window"; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
 Name: "{autoprograms}\TauFit (s výpisem pro řešení problémů)"; Filename: "{app}\python\python.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
 Name: "{autodesktop}\TauFit"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"; Tasks: desktopicon
 
@@ -47,3 +48,29 @@ Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py""";
 ; Only the program folder (incl. Python caches). Your data folders and
 ; settings in %APPDATA%\TauFit are never touched.
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+// Before installing or updating: end TauFit processes running from the install folder
+// (also stuck ones from older versions). Files in use could not be replaced and
+// the installation would be left half old, half new. Other programs are not touched.
+procedure StopRunningTauFit();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $_.Path -like ''' +
+    ExpandConstant('{app}') + '\*'' } | Stop-Process -Force"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningTauFit();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopRunningTauFit();
+  Result := True;
+end;

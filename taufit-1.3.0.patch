@@ -1,0 +1,548 @@
+From 4ef61e87c592ebc980505d7c75bf49896f5a8f4d Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 16:58:21 +0000
+Subject: [PATCH] =?UTF-8?q?Automatick=C3=BD=20re=C5=BEim,=20periodogram=20?=
+ =?UTF-8?q?orbity=20ve=20frekvenci,=20ikona=20okna=20na=20Linuxu?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .github/workflows/release.yml        |  1 +
+ CTI_ME.md                            |  8 +++
+ engines/automaticky_rezim.py         | 94 ++++++++++++++++++++++++++++
+ engines/fittovani_orbit_kompaktni.py | 27 ++++++--
+ engines/okno.py                      | 15 +++++
+ engines/trideni_pm_kompaktni.py      | 32 ++++++++++
+ packaging/linux/AppRun               |  4 +-
+ packaging/linux/install.sh           |  2 +-
+ packaging/linux/taufit.desktop       |  1 +
+ taufit.py                            | 52 ++++++++++++++-
+ tests/check_auto.py                  | 84 +++++++++++++++++++++++++
+ web/index.html                       |  9 +++
+ web/studio.js                        |  6 +-
+ 13 files changed, 324 insertions(+), 11 deletions(-)
+ create mode 100644 engines/automaticky_rezim.py
+ create mode 100644 tests/check_auto.py
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 127e35e..93ba27e 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -35,6 +35,7 @@ jobs:
+       - run: python -X utf8 tests/check_server.py
+       - run: python -X utf8 tests/check_kepler.py
+       - run: python -X utf8 tests/check_window.py
++      - run: python -X utf8 tests/check_auto.py
+       - if: runner.os == 'Linux'
+         run: node tests/check_frontend.cjs
+ 
+diff --git a/CTI_ME.md b/CTI_ME.md
+index 811f698..c82bff1 100644
+--- a/CTI_ME.md
++++ b/CTI_ME.md
+@@ -10,6 +10,14 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb
+ - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
+ - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
+ 
++## Automatický režim
++
++Na kartě **Cíle a data** tlačítko **Spustit automatický režim** projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se výsledky ukládají zvlášť (`PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize ani ruční fity se nemění. Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
++
++## Graf orbitálního fitu
++
++Pravý dolní panel ukazuje LS periodogram časových zpoždění v orbitální frekvenci [d⁻¹] (rovnoměrná mřížka); horní osa ukazuje odpovídající periodu ve dnech a svislá čára nejlepší orbitu.
++
+ ## Vlastní okno
+ 
+ TauFit je samostatný program s vlastním oknem; žádný prohlížeč se neotevírá. Okno zobrazuje vestavěná komponenta: ve Windows WebView2 (součást Windows 10/11), na Linuxu přibalené Qt WebEngine. **Zavřením okna se TauFit ukončí**; když běží výpočet, okno se nejdřív zeptá, výpočet se pak korektně zastaví a rozpracovaný stav zůstane uložený. Soubory (CSV, PNG, JSON) se ukládají přes běžné okno „Uložit jako“.
+diff --git a/engines/automaticky_rezim.py b/engines/automaticky_rezim.py
+new file mode 100644
+index 0000000..fd6b194
+--- /dev/null
++++ b/engines/automaticky_rezim.py
+@@ -0,0 +1,94 @@
++"""Automatický režim TauFitu: stažení → analýza pulsací → automatické třídění → orbitální fit → galerie.
++
++Spouští se z TauFitu (Studio sestaví plán kroků se stejnými volbami jako ruční
++kroky). Každý krok běží jako samostatný proces přes run_engine.py, takže
++zastavení, kódování i zámky fungují stejně jako při ručním spuštění.
++
++Místo ruční revize se použijí návrhy automatického třídění (trideni_pm_kompaktni):
++transparentní pracovní pravidla, ne kalibrovaná pravděpodobnost dvojhvězdy.
++Výsledky automatiky proto patří do oddělených složek a mají být zkontrolovány.
++
++Použití: python automaticky_rezim.py --plan-json '{"steps": [...], "candidates": "..."}'
++"""
++from __future__ import annotations
++
++import argparse
++import csv
++import json
++import os
++from pathlib import Path
++import subprocess
++import sys
++import time
++
++HERE = Path(__file__).resolve().parent
++
++
++def run_step(index, total, step):
++    print(f"\n[AUTO] Krok {index}/{total}: {step['title']}", flush=True)
++    cmd = [sys.executable, "-u", "-X", "utf8", str(HERE / "run_engine.py"), step["script"], *step["args"]]
++    started = time.monotonic()
++    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
++                               encoding="utf-8", errors="replace")
++    try:
++        for line in process.stdout:
++            print("   " + line.rstrip("\n"), flush=True)
++        code = process.wait()
++    except KeyboardInterrupt:
++        process.wait()
++        raise
++    took = time.monotonic() - started
++    ok = code == 0 or (code == 1 and step.get("attention_ok"))
++    state = "hotovo" if code == 0 else "dokončeno s upozorněními" if ok else f"selhalo (kód {code})"
++    print(f"[AUTO] Krok {index}/{total} {state} za {took / 60:.1f} min.", flush=True)
++    return code, ok
++
++
++def count_candidates(path):
++    try:
++        with Path(path).open(encoding="utf-8-sig", newline="") as stream:
++            return sum(1 for row in csv.DictReader(stream) if row.get("tic"))
++    except OSError:
++        return 0
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    p.add_argument("--plan-json", required=True, help="Plán kroků od TauFitu (JSON)")
++    a = p.parse_args()
++    plan = json.loads(a.plan_json)
++    steps = plan["steps"]
++    candidates = plan.get("candidates")
++    total = len(steps)
++    print("[AUTO] Automatický režim: " + " → ".join(s["title"] for s in steps), flush=True)
++    print("[AUTO] Ruční revizi nahrazuje automatické třídění; výsledky jsou v oddělených složkách a je dobré je zkontrolovat.",
++          flush=True)
++    attention = False
++    for index, step in enumerate(steps, 1):
++        if step.get("needs_candidates"):
++            found = count_candidates(candidates)
++            if not found:
++                print("\n[AUTO] Automatické třídění nenašlo žádného kandidáta na dvojhvězdu "
++                      "(žádná skupina módů se společným zpožděním). Fit se nespouští.", flush=True)
++                print("[AUTO] Prohlédni si kategorie v ruční revizi: slabé nebo dlouhoperiodické systémy "
++                      "mohou být v jiných kategoriích.", flush=True)
++                return 0
++            print(f"\n[AUTO] Kandidátů pro fit: {found}", flush=True)
++        code, ok = run_step(index, total, step)
++        if not ok:
++            print(f"\n[AUTO] Zastaveno: krok „{step['title']}“ selhal. Předchozí výsledky zůstávají uložené; "
++                  "po opravě spusť automatiku znovu, hotové části se převezmou.", flush=True)
++            return 2
++        attention = attention or code == 1
++    print("\n[AUTO] Hotovo." + (" Některé kroky skončily s upozorněním, projdi výpis." if attention else ""), flush=True)
++    for label, path in plan.get("results", {}).items():
++        print(f"[AUTO] {label}: {path}", flush=True)
++    return 1 if attention else 0
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main())
++    except KeyboardInterrupt:
++        print("\n[AUTO] Přerušeno; hotové kroky zůstávají uložené.", flush=True)
++        sys.exit(130)
+diff --git a/engines/fittovani_orbit_kompaktni.py b/engines/fittovani_orbit_kompaktni.py
+index f3c3e0c..59702e7 100644
+--- a/engines/fittovani_orbit_kompaktni.py
++++ b/engines/fittovani_orbit_kompaktni.py
+@@ -1047,10 +1047,29 @@ def plot_fit(data, result, output, title, show=False):
+         axs[0, 1].set(xlabel="Orbitální fáze od periastra", ylabel="Zpoždění − nulový bod a trend [s]", xlim=(0, 1))
+         axs[1, 0].axhline(0, color="k", lw=.8, ls="--")
+         axs[1, 0].set(xlabel="Čas [původní dny]", ylabel="Pozorování − model segmentu [s]")
+-        order = np.argsort(1/result.frequency)
+-        axs[1, 1].plot((1/result.frequency)[order], result.power[order], color="#176b91", lw=1)
+-        axs[1, 1].axvline(p[0], color="#cb4a25", lw=1.2, label="Nejlepší orbitální perioda")
+-        axs[1, 1].set(xlabel="Zkoušená perioda [d]", ylabel="LS power (pouze inicializace)")
++        # Periodogram ve frekvenci (rovnoměrná mřížka), perioda pro orientaci na horní ose.
++        order = np.argsort(result.frequency)
++        axs[1, 1].plot(result.frequency[order], result.power[order], color="#176b91", lw=1)
++        axs[1, 1].axvline(1/p[0], color="#cb4a25", lw=1.2, label=f"Nejlepší orbita: f = {1/p[0]:.5f} d⁻¹ (P = {p[0]:.2f} d)")
++        axs[1, 1].set(xlabel="Orbitální frekvence [d⁻¹]", ylabel="LS power (pouze inicializace)")
++        def _inverse(x):
++            x = np.asarray(x, dtype=float)
++            with np.errstate(divide="ignore", invalid="ignore"):
++                return np.where(np.abs(x) > 1e-12, 1/np.where(np.abs(x) > 1e-12, x, 1), np.inf)
++        top = axs[1, 1].secondary_xaxis("top", functions=(_inverse, _inverse))
++        top.set_xlabel("Perioda [d]", fontsize=9)
++        # Popisky period rozmístěné tak, aby se na ose frekvence nepřekrývaly.
++        f_lo, f_hi = axs[1, 1].get_xlim()
++        width = max(f_hi - f_lo, 1e-12)
++        nice = sorted({m * 10**k for k in range(-1, 5) for m in (1, 1.5, 2, 3, 5, 7)}, reverse=True)
++        ticks, last = [], None
++        for period in nice:
++            f = 1/period
++            if f_lo < f < f_hi and (last is None or f - last > .09*width):
++                ticks.append(period); last = f
++        if ticks:
++            top.set_xticks(ticks)
++            top.set_xticklabels([f"{t:g}" for t in ticks], fontsize=8)
+         axs[1, 1].legend(fontsize=8)
+         for ax in axs.flat: ax.grid(alpha=.18)
+         fig.savefig(output, dpi=170)
+diff --git a/engines/okno.py b/engines/okno.py
+index bcfed07..ab9f847 100644
+--- a/engines/okno.py
++++ b/engines/okno.py
+@@ -41,6 +41,20 @@ def prepare_environment():
+     os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false;js=false")
+ 
+ 
++def identify_window():
++    """Linux: okno se představí jako „taufit“ (X11 WM_CLASS, Wayland app_id).
++    Dock pak okno spojí se zástupcem taufit.desktop a ukáže ikonu TauFitu."""
++    if not sys.platform.startswith("linux"):
++        return
++    try:
++        from PyQt6.QtCore import QCoreApplication
++        from PyQt6.QtGui import QGuiApplication
++        QCoreApplication.setApplicationName("taufit")
++        QGuiApplication.setDesktopFileName("taufit")
++    except Exception:
++        pass
++
++
+ _QT_PROBE = (
+     "import sys\n"
+     "from PyQt6.QtWidgets import QApplication\n"
+@@ -111,6 +125,7 @@ def run(address, stopped, busy, storage):
+     """
+     import webview
+     prepare_environment()
++    identify_window()
+     api = Api()
+     window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
+                                    min_size=(960, 620), text_select=True, background_color="#f0f4f3")
+diff --git a/engines/trideni_pm_kompaktni.py b/engines/trideni_pm_kompaktni.py
+index 2f1952e..fb8f859 100644
+--- a/engines/trideni_pm_kompaktni.py
++++ b/engines/trideni_pm_kompaktni.py
+@@ -605,6 +605,33 @@ function switchTab(which)""")
+     return page
+ 
+ 
++def write_automatic_list(app, path):
++    """Seznam pro fit z automatických návrhů (bez lidského potvrzení).
++
++    Zahrnuje jen kategorii „navrzeni“ s určenou podporující skupinou módů. Formát je
++    stejný jako u ruční revize: tic, cadence, cadence_s, pm_support_modes.
++    """
++    rows = []
++    with app.lock:
++        for key in app.order:
++            entry, auto = app.items.get(key), app.automatic.get(key)
++            if not entry or not auto or auto.get("category") != "navrzeni" or not auto.get("support_modes"):
++                continue
++            if STUDIO_TARGETS is not None and entry.tic not in STUDIO_TARGETS:
++                continue
++            rows.append({"tic": entry.tic, "cadence": entry.cadence, "cadence_s": review.secstr(entry.sec),
++                         "pm_support_modes": ";".join(auto["support_modes"])})
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".tmp")
++    with tmp.open("w", encoding="utf-8", newline="") as stream:
++        writer = csv.DictWriter(stream, fieldnames=["tic", "cadence", "cadence_s", "pm_support_modes"])
++        writer.writeheader()
++        writer.writerows(rows)
++    os.replace(tmp, path)
++    print(f"[AUTO] Automatický seznam pro fit: {len(rows)} dvojic TIC/kadence -> {path}", flush=True)
++    return len(rows)
++
++
+ def main(argv=None):
+     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     p.add_argument("--root", type=Path, required=True, help="Kořen hotových výsledků, např. SEVER/analyza_usporna")
+@@ -612,6 +639,9 @@ def main(argv=None):
+     p.add_argument("--port", type=int, default=8772)
+     p.add_argument("--no-open", action="store_true")
+     p.add_argument("--jen-trideni", action="store_true", help="Aktualizovat návrhy a skončit bez serveru")
++    p.add_argument("--automaticky-seznam", type=Path,
++                   help="Automatický režim: zapsat návrhy (kategorie Navržené, s podporující skupinou módů) "
++                        "přímo jako seznam pro fit, bez ručního potvrzení. Ruční revize zůstává beze změny.")
+     p.add_argument("--min-segments", type=int, default=DEFAULTS["min_segments"])
+     p.add_argument("--min-signal", type=float, default=DEFAULTS["min_signal"], help="Pracovní minimum 75. percentilu |reziduum/chyba| (3)")
+     p.add_argument("--min-correlation", type=float, default=DEFAULTS["min_correlation"])
+@@ -644,6 +674,8 @@ def main(argv=None):
+             for key, label in CATEGORIES.items():
+                 print(f"  {label}: {counts[key]}", flush=True)
+             print("Ruční seznam pro fit: "+str(out/"kandidati_pro_fit.csv"), flush=True)
++            if args.automaticky_seznam:
++                write_automatic_list(app, args.automaticky_seznam.expanduser().resolve())
+             if args.jen_trideni:
+                 return 0
+             try:
+diff --git a/packaging/linux/AppRun b/packaging/linux/AppRun
+index 27c066a..de22df5 100755
+--- a/packaging/linux/AppRun
++++ b/packaging/linux/AppRun
+@@ -10,10 +10,10 @@ if [ -n "${APPIMAGE:-}" ] && [ "${TAUFIT_NO_MENU:-}" != "1" ]; then
+   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+   icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+   entry="$apps/taufit.desktop"
+-  if [ ! -f "$entry" ] || ! grep -qF "Exec=\"$APPIMAGE\"" "$entry"; then
++  if [ ! -f "$entry" ] || ! grep -qF "Exec=\"$APPIMAGE\"" "$entry" || ! grep -qF "Icon=$icons/taufit.png" "$entry"; then
+     mkdir -p "$apps" "$icons" 2>/dev/null &&
+     cp "$HERE/taufit.png" "$icons/taufit.png" 2>/dev/null &&
+-    sed "s|^Exec=.*|Exec=\"$APPIMAGE\"|" "$HERE/taufit.desktop" > "$entry" 2>/dev/null &&
++    sed -e "s|^Exec=.*|Exec=\"$APPIMAGE\"|" -e "s|^Icon=.*|Icon=$icons/taufit.png|" "$HERE/taufit.desktop" > "$entry" 2>/dev/null &&
+     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
+   fi
+ fi
+diff --git a/packaging/linux/install.sh b/packaging/linux/install.sh
+index ce44791..e248552 100755
+--- a/packaging/linux/install.sh
++++ b/packaging/linux/install.sh
+@@ -16,7 +16,7 @@ fi
+ rm -rf "$DEST"; mkdir -p "$DEST" "$APPS" "$ICONS" "$BIN"
+ cp -a "$SRC/." "$DEST/"
+ cp "$DEST/taufit.png" "$ICONS/taufit.png"
+-sed "s|^Exec=.*|Exec=\"$DEST/AppRun\"|" "$DEST/taufit.desktop" > "$APPS/taufit.desktop"
++sed -e "s|^Exec=.*|Exec=\"$DEST/AppRun\"|" -e "s|^Icon=.*|Icon=$ICONS/taufit.png|" "$DEST/taufit.desktop" > "$APPS/taufit.desktop"
+ ln -sf "$DEST/AppRun" "$BIN/taufit"
+ command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || true
+ echo "Nainstalováno. Spusť „TauFit“ z nabídky aplikací nebo příkazem: taufit"
+diff --git a/packaging/linux/taufit.desktop b/packaging/linux/taufit.desktop
+index a2906c6..02be478 100644
+--- a/packaging/linux/taufit.desktop
++++ b/packaging/linux/taufit.desktop
+@@ -6,3 +6,4 @@ Exec=AppRun
+ Icon=taufit
+ Terminal=false
+ Categories=Science;Astronomy;Education;
++StartupWMClass=taufit
+diff --git a/taufit.py b/taufit.py
+index 4bf7d4a..765d1dd 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -48,7 +48,7 @@ ACTIONS = {
+     "analysis_list": "Kontrola vstupů analýzy", "analysis_new": "Analýza pulsací",
+     "analysis_resume": "Pokračování analýzy", "reference_plots": "Referenční grafy",
+     "fit_list": "Kontrola seznamu pro fit", "fit": "Orbitální fit",
+-    "demo": "Syntetická orbita", "gallery_export": "Export HTML galerie",
++    "demo": "Syntetická orbita", "auto": "Automatický režim", "gallery_export": "Export HTML galerie",
+     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
+     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
+ }
+@@ -508,8 +508,54 @@ def ensure_drives(p):
+             raise Problem(f"Disk pro {label} není připojený ({path}). Připoj ho, nebo změň cesty v Nastavení projektu.", 409)
+ 
+ 
++def build_auto(p, o, url, target_file):
++    """Plán automatického režimu ze stejných kroků jako ruční tlačítka."""
++    if not target_file:
++        raise Problem("Automatický režim potřebuje vybrané hvězdy (jedno TIC/KIC nebo TXT).")
++    download = o.get("download") if isinstance(o.get("download"), dict) else {}
++    analysis_options = o.get("analysis") if isinstance(o.get("analysis"), dict) else {}
++    data, analysis = Path(p["data"]), Path(p["analysis"])
++    try:
++        data.mkdir(parents=True, exist_ok=True)   # analýza ověřuje existenci složky dat už při plánování
++    except OSError as exc:
++        raise Problem(f"Složku dat nelze vytvořit: {exc}") from exc
++    steps = []
++    dl = build(p, "download", download, url, target_file)
++    steps.append(dict(title="Stažení a segmentace", script=dl.script, args=list(dl.args), attention_ok=True))
++    an = build(p, "analysis_resume" if (effective_analysis(p) / "run.json").is_file() else "analysis_new",
++               analysis_options, url, target_file)
++    steps.append(dict(title="Analýza pulsací", script=an.script, args=list(an.args), attention_ok=True))
++    if not an.script.endswith("_kompaktni.py"):
++        raise Problem("Automatický režim podporuje úsporný formát analýzy (nový engine).")
++    # Skutečná výstupní složka analýzy (u výběru hvězd samostatná podsložka výběru).
++    analysis = Path(an.output)
++    # Oddělené složky: ruční revize a ruční fity zůstanou nedotčené.
++    review_auto = analysis / "PM_grafy" / "revize_automaticka"
++    candidates = review_auto / "kandidati_automaticky.csv"
++    orbit_auto = analysis / "orbitalni_fity_automaticke"
++    steps.append(dict(title="Automatické třídění (místo ruční revize)", script="trideni_pm_kompaktni.py",
++                      args=["--root", str(analysis), "--out", str(review_auto), "--jen-trideni", "--no-open",
++                            "--port", "0", "--automaticky-seznam", str(candidates)]))
++    fit = ["--root", str(analysis), "--out", str(orbit_auto), "--candidates", str(candidates)]
++    if o.get("joint", True) is not False:
++        fit.append("--joint-cadences")
++    if flag(o, "no_drift"):
++        fit.append("--no-drift")
++    steps.append(dict(title="Orbitální fit", script="fittovani_orbit_kompaktni.py", args=fit,
++                      needs_candidates=True, attention_ok=True))
++    steps.append(dict(title="Galerie výsledků", script="prohlizet_orbity.py",
++                      args=["--root", str(orbit_auto), "--no-open"], attention_ok=True))
++    plan = dict(steps=steps, candidates=str(candidates),
++                results={"Seznam automatických kandidátů": str(candidates),
++                         "Orbitální fity": str(orbit_auto / "souhrn_orbit.csv")})
++    return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], orbit_auto,
++                   ("PRUBEH_ORBITY.txt",))
++
++
+ def build(p, kind, o, url, target_file=None):
+     ensure_drives(p)
++    if kind == "auto":
++        return build_auto(p, o, url, target_file)
+     data, analysis, pm, review, orbit = (Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits"))
+     selected = p.get("targets") or []
+     if "active" in o and o.get("active") is True:
+@@ -830,7 +876,7 @@ class Job:
+             status = (("stopping" if self.stopping else "running") if code is None
+                       else "stopped" if self.stopping or code in (-2, 130)
+                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
+-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage"}
++                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto"}
+                       else "error")
+             logs = list(self.lines)
+             if after is not None:
+@@ -1076,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
+                 ids = profile.get("targets") or []
+                 tfile = server.projects.target_list(pid, ids)
+                 single_fit = kind == "fit" and options.get("source") == "single"
+-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog"}
++                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto"}
+                         and not ids and not single_fit and not flag(options, "all_confirmed")):
+                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
+                 cmd = build(profile, kind, options, server.origin, tfile)
+diff --git a/tests/check_auto.py b/tests/check_auto.py
+new file mode 100644
+index 0000000..46e145d
+--- /dev/null
++++ b/tests/check_auto.py
+@@ -0,0 +1,84 @@
++"""Automatic mode end to end through the TauFit server, no human step.
++
++Synthetic delta Scuti binary (same star as check_kepler.py, Kepler long cadence),
++served by a surrogate archive. The test starts the "auto" action via the API and
++checks: automatic candidate list -> orbital fit recovers the known orbit.
++"""
++import csv, json, os, re, subprocess, sys, tempfile, time
++from pathlib import Path
++from urllib.request import Request, urlopen
++
++HERE = Path(__file__).resolve().parent
++STUDIO = HERE.parent
++sys.path.insert(0, str(HERE))
++import check_kepler as ck  # surrogate archive + synthetic star
++
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="taufit_auto_") as name:
++        base = Path(name).resolve()
++        fake = base / "fake"
++        (fake / "astroquery").mkdir(parents=True)
++        (fake / "lightkurve.py").write_text(ck.SURROGATE_LK, encoding="utf-8")
++        (fake / "astroquery" / "__init__.py").write_text("", encoding="utf-8")
++        (fake / "astroquery" / "mast.py").write_text(ck.SURROGATE_ASTROQUERY, encoding="utf-8")
++        (fake / "synthetic_star.py").write_text(ck.STAR.format(
++            engines=str(STUDIO / "engines"), tic=ck.TIC, kic=ck.KIC, p=ck.P_ORB, x=ck.A1SINI_C, e=ck.ECC,
++            w=ck.OMEGA, t0=ck.T0), encoding="utf-8")
++        env = {**os.environ, "PYTHONPATH": str(fake) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1"}
++        log = (base / "server.log").open("w+", encoding="utf-8")
++        server = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open",
++                                   "--state-dir", str(base / "state")], stdout=log, stderr=subprocess.STDOUT, env=env)
++        try:
++            for _ in range(100):
++                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text(encoding="utf-8", errors="replace"))
++                if m: break
++                time.sleep(.2)
++            url = m[1]
++            token = re.search(rb'tess-session" content="([^"]+)', urlopen(url + "/").read())[1].decode()
++            h = {"X-Tess-Session": token, "Origin": url, "Content-Type": "application/json"}
++            call = lambda path, data=None: json.loads(urlopen(Request(url + path, headers=h, method="POST" if data is not None else "GET",
++                                                                      data=None if data is None else json.dumps(data).encode()), timeout=60).read())
++            pid = call("/api/projects/quick", {"name": "Automatika", "folder": str(base / "disk" / "data")})["id"]
++            call("/api/targets", {"id": pid, "mode": "single", "text": str(ck.TIC)})
++            job = call("/api/start", {"id": pid, "kind": "auto", "options": {
++                "download": {"mission": "kepler", "kepler_cadence": "lc", "cadence_mode": "all", "format": "compact"},
++                "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2", "plot_level": "summary", "nyquist": "resolve"},
++                "joint": True}})
++            deadline = time.time() + 1800
++            while time.time() < deadline:
++                view = call(f"/api/job?job={job['id']}")
++                if view["code"] is not None: break
++                time.sleep(3)
++            lines = "\n".join(view["log"][-40:])
++            assert view["code"] in (0, 1), lines
++            assert "[AUTO] Hotovo" in "\n".join(view["log"]), lines
++            lists = list((base / "disk").rglob("kandidati_automaticky.csv"))
++            assert lists, lines
++            rows = list(csv.DictReader(lists[0].open(encoding="utf-8")))
++            assert any(r["tic"] == f"TIC_{ck.TIC}" and r["cadence_s"] == "1765" for r in rows), rows
++            results = sorted((base / "disk").rglob("fit_result.json"))
++            assert results, lines
++            par = json.loads(results[-1].read_text(encoding="utf-8"))["parameters"]
++            got = {k: par[k]["value"] for k in ("P_orb_days", "a1_sini_c_s", "e")}
++            print("Automatic mode fit:", {k: round(v, 3) for k, v in got.items()}, "| modes:", rows[0]["pm_support_modes"])
++            assert abs(got["P_orb_days"] - ck.P_ORB) < .03 * ck.P_ORB and abs(got["a1_sini_c_s"] - ck.A1SINI_C) < .08 * ck.A1SINI_C, got
++            assert list((base / "disk").rglob("prehled_orbit*.html")), "gallery missing"
++            # Second run: must continue/reuse the finished analysis instead of failing.
++            again = call("/api/start", {"id": pid, "kind": "auto", "options": {
++                "download": {"mission": "kepler", "kepler_cadence": "lc"},
++                "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2", "nyquist": "resolve"}, "joint": True}})
++            assert "--resume" in again["command"], again["command"][:300]
++            while time.time() < deadline:
++                view = call(f"/api/job?job={again['id']}")
++                if view["code"] is not None: break
++                time.sleep(3)
++            assert view["code"] in (0, 1) and "[AUTO] Hotovo" in "\n".join(view["log"]), "\n".join(view["log"][-30:])
++            print("Second automatic run reused finished work.")
++        finally:
++            server.kill(); log.close()
++    print("Automatický režim: stažení → analýza → automatické třídění → fit → galerie bez obsluhy ověřen.")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/web/index.html b/web/index.html
+index 3e1a7ad..31ed1c4 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -99,6 +99,15 @@
+           </details>
+           <div class="row actions"><button data-run="inventory" class="outline">Ověřit dostupnost</button><button data-run="download" class="primary">Stáhnout a segmentovat</button><button data-table="data" class="text-btn">Přehled stažených dat</button><button data-table="inventory" class="text-btn">Výsledek dotazu</button></div>
+         </section>
++        <section class="card" id="autoCard">
++          <div class="card-head"><div><h2>Automatický režim</h2><p class="muted">Jedním tlačítkem projde všechny kroky bez obsluhy: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků.</p></div></div>
++          <p class="muted fine">Použije nastavení stažení výše a nastavení z karty <b>Analýza pulsací</b>. Ruční revizi nahradí automatické třídění: do fitu jdou hvězdy, jejichž módy mají společné časové zpoždění (pracovní pravidla, ne potvrzení dvojhvězdy). Výsledky se ukládají do oddělených složek <code>revize_automaticka</code> a <code>orbitalni_fity_automaticke</code>, takže ruční revize ani ruční fity se nezmění. Hotové části se při opakovaném spuštění převezmou.</p>
++          <div class="fields">
++            <label class="check"><input id="autoJoint" type="checkbox" checked> Společná orbita přes kadence (TESS i Kepler dohromady)</label>
++            <label class="check"><input id="autoNoDrift" type="checkbox"> Bez lineárního driftu fáze</label>
++          </div>
++          <div class="row actions"><button data-run="auto" class="primary">Spustit automatický režim</button></div>
++        </section>
+       </section>
+ 
+       <section id="view-analysis" class="view" hidden>
+diff --git a/web/studio.js b/web/studio.js
+index dbef3b9..51014ea 100644
+--- a/web/studio.js
++++ b/web/studio.js
+@@ -252,6 +252,10 @@ async function saveTargets(mode) {
+ const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
+ 
+ function actionOptions(kind) {
++  if(kind==='auto') {
++    return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
++            joint:checked('autoJoint'), no_drift:checked('autoNoDrift')};
++  }
+   if(['download','inventory'].includes(kind)) {
+     return {mission:fieldValue('mission'), kepler_cadence:fieldValue('keplerCadence'), segment_by:fieldValue('segmentBy'),
+             lc_target:fieldValue('lcTarget'), lc_min:fieldValue('lcMin'), lc_max:fieldValue('lcMax'),
+@@ -281,7 +285,7 @@ async function start(kind) {
+   if(targetDirty) throw new Error('Vstup se změnil. Potvrď ho tlačítkem Použít tento výběr.');
+   const o=actionOptions(kind);
+   const ids=projects[pid].targets||[];
+-  if(!ids.length && ['download','inventory'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
++  if(!ids.length && ['download','inventory','auto'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
+   if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog'].includes(kind)) {
+     if(!window.confirm('Spustit tento krok pro celý projekt '+projects[pid].name+'?')) return;
+     o.all_confirmed=true;
+-- 
+2.43.0
+

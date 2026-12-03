@@ -1,0 +1,543 @@
+From ab0d1ce07ee625c133a03543935b2b479750ae8e Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 21:44:32 +0000
+Subject: [PATCH] =?UTF-8?q?Jednodu=C5=A1=C5=A1=C3=AD=20slo=C5=BEky=20a=20v?=
+ =?UTF-8?q?=C3=BDsledky,=20v=C5=BEdy=20=C3=BAsporn=C3=BD=20form=C3=A1t,=20?=
+ =?UTF-8?q?opakov=C3=A1n=C3=AD=20p=C5=99i=20v=C3=BDpadku=20MAST?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CTI_ME.md                     | 19 +++++++
+ engines/automaticky_rezim.py  | 18 +++++++
+ engines/pipeline_kompaktni.py | 39 ++++++++++++--
+ engines/portable.py           | 11 ++++
+ taufit.py                     | 95 +++++++++++++++++++++++++++++++++--
+ tests/check_auto.py           | 37 ++++++++++++--
+ tests/check_server.py         |  5 ++
+ web/index.html                | 14 ++++--
+ web/studio.js                 | 42 ++++++++++++++--
+ 9 files changed, 260 insertions(+), 20 deletions(-)
+
+diff --git a/CTI_ME.md b/CTI_ME.md
+index c82bff1..11b8b3f 100644
+--- a/CTI_ME.md
++++ b/CTI_ME.md
+@@ -10,6 +10,25 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb
+ - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
+ - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
+ 
++## Kde jsou moje soubory
++
++Všechno je uvnitř složky, kterou jsi vybral při založení projektu:
++
++```
++Moje_data/
++├── TIC_…/                      stažená data (sdílená všemi výsledky)
++├── analyza_usporna/            výsledky pro celý projekt
++└── vysledky_vyberu/
++    ├── TIC_260353074/          výsledky pro jednu vybranou hvězdu
++    └── seznam_25_hvezd_…/      výsledky pro seznam z TXT
++          (uvnitř: analýza pulsací, PM_grafy/revize…, orbitalni_fity_spolecne = ruční fity,
++           orbitalni_fity_automaticke = automatické fity)
++```
++
++Cesty není potřeba znát: na kartě **Cíle a data** jsou tlačítka **Otevřít složku** (stažená data, výsledky výběru) a na stránce **Výsledky** se vybírá z pojmenovaného seznamu, např. „Automatické fity – TIC 260353074“. Segmenty se vždy ukládají v úsporném formátu; starší projekty s původním formátem fungují dál. Výsledky výběrů spočtené ve starší verzi (skrytá složka `.tess_studio_vybery`) aplikace dál najde.
++
++Při dočasném výpadku archivu MAST („Request failed…“) zkusí stahování každý dotaz znovu (po 15 s, 1 min a 3 min); automatický režim se bez stažených dat zastaví se srozumitelnou zprávou.
++
+ ## Automatický režim
+ 
+ Na kartě **Cíle a data** tlačítko **Spustit automatický režim** projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se výsledky ukládají zvlášť (`PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize ani ruční fity se nemění. Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
+diff --git a/engines/automaticky_rezim.py b/engines/automaticky_rezim.py
+index fd6b194..3d78337 100644
+--- a/engines/automaticky_rezim.py
++++ b/engines/automaticky_rezim.py
+@@ -52,6 +52,13 @@ def count_candidates(path):
+         return 0
+ 
+ 
++def downloaded(spec):
++    """Hvězdy z výběru, které mají stažená a segmentovaná data (metadata.json v kadenci)."""
++    root = Path(spec["root"])
++    tics = spec.get("tics") or [d.name[4:] for d in root.glob("TIC_*") if d.is_dir()]
++    return [t for t in tics if any((root / f"TIC_{t}").glob("*/metadata.json"))]
++
++
+ def main():
+     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+     p.add_argument("--plan-json", required=True, help="Plán kroků od TauFitu (JSON)")
+@@ -65,6 +72,17 @@ def main():
+           flush=True)
+     attention = False
+     for index, step in enumerate(steps, 1):
++        if step.get("needs_data"):
++            ready = downloaded(step["needs_data"])
++            if not ready:
++                print("\n[AUTO] Zastaveno: pro vybrané hvězdy nejsou stažená žádná data, takže není co analyzovat.", flush=True)
++                print("[AUTO] Nejčastější příčina je dočasný výpadek archivu MAST („Request failed…“) nebo chybějící "
++                      "internet. Zkus automatiku spustit znovu později; hotové části se převezmou.", flush=True)
++                return 2
++            wanted = step["needs_data"].get("tics") or []
++            if wanted and len(ready) < len(wanted):
++                print(f"\n[AUTO] Data má {len(ready)} z {len(wanted)} hvězd; pokračuji s nimi, ostatní zkus stáhnout později.",
++                      flush=True)
+         if step.get("needs_candidates"):
+             found = count_candidates(candidates)
+             if not found:
+diff --git a/engines/pipeline_kompaktni.py b/engines/pipeline_kompaktni.py
+index 370ff1e..ac90655 100644
+--- a/engines/pipeline_kompaktni.py
++++ b/engines/pipeline_kompaktni.py
+@@ -3,6 +3,8 @@
+ from __future__ import annotations
+ 
+ import csv
++import os
++import time
+ import io
+ import tempfile
+ from contextlib import nullcontext
+@@ -135,6 +137,34 @@ def save_json(path, content):
+     temporary.replace(path)
+ 
+ 
++def retry_delays():
++    """Prodlevy mezi opakováními při výpadku archivu (s); TAUFIT_RETRY_DELAYS="0,0" pro testy."""
++    raw = os.environ.get("TAUFIT_RETRY_DELAYS")
++    if raw is not None:
++        return [float(x) for x in raw.split(",") if x.strip()]
++    return [15.0, 60.0, 180.0]
++
++
++def with_retry(action, what):
++    """Archiv MAST občas krátce neodpovídá („Request failed…“). Zkusí to znovu s prodlevou.
++
++    Opakuje jen síťové a serverové chyby; chyby obsahu (ValueError: nesouhlasí
++    identita, kadence…) se neopakují, protože by dopadly stejně.
++    """
++    delays = retry_delays()
++    for attempt in range(len(delays) + 1):
++        try:
++            return action()
++        except (ValueError, KeyboardInterrupt):
++            raise
++        except Exception as exc:
++            if attempt == len(delays):
++                raise
++            print(f"    Archiv neodpověděl ({what}): {str(exc).strip()[:120]} – zkusím znovu za {delays[attempt]:g} s "
++                  f"({attempt + 1}/{len(delays)}).", flush=True)
++            time.sleep(delays[attempt])
++
++
+ def group_spec(label):
+     """Autor a uložená kadence pro TESS i Kepler podle názvu složky kadence."""
+     if label in GROUPS:
+@@ -693,7 +723,8 @@ def process_group(search, products, tic, label, outdir, cached=None):
+                 context = tempfile.TemporaryDirectory(dir=outdir, prefix="docasne_fits_")
+             with context as download_dir:
+                 opts = {"download_dir": download_dir}
+-                lc = search[product["index"]].download(quality_bitmask="none", flux_column="pdcsap_flux", **opts)
++                lc = with_retry(lambda: search[product["index"]].download(quality_bitmask="none", flux_column="pdcsap_flux", **opts),
++                                f"stažení {label}")
+                 if lc is None:
+                     raise RuntimeError("download() nevrátil světelnou křivku.")
+                 data, meta = clean_sector(lc, product)
+@@ -779,13 +810,13 @@ def process_kepler(tic, outdir):
+             groups = None
+     if groups is None:
+         cached = {}
+-        kic = kic_for_tic(tic)
++        kic = with_retry(lambda: kic_for_tic(tic), "katalog TIC")
+         if kic is None:
+             print("  Kepler: hvězda nemá KIC (není v poli Kepleru).", flush=True)
+             groups = collect_kepler_groups(None, tic, None)
+         else:
+             print(f"  Kepler: KIC {kic}", flush=True)
+-            search = lk.search_lightcurve(f"KIC {kic}", mission="Kepler", author="Kepler")
++            search = with_retry(lambda: lk.search_lightcurve(f"KIC {kic}", mission="Kepler", author="Kepler"), "hledání Kepler")
+             groups = collect_kepler_groups(search, tic, kic)
+     row = dict(tic=tic, kic=kic or "", status="no_data", chosen="", reason="",
+                **{f"n_segments_{label}": 0 for label in KEPLER_GROUPS})
+@@ -847,7 +878,7 @@ def process_tess(tic, outdir):
+             groups = None
+     if groups is None:
+         cached = {}
+-        search = lk.search_lightcurve(f"TIC {tic}", mission="TESS", author=("SPOC", "TESS-SPOC"))
++        search = with_retry(lambda: lk.search_lightcurve(f"TIC {tic}", mission="TESS", author=("SPOC", "TESS-SPOC")), "hledání TESS")
+         groups = collect_groups(search, tic)
+     row = dict(tic=tic, status="no_data", chosen="", reason="",
+                **{f"n_segments_{label}": 0 for label in GROUPS})
+diff --git a/engines/portable.py b/engines/portable.py
+index 9e49ad9..07b3c53 100644
+--- a/engines/portable.py
++++ b/engines/portable.py
+@@ -273,3 +273,14 @@ def open_app_window(address, state):
+         return subprocess.Popen(args, **options)
+     except OSError:
+         return None
++
++
++def open_folder(path):
++    """Otevře složku ve správci souborů (Průzkumník, Soubory, Finder)."""
++    path = Path(path)
++    if WINDOWS:
++        os.startfile(str(path))  # noqa: S606 – místní aplikace, cesta ověřená volajícím
++        return
++    opener = "open" if sys.platform == "darwin" else "xdg-open"
++    subprocess.Popen([opener, str(path)], env=external_env(), stdin=subprocess.DEVNULL,
++                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+diff --git a/taufit.py b/taufit.py
+index 765d1dd..982dc97 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -333,13 +333,89 @@ class Projects:
+         return path
+ 
+ 
++SELECTIONS_DIR = "vysledky_vyberu"
++
++
++def selection_name(ids):
++    if len(ids) == 1:
++        return "TIC_" + ids[0]
++    return f"seznam_{len(ids)}_hvezd_" + hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:8]
++
++
+ def effective_analysis(p):
++    """Složka výsledků aktuálního výběru hvězd (bez výběru: analýza celého projektu).
++
++    Nové výběry: viditelná složka vysledky_vyberu/TIC_… nebo vysledky_vyberu/seznam_…
++    Dříve spočtené výsledky ve skryté .tess_studio_vybery se dál používají.
++    """
+     original = Path(p["analysis"])
+     ids = p.get("targets") or []
+     if not ids:
+         return original
+     digest = hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:14]
+-    return original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
++    legacy = original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
++    if legacy.is_dir():
++        return legacy
++    return original.parent / SELECTIONS_DIR / selection_name(ids)
++
++
++RUN_KINDS = {"orbitalni_fity_automaticke": "Automatické fity", "orbitalni_fity_spolecne": "Ruční fity",
++             "orbitalni_fity_demo": "Syntetická ukázka"}
++
++
++def selection_label(folder):
++    name = folder.name
++    if name.startswith("TIC_"):
++        return "TIC " + name[4:]
++    if name.startswith("seznam_"):
++        return "seznam " + name.split("_")[1] + " hvězd"
++    if name.startswith("TXT_"):
++        return "seznam z TXT"
++    return name
++
++
++def list_runs(p):
++    """Všechny složky s orbitálními výsledky v projektu, s lidskými názvy."""
++    analysis = Path(p["analysis"])
++    places = [(analysis, "celý projekt"), (Path(p["pm"]), "celý projekt"), (Path(p["orbits"]).parent, "celý projekt")]
++    for base in (analysis.parent / SELECTIONS_DIR, analysis.parent / ".tess_studio_vybery" / analysis.name):
++        try:
++            places += [(d, selection_label(d)) for d in sorted(base.iterdir()) if d.is_dir()]
++        except OSError:
++            pass
++    runs, seen = [], set()
++    for folder, scope in places:
++        try:
++            children = [folder] + [d for d in folder.iterdir() if d.is_dir()]
++        except OSError:
++            continue
++        for d in children:
++            summary = d / "souhrn_orbit.csv"
++            if not summary.is_file() or d in seen:
++                continue
++            seen.add(d)
++            try:
++                rows = max(0, sum(1 for _ in summary.open(encoding="utf-8-sig")) - 1)
++                modified = summary.stat().st_mtime
++            except OSError:
++                rows, modified = 0, 0
++            kind = RUN_KINDS.get(d.name, "Fity (" + d.name + ")")
++            runs.append(dict(path=str(d), label=f"{kind} – {scope}", fits=rows, modified=modified,
++                             automatic=d.name == "orbitalni_fity_automaticke"))
++    runs.sort(key=lambda r: r["modified"], reverse=True)
++    return runs
++
++
++def allowed_folder(p, value):
++    """Otevírat jde jen složky uvnitř projektu."""
++    path = path_value(value, "složka")
++    roots = [Path(p[k]) for k in ("data", "analysis", "pm", "review", "orbits") if p.get(k)]
++    roots += [Path(p["analysis"]).parent]
++    if not any(path == r or path.is_relative_to(r) for r in roots):
++        raise Problem("Tahle složka nepatří k projektu.", 403)
++    while not path.is_dir() and path != path.parent:
++        path = path.parent
++    return path
+ 
+ 
+ def chosen_tic(value, ids):
+@@ -524,7 +600,8 @@ def build_auto(p, o, url, target_file):
+     steps.append(dict(title="Stažení a segmentace", script=dl.script, args=list(dl.args), attention_ok=True))
+     an = build(p, "analysis_resume" if (effective_analysis(p) / "run.json").is_file() else "analysis_new",
+                analysis_options, url, target_file)
+-    steps.append(dict(title="Analýza pulsací", script=an.script, args=list(an.args), attention_ok=True))
++    steps.append(dict(title="Analýza pulsací", script=an.script, args=list(an.args), attention_ok=True,
++                      needs_data=dict(root=str(data), tics=[str(t) for t in (p.get("targets") or [])])))
+     if not an.script.endswith("_kompaktni.py"):
+         raise Problem("Automatický režim podporuje úsporný formát analýzy (nový engine).")
+     # Skutečná výstupní složka analýzy (u výběru hvězd samostatná podsložka výběru).
+@@ -566,7 +643,10 @@ def build(p, kind, o, url, target_file=None):
+             raise Problem("Nejdřív zadej TIC nebo nahraj TXT na kartě Cíle a data.")
+         source = target_file
+         cadence = enum(o, "cadence_mode", {"all", "both", "auto", "2min", "200s", "10min"}, "all")
+-        form = enum(o, "format", {"compact", "legacy"}, "compact")
++        # Vždy úsporný formát; původní jen tam, kde už stažená data v původním formátu jsou.
++        form = "compact"
++        if (data / "nastaveni.json").is_file() and "PONECHAT_FITS_CACHE" not in (json_file(data / "nastaveni.json").get("settings") or {}):
++            form = "legacy"
+         out = data / ".tess_studio_inventar" if kind == "inventory" else data
+         if data == Path(data.anchor):
+             raise Problem("Pro data zvol vlastní složku, ne kořen disku.")
+@@ -1102,6 +1182,13 @@ class Handler(BaseHTTPRequestHandler):
+                 return self.obj({"id": server.projects.save(body), "projects": server.projects.list()})
+             if route == "/api/projects/quick":
+                 return self.obj({"id": server.projects.quick(body), "projects": server.projects.list()})
++            if route == "/api/open":
++                folder = allowed_folder(server.projects.get(body.get("id")), body.get("path"))
++                try:
++                    portable.open_folder(folder)
++                except OSError as exc:
++                    raise Problem(f"Složku nelze otevřít: {exc}") from exc
++                return self.obj({"opened": str(folder)})
+             if route == "/api/quit":
+                 if any(j["status"] in {"running", "stopping"} and j["role"] != "review"
+                        for j in server.jobs.summaries(None)) and body.get("force") is not True:
+@@ -1181,6 +1268,8 @@ class Handler(BaseHTTPRequestHandler):
+                 raise Problem("Soubor je mimo složku výsledků.", 403)
+             mime = {".png": "image/png", ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/csv; charset=utf-8")
+             return self.send(200, limited(path, 32 * 1024 * 1024), mime, None if path.suffix in {".png", ".json"} else path.name)
++        if route == "/api/runs":
++            return self.obj({"runs": list_runs(p)})
+         if route == "/api/gallery":
+             root = normalized_fit_dir(p, q)
+             return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
+diff --git a/tests/check_auto.py b/tests/check_auto.py
+index 46e145d..1c51d2c 100644
+--- a/tests/check_auto.py
++++ b/tests/check_auto.py
+@@ -19,13 +19,22 @@ def main():
+         base = Path(name).resolve()
+         fake = base / "fake"
+         (fake / "astroquery").mkdir(parents=True)
+-        (fake / "lightkurve.py").write_text(ck.SURROGATE_LK, encoding="utf-8")
++        outage = base / "mast_down"          # while this file exists, the fake archive fails like MAST does
++        down = ('\nimport os as _os\n'
++                'def _down():\n'
++                '    if _os.path.exists(_os.environ.get("FAKE_MAST_DOWN", "")):\n'
++                '        raise RuntimeError("Request failed.  If this problem persists, please notify archive[at]stsci.edu.")\n')
++        (fake / "lightkurve.py").write_text(ck.SURROGATE_LK + down +
++            "_search = search_lightcurve\ndef search_lightcurve(*a, **k):\n    _down()\n    return _search(*a, **k)\n", encoding="utf-8")
+         (fake / "astroquery" / "__init__.py").write_text("", encoding="utf-8")
+-        (fake / "astroquery" / "mast.py").write_text(ck.SURROGATE_ASTROQUERY, encoding="utf-8")
++        (fake / "astroquery" / "mast.py").write_text(ck.SURROGATE_ASTROQUERY + down +
++            "_query = Catalogs.query_criteria\nCatalogs.query_criteria = staticmethod(lambda *a, **k: (_down(), _query(*a, **k))[1])\n",
++            encoding="utf-8")
+         (fake / "synthetic_star.py").write_text(ck.STAR.format(
+             engines=str(STUDIO / "engines"), tic=ck.TIC, kic=ck.KIC, p=ck.P_ORB, x=ck.A1SINI_C, e=ck.ECC,
+             w=ck.OMEGA, t0=ck.T0), encoding="utf-8")
+-        env = {**os.environ, "PYTHONPATH": str(fake) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1"}
++        env = {**os.environ, "PYTHONPATH": str(fake) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1",
++               "FAKE_MAST_DOWN": str(outage), "TAUFIT_RETRY_DELAYS": "0,0"}
+         log = (base / "server.log").open("w+", encoding="utf-8")
+         server = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open",
+                                    "--state-dir", str(base / "state")], stdout=log, stderr=subprocess.STDOUT, env=env)
+@@ -41,6 +50,21 @@ def main():
+                                                                       data=None if data is None else json.dumps(data).encode()), timeout=60).read())
+             pid = call("/api/projects/quick", {"name": "Automatika", "folder": str(base / "disk" / "data")})["id"]
+             call("/api/targets", {"id": pid, "mode": "single", "text": str(ck.TIC)})
++            # 1) Archive outage: retries, then a clear stop before the analysis.
++            outage.write_text("down")
++            failed = call("/api/start", {"id": pid, "kind": "auto", "options": {
++                "download": {"mission": "kepler", "kepler_cadence": "lc"},
++                "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2"}, "joint": True}})
++            for _ in range(200):
++                view = call(f"/api/job?job={failed['id']}")
++                if view["code"] is not None: break
++                time.sleep(1)
++            text = "\n".join(view["log"])
++            assert "zkusím znovu" in text and "nejsou stažená žádná data" in text, text[-2500:]
++            assert "Krok 2/5" not in text, "analysis must not start without data"
++            print("Archive outage: retried, then stopped with a clear message.")
++            outage.unlink()
++            # 2) Archive back: the normal automatic run.
+             job = call("/api/start", {"id": pid, "kind": "auto", "options": {
+                 "download": {"mission": "kepler", "kepler_cadence": "lc", "cadence_mode": "all", "format": "compact"},
+                 "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2", "plot_level": "summary", "nyquist": "resolve"},
+@@ -64,6 +88,13 @@ def main():
+             print("Automatic mode fit:", {k: round(v, 3) for k, v in got.items()}, "| modes:", rows[0]["pm_support_modes"])
+             assert abs(got["P_orb_days"] - ck.P_ORB) < .03 * ck.P_ORB and abs(got["a1_sini_c_s"] - ck.A1SINI_C) < .08 * ck.A1SINI_C, got
+             assert list((base / "disk").rglob("prehled_orbit*.html")), "gallery missing"
++            # Visible, named results (no hidden folders) offered on the Results page.
++            runs = call(f"/api/runs?id={pid}")["runs"]
++            auto_runs = [r for r in runs if r["automatic"]]
++            assert auto_runs and auto_runs[0]["label"] == f"Automatické fity – TIC {ck.TIC}", runs
++            assert "vysledky_vyberu" in auto_runs[0]["path"] and ".tess_studio_vybery" not in auto_runs[0]["path"], runs
++            assert Path(auto_runs[0]["path"]) == Path(view["output"]), (auto_runs, view["output"])
++            print("Results page offers:", auto_runs[0]["label"], f"({auto_runs[0]['fits']} fit)")
+             # Second run: must continue/reuse the finished analysis instead of failing.
+             again = call("/api/start", {"id": pid, "kind": "auto", "options": {
+                 "download": {"mission": "kepler", "kepler_cadence": "lc"},
+diff --git a/tests/check_server.py b/tests/check_server.py
+index 960cdb7..a9849be 100644
+--- a/tests/check_server.py
++++ b/tests/check_server.py
+@@ -46,6 +46,11 @@ def main():
+             picker = get("/api/picker?" + urlencode({"path": str(base), "kind": "dir"}))
+             assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
+             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
++            st = get(f"/api/state?id={pid}")
++            assert "vysledky_vyberu" in st["analysis_used"] and "seznam_2_hvezd_" in st["analysis_used"], st["analysis_used"]
++            assert get(f"/api/runs?id={pid}") == {"runs": []}
++            outside = http(url + "/api/open", "POST", hj, {"id": pid, "path": str(base)})
++            assert outside[0] == 403, outside
+             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {
+                 "mission": "both", "kepler_cadence": "both", "segment_by": "days", "lc_target": "6", "lc_min": "5", "lc_max": "8"}}, 201)
+             assert "--mission both --kepler-cadence both" in job["command"] and "run_engine.py" in job["command"], job["command"]
+diff --git a/web/index.html b/web/index.html
+index 31ed1c4..5b8f7a6 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -47,7 +47,7 @@
+           </section>
+           <section class="card overview">
+             <h2>Aktuální projekt</h2>
+-            <div class="group"><div><span class="eyebrow">Složka dat</span><div id="dataPath" class="path">—</div></div><div><span class="eyebrow">Složka analýzy</span><div id="analysisPath" class="path">—</div></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
++            <div class="group"><div><span class="eyebrow">Stažená data</span><div id="dataPath" class="path">—</div><button class="text-btn" data-open="data">Otevřít složku</button></div><div><span class="eyebrow">Výsledky tohoto výběru</span><div id="analysisPath" class="path">—</div><button class="text-btn" data-open="analysis">Otevřít složku</button></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
+             <button id="editProject" class="outline tiny">Změnit cesty</button>
+           </section>
+         </div>
+@@ -57,7 +57,7 @@
+             <label>Družice<select id="mission"><option value="tess">TESS</option><option value="kepler">Kepler</option><option value="both">TESS i Kepler (stejná hvězda)</option></select></label>
+             <label>Kadence Kepleru<select id="keplerCadence"><option value="lc">Long cadence · 29,4 min</option><option value="sc">Short cadence · 58,8 s</option><option value="both">Obě (odděleně)</option></select></label>
+             <label>Kadence TESS<select id="downloadCadence"><option value="all">2 min, 200 s a 10 min (odděleně)</option><option value="2min">2 min</option><option value="200s">200 s</option><option value="10min">10 min</option><option value="both">2 min a 10 min</option><option value="auto">Automatický výběr podle sektorů</option></select></label>
+-            <label>Formát segmentů<select id="downloadFormat"><option value="compact">Úsporný · index segmentů</option><option value="legacy">Původní · soubory v s_chybami</option></select></label>
++            <label hidden>Formát segmentů<select id="downloadFormat"><option value="compact">Úsporný · index segmentů</option><option value="legacy">Původní · soubory v s_chybami</option></select></label>
+             <label>Omezit na prvních N TIC<input id="downloadLimit" type="number" step="1" min="1" placeholder="všechna z výběru"></label>
+           </div>
+           <details class="advanced"><summary>Délka segmentů</summary>
+@@ -190,8 +190,12 @@
+       <section id="view-results" class="view" hidden>
+         <div class="intro"><span class="eyebrow">05 / Výstupy</span><h1>Orbitální výsledky</h1><p>Procházej grafy, statistiky a alternativní periody pro jeden vybraný běh.</p></div>
+         <section class="card">
++          <label>Které výsledky zobrazit<select id="resultRun"><option value="">Načítám seznam…</option></select></label>
++          <p id="resultRunHint" class="muted fine"></p>
++          <details class="advanced"><summary>Vlastní složka (pokročilé)</summary>
+           <label>Složka orbit<div class="field-pick"><input id="resultDir" type="text" list="resultDirs" placeholder="/absolutní/cesta"><datalist id="resultDirs"></datalist><button data-pick="resultDir" class="tiny outline">Vybrat</button></div></label>
+-          <div class="row actions"><button id="loadGallery" class="primary">Načíst výsledky</button><button data-table="orbits" class="outline">Souhrn CSV</button><button data-table="errors" class="outline">Odložené fity</button><button data-run="gallery_export" class="text-btn">Uložit HTML galerii</button></div>
++          </details>
++          <div class="row actions"><button id="loadGallery" class="primary">Načíst výsledky</button><button data-open="results" class="outline">Otevřít složku</button><button data-table="orbits" class="outline">Souhrn CSV</button><button data-table="errors" class="outline">Odložené fity</button><button data-run="gallery_export" class="text-btn">Uložit HTML galerii</button></div>
+         </section>
+         <section id="galleryPanel" class="card" hidden>
+           <div id="galleryHint" class="muted fine"></div>
+@@ -239,8 +243,8 @@
+       <label>Název projektu<input id="projectName" maxlength="70"></label>
+       <div class="group" id="settingsPaths"></div>
+       <details class="advanced"><summary>Verze výpočtů</summary><div class="fields">
+-        <label>Verze analýzy<select id="lsEngine"><option value="auto">Automaticky z run.json</option><option value="compact">Úsporná</option><option value="legacy">Původní</option></select></label>
+-        <label>Verze orbitálního fitu<select id="orbitEngine"><option value="compact">Úsporná</option><option value="legacy">Původní · s podrobnými exporty</option></select></label>
++        <label hidden>Verze analýzy<select id="lsEngine"><option value="auto">Automaticky z run.json</option><option value="compact">Úsporná</option><option value="legacy">Původní</option></select></label>
++        <label hidden>Verze orbitálního fitu<select id="orbitEngine"><option value="compact">Úsporná</option><option value="legacy">Původní · s podrobnými exporty</option></select></label>
+       </div></details>
+       <p id="settingsError" class="error" hidden></p>
+       <div class="row actions"><button id="saveProject" class="primary">Uložit projekt</button><button id="newProject" class="outline">Vytvořit nový projekt</button><button id="fillPaths" class="text-btn">Odvodit cesty ze složky dat</button><button id="quickProject" class="text-btn">Nový projekt z jedné složky</button></div>
+diff --git a/web/studio.js b/web/studio.js
+index 51014ea..e854579 100644
+--- a/web/studio.js
++++ b/web/studio.js
+@@ -110,11 +110,7 @@ function tabs(which) {
+     else nav.removeAttribute('aria-current');
+   }
+   $('breadcrumbs').textContent=(projects[pid]?.name||'Pracovní prostor')+' / '+names[which];
+-  if(which==='results' && !currentGallery && fieldValue('resultDir')) {
+-    if(projectState?.tables.orbits || projectState?.fit_ready_dirs?.includes(fieldValue('resultDir'))) {
+-      loadGallery(false).catch(error);
+-    }
+-  }
++  if(which==='results') loadRuns().then(()=>{ if(!currentGallery && fieldValue('resultDir')) loadGallery(false).catch(error); }).catch(error);
+   window.scrollTo({top:0});
+ }
+ function renderProjects() {
+@@ -364,6 +360,14 @@ async function poll() {
+       if(j.role==='review' && j.status==='error') {
+         say('Ruční revize se neotevřela. Podrobnost je v průběhu úloh.',true);showActivity(true);
+       } else if(j.status==='error') say(j.title+': úloha skončila chybou. Podrobnost je v průběhu.',true);
++      else if(j.kind==='auto' && ['done','attention'].includes(j.status) && j.output) {
++        lastJobOut=j.output; outputPreferences[pid]=j.output; $('resultDir').value=j.output;
++        const runs=await loadRuns(j.output).catch(()=>[]);
++        if(runs?.some(r=>r.path===j.output)) {
++          say('Automatický režim je hotový. Zobrazuji jeho výsledky.');
++          tabs('results'); await loadGallery(false);
++        } else say('Automatický režim skončil. Kandidáti na dvojhvězdu nebyli nalezeni nebo fit nevznikl; podrobnosti jsou v průběhu úloh.',true);
++      }
+       else if(j.kind==='fit'||j.kind==='demo') {
+         if(j.status==='done'||j.status==='attention') {
+           lastJobOut=j.output; outputPreferences[pid]=j.output; $('resultDir').value=j.output;
+@@ -566,6 +570,28 @@ async function setAnalysisImage(url) {
+   $('analysisPlot').src=analysisUrl;$('analysisPlot').hidden=false;
+ }
+ 
++async function loadRuns(prefer) {
++  if(!pid) return;
++  const d=await api(endpoint('/api/runs',{id:pid}));
++  const sel=$('resultRun');
++  const when=t=>t?new Date(t*1000).toLocaleString('cs-CZ',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}):'';
++  sel.replaceChildren(...(d.runs.length?d.runs.map(r=>{
++    const o=document.createElement('option');o.value=r.path;
++    o.textContent=r.label+' · '+r.fits+(r.fits===1?' fit':' fitů')+(r.modified?' · '+when(r.modified):'');
++    return o;
++  }):[Object.assign(document.createElement('option'),{value:'',textContent:'Zatím žádné výsledky orbit'})]));
++  const want=prefer||fieldValue('resultDir');
++  if(want && d.runs.some(r=>r.path===want)) sel.value=want;
++  if(sel.value) $('resultDir').value=sel.value;
++  $('resultRunHint').textContent=d.runs.length?'Nejnovější výsledky jsou nahoře.':'Výsledky se tu objeví po orbitálním fitu nebo automatickém režimu.';
++  return d.runs;
++}
++async function openFolder(which) {
++  const st=projectState||{};
++  const path={data:st.paths?.data, analysis:st.analysis_used, results:fieldValue('resultDir')}[which];
++  if(!path) throw new Error('Složka zatím neexistuje.');
++  await api('/api/open',{id:pid,path});
++}
+ async function loadGallery(explicit=true) {
+   const gen=++galleryGeneration;
+   const dir=fieldValue('resultDir');
+@@ -677,6 +703,10 @@ async function showStats(row,gen) {
+     ['Příspěvky kadencí','cadence_checks',['cadence_s','used_measurements','used_segments','weighted_residual_rms_s']],
+     ['Alternativní periody','alternatives',['P_orb_days','e','delta_chi2']]
+   ]) {
++    if(key==='alternatives' && Array.isArray(p[key]) && !p[key].length) {
++      dst.append(el('h3',heading),el('p','Žádná konkurenční perioda: jiné periody v hledaném rozsahu vycházejí výrazně hůř, výsledek je jednoznačný.','muted'));
++      continue;
++    }
+     if(!Array.isArray(p[key])||!p[key].length) continue;
+     dst.append(el('h3',heading),makeTable(columns,p[key].map(r=>Object.fromEntries(columns.map(c=>[c,typeof r[c]==='number'?human(r[c]):(r[c]??'—')])))));
+   }
+@@ -745,6 +775,8 @@ $('reviewScope').onchange=()=>refreshReviewFields(false);
+ for(const k of ['fitSource','fitPmSource','fitCombine','fitTic']) $(k).onchange=()=>refreshFitFields();
+ for(const el of document.querySelectorAll('[data-cadences=fit] input')) el.onchange=()=>refreshFitFields();
+ $('loadGallery').onclick=guard(()=>loadGallery());
++$('resultRun').onchange=guard(()=>{ if(fieldValue('resultRun')) { $('resultDir').value=fieldValue('resultRun'); return loadGallery(); } });
++for(const b of document.querySelectorAll('[data-open]')) b.addEventListener('click',guard(()=>openFolder(b.dataset.open)));
+ $('resultDir').onchange=()=>{currentGallery=null;$('galleryPanel').hidden=true;};
+ for(const k of ['orbitCadence','orbitScope']) $(k).onchange=()=>filterGallery();
+ $('orbitQuery').oninput=()=>filterGallery();
+-- 
+2.43.0
+

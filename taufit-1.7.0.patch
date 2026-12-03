@@ -1,0 +1,914 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index e5615b4..91ccb64 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -35,6 +35,8 @@ jobs:
+       - run: python -X utf8 tests/check_server.py
+       - run: python -X utf8 tests/check_kepler.py
+       - run: python -X utf8 tests/check_window.py
++      - run: python -X utf8 tests/check_stuck_window.py
++      - run: python -X utf8 tests/check_zombie.py
+       - run: python -X utf8 tests/check_auto.py
+       - run: python -X utf8 tests/check_variability.py
+       - if: runner.os == 'Linux'
+@@ -57,6 +59,12 @@ jobs:
+         run: |
+           $env:TAUFIT_VERSION = "$env:TAUFIT_VERSION".TrimStart("v")
+           ./packaging/windows/build.ps1 -Installer
++      - name: Install like a user and start like the Start-menu icon
++        shell: pwsh
++        run: |
++          Start-Process build/TauFit_Setup.exe -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/DIR=C:\TauFitTest'
++          if (-not (Test-Path C:\TauFitTest\taufit.py)) { throw "Installer did not install TauFit" }
++          python -X utf8 tests/check_installed.py --app-dir C:\TauFitTest
+       - name: Portable zip
+         shell: pwsh
+         run: Compress-Archive -Path build/app/* -DestinationPath build/TauFit_Windows_portable.zip
+diff --git a/engines/charakterizace_pm.py b/engines/charakterizace_pm.py
+index 83054e7..f7fcebd 100644
+--- a/engines/charakterizace_pm.py
++++ b/engines/charakterizace_pm.py
+@@ -278,10 +278,17 @@ def plot_group(path, tic, cadence, modes_rows, labels, freqs):
+ 
+ 
+ def groups(root):
+-    for pm in sorted(root.glob("TIC_*/*/pm.csv")):
+-        ref = pm.with_name("reference.json")
+-        if ref.is_file():
+-            yield pm.parent.parent.name, pm.parent.name, pm, ref
++    """Výsledky PM: ROOT/TIC_…/kadence/pm.csv, nebo (starší běhy s výsledky u dat)
++    ROOT/TIC_…/tess_ls_results/kadence/pm.csv."""
++    seen = set()
++    for pattern in ("TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
++        for pm in sorted(root.glob(pattern)):
++            ref = pm.with_name("reference.json")
++            star = next(part for part in pm.relative_to(root).parts if part.startswith("TIC_"))
++            key = (star, pm.parent.name)
++            if ref.is_file() and key not in seen:
++                seen.add(key)
++                yield star, pm.parent.name, pm, ref
+ 
+ 
+ def main(argv=None):
+@@ -320,8 +327,12 @@ def main(argv=None):
+                                                seg=r.get("segment")))
+         metrics = {m: mode_metrics(rows, freqs.get(m, float(rows[0].get("f", 0) or 0))) for m, rows in by_mode.items()}
+         curve = None
+-        if ls is not None and data is not None:
+-            stitched = Path(data) / tic / cadence / "stitched.txt"
++        if ls is not None and data is None and pm_path.parent.parent.name == "tess_ls_results":
++            data_dir = pm_path.parent.parent.parent.parent   # výsledky ležely přímo u stažených dat
++        else:
++            data_dir = data
++        if ls is not None and data_dir is not None:
++            stitched = Path(data_dir) / tic / cadence / "stitched.txt"
+             try:
+                 cad_s = ls.cadence_from_name(cadence)
+                 curve = ls.read_curve(stitched, cad_s) if stitched.is_file() else None
+diff --git a/engines/okno.py b/engines/okno.py
+index 0b0ee34..283d681 100644
+--- a/engines/okno.py
++++ b/engines/okno.py
+@@ -92,14 +92,58 @@ def _user_agent():
+     return f"{base} {USER_AGENT_MARK}"
+ 
+ 
+-CURRENT = {"window": None}
++CURRENT = {"window": None, "state": "none"}   # none | loading | loaded | failed
++
++STATUS_FILE = "okno_stav.json"
++
++
++def fingerprint():
++    """Identita verze okna: při aktualizaci TauFitu nebo pywebview se vlastní okno zkusí znovu."""
++    import hashlib
++    import platform
++    try:
++        import webview
++        lib = getattr(webview, "__version__", "") or ""
++    except Exception:
++        lib = "missing"
++    own = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
++    return f"{own}|{lib}|{platform.system()} {platform.release()}"
++
++
++def remember(state, status, detail=""):
++    import json
++    try:
++        (Path(state) / STATUS_FILE).write_text(json.dumps(
++            {"fingerprint": fingerprint(), "status": status, "detail": str(detail)[:500]},
++            ensure_ascii=False), encoding="utf-8")
++    except OSError:
++        pass
++
++
++def native_allowed(state):
++    """Vlastní okno jen tam, kde na tomto počítači s touto verzí nezklamalo.
++
++    status "trying" bez pozdějšího "ok" znamená, že předchozí pokus spadl nebo zamrzl
++    (proces zabitý) – pak rovnou náhradní okno, bez opakovaného čekání.
++    TAUFIT_WINDOW=native vynutí nový pokus.
++    """
++    import json
++    if os.environ.get("TAUFIT_WINDOW", "").lower() == "native":
++        return True
++    try:
++        saved = json.loads((Path(state) / STATUS_FILE).read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        return True
++    if saved.get("fingerprint") != fingerprint():
++        return True
++    return saved.get("status") == "ok"
+ 
+ 
+ def focus():
+     """Přenese otevřené okno TauFitu do popředí (při opakovaném spuštění z ikony)."""
+     window = CURRENT["window"]
+-    if window is None:
+-        return False
++    if window is None or CURRENT["state"] != "loaded":
++        return False           # okno se nenačetlo: volající otevře náhradní okno
+     import time
+     for action in ("restore", "show"):
+         try:
+@@ -139,7 +183,14 @@ class Api:
+         threading.Timer(.3, self.window.destroy).start()
+ 
+ 
+-def run(address, stopped, busy, storage):
++def load_timeout():
++    try:
++        return float(os.environ.get("TAUFIT_WINDOW_TIMEOUT", "25"))
++    except ValueError:
++        return 25.
++
++
++def run(address, stopped, busy, storage, on_timeout=None, state_dir=None):
+     """Otevře okno a blokuje, dokud není zavřené.
+ 
+     stopped: threading.Event, nastaví se po zastavení serveru (tlačítko Ukončit).
+@@ -153,7 +204,9 @@ def run(address, stopped, busy, storage):
+     window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
+                                    min_size=(960, 620), text_select=True, background_color="#f0f4f3")
+     api.window = window
+-    CURRENT["window"] = window
++    CURRENT.update(window=window, state="loading")
++    if state_dir:
++        remember(state_dir, "trying")
+ 
+     def closing():
+         try:
+@@ -176,6 +229,30 @@ def run(address, stopped, busy, storage):
+             pass
+ 
+     threading.Thread(target=follow_server, daemon=True).start()
++
++    def watchdog():
++        """Když se okno do časového limitu nenačte (zaseklé WebView2/Qt), přejdeme na náhradu."""
++        import time
++        deadline = time.monotonic() + load_timeout()
++        while time.monotonic() < deadline:
++            if window.events.loaded.is_set():
++                CURRENT["state"] = "loaded"
++                print("Vlastní okno je načtené.", flush=True)
++                if state_dir:
++                    remember(state_dir, "ok")
++                return
++            if stopped.is_set():
++                return
++            time.sleep(.25)
++        print(f"Vlastní okno se do {load_timeout():g} s nenačetlo; přecházím na náhradní okno. "
++              "Příště se rovnou použije náhradní okno.", flush=True)
++        CURRENT.update(window=None, state="failed")
++        if state_dir:
++            remember(state_dir, "failed", "timeout")
++        if on_timeout:
++            on_timeout()
++
++    threading.Thread(target=watchdog, daemon=True).start()
+     storage = Path(storage)
+     storage.mkdir(parents=True, exist_ok=True)
+     icon = Path(__file__).resolve().parent.parent / "web" / "taufit.png"
+@@ -207,7 +284,9 @@ def run(address, stopped, busy, storage):
+         import traceback
+         print(f"Vlastní okno nelze otevřít ({exc}); použiji náhradní způsob.", flush=True)
+         traceback.print_exc()
+-        CURRENT["window"] = None
++        CURRENT.update(window=None, state="failed")
++        if state_dir:
++            remember(state_dir, "failed", exc)
+         return False
+-    CURRENT["window"] = None
++    CURRENT.update(window=None, state="none")
+     return True
+diff --git a/engines/portable.py b/engines/portable.py
+index 07b3c53..16d0a09 100644
+--- a/engines/portable.py
++++ b/engines/portable.py
+@@ -284,3 +284,104 @@ def open_folder(path):
+     opener = "open" if sys.platform == "darwin" else "xdg-open"
+     subprocess.Popen([opener, str(path)], env=external_env(), stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
++
++
++def process_alive(pid):
++    try:
++        pid = int(pid)
++    except (TypeError, ValueError):
++        return False
++    if pid <= 0:
++        return False
++    if WINDOWS:
++        try:
++            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
++                                 text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
++        except (OSError, subprocess.SubprocessError):
++            return False
++        return f'"{pid}"' in out
++    try:
++        os.kill(pid, 0)
++        return True
++    except ProcessLookupError:
++        return False
++    except PermissionError:
++        return True
++
++
++def is_taufit_process(pid):
++    """Patří proces TauFitu (Python spouštějící taufit.py)? Jiné procesy nikdy neukončujeme."""
++    try:
++        pid = int(pid)
++    except (TypeError, ValueError):
++        return False
++    if WINDOWS:
++        try:
++            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
++                                 text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
++        except (OSError, subprocess.SubprocessError):
++            return False
++        return f'"{pid}"' in out and "python" in out.lower()
++    try:
++        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
++    except OSError:
++        return process_alive(pid)          # macOS bez /proc: pid pochází z našeho souboru se zámkem
++    return "taufit.py" in cmdline or "studio.py" in cmdline
++
++
++def kill_process_tree(pid):
++    """Natvrdo ukončí zaseknutý TauFit i jeho podprocesy."""
++    pid = int(pid)
++    if WINDOWS:
++        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL,
++                       stderr=subprocess.DEVNULL, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
++        return
++    import signal
++    for sig in (signal.SIGTERM, signal.SIGKILL):
++        try:
++            os.kill(pid, sig)
++        except ProcessLookupError:
++            return
++        for _ in range(20):
++            if not process_alive(pid):
++                return
++            import time
++            time.sleep(.25)
++
++
++def allow_foreground():
++    """Windows: proces spuštěný kliknutím smí předat právo „dát okno do popředí“ běžícímu TauFitu."""
++    if WINDOWS:
++        try:
++            import ctypes
++            ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY
++        except Exception:
++            pass
++
++
++def focus_window_of_pid(pid):
++    """Windows: obnoví a přenese do popředí viditelné okno daného procesu (náhradní okno Edge)."""
++    if not WINDOWS or not pid:
++        return False
++    try:
++        import ctypes
++        from ctypes import wintypes
++        user32 = ctypes.windll.user32
++        found = []
++
++        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
++        def visit(hwnd, _):
++            owner = wintypes.DWORD()
++            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
++            if owner.value == int(pid) and user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
++                found.append(hwnd)
++            return True
++
++        user32.EnumWindows(visit, 0)
++        for hwnd in found[:1]:
++            user32.ShowWindow(hwnd, 9)          # SW_RESTORE
++            user32.SetForegroundWindow(hwnd)
++            return True
++    except Exception:
++        return False
++    return False
+diff --git a/packaging/windows/installer.iss b/packaging/windows/installer.iss
+index 40e6f54..2c6a6fa 100644
+--- a/packaging/windows/installer.iss
++++ b/packaging/windows/installer.iss
+@@ -37,6 +37,7 @@ Source: "..\..\build\app\*"; DestDir: "{app}"; Flags: recursesubdirs createallsu
+ [Icons]
+ ; pythonw = no console window; the app opens in the default browser.
+ Name: "{autoprograms}\TauFit"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
++Name: "{autoprograms}\TauFit (náhradní okno)"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"" --app-window"; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
+ Name: "{autoprograms}\TauFit (s výpisem pro řešení problémů)"; Filename: "{app}\python\python.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"
+ Name: "{autodesktop}\TauFit"; Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py"""; WorkingDir: "{app}"; IconFilename: "{app}\taufit.ico"; Tasks: desktopicon
+ 
+@@ -47,3 +48,29 @@ Filename: "{app}\python\pythonw.exe"; Parameters: "-X utf8 ""{app}\taufit.py""";
+ ; Only the program folder (incl. Python caches). Your data folders and
+ ; settings in %APPDATA%\TauFit are never touched.
+ Type: filesandordirs; Name: "{app}"
++
++[Code]
++// Before installing or updating: end TauFit processes running from the install folder
++// (also stuck ones from older versions). Files in use could not be replaced and
++// the installation would be left half old, half new. Other programs are not touched.
++procedure StopRunningTauFit();
++var
++  ResultCode: Integer;
++begin
++  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
++    '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $_.Path -like ''' +
++    ExpandConstant('{app}') + '\*'' } | Stop-Process -Force"',
++    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
++end;
++
++function PrepareToInstall(var NeedsRestart: Boolean): String;
++begin
++  StopRunningTauFit();
++  Result := '';
++end;
++
++function InitializeUninstall(): Boolean;
++begin
++  StopRunningTauFit();
++  Result := True;
++end;
+diff --git a/taufit.py b/taufit.py
+index 21907fe..081b0de 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -1132,6 +1132,9 @@ class StudioServer(ThreadingHTTPServer):
+         self.token = secrets.token_urlsafe(34)
+         self.focus_key = secrets.token_urlsafe(24)   # jen pro „přenes okno do popředí“ z druhého spuštění
+         self.focus = None
++        self.window_state = lambda: "none"
++        self.ui_seen = False
++        self.fallback_window = None
+         self.projects, self.jobs = projects, jobs
+         self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
+ 
+@@ -1190,6 +1193,10 @@ class Handler(BaseHTTPRequestHandler):
+             mime = {"/studio.js": "application/javascript; charset=utf-8", "/studio.css": "text/css; charset=utf-8",
+                     "/favicon.svg": "image/svg+xml"}[route]
+             return self.send(200, (WEB / route[1:]).read_bytes(), mime)
++        if method == "GET" and route == "/api/health":
++            if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
++                raise Problem("Neplatný požadavek.", 403)
++            return self.obj({"window": server.window_state(), "ui": server.ui_seen, "pid": os.getpid()})
+         if method == "POST" and route == "/api/focus":
+             if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
+                 raise Problem("Neplatný požadavek.", 403)
+@@ -1197,6 +1204,9 @@ class Handler(BaseHTTPRequestHandler):
+             return self.obj({"focused": done})
+         if not secrets.compare_digest(self.headers.get("X-Tess-Session", ""), server.token):
+             raise Problem("Neplatná relace. Obnov stránku.", 403)
++        if not server.ui_seen:
++            server.ui_seen = True
++            print("Rozhraní načteno a komunikuje s programem.", flush=True)
+         if method == "POST":
+             if self.headers.get("Origin") != server.origin:
+                 raise Problem("Neplatný původ požadavku.", 403)
+@@ -1337,8 +1347,16 @@ def studio_lock(state):
+     except BlockingIOError:
+         raise AlreadyRunning() from None
+     try:
++        try:
++            (state / "taufit.pid").write_text(str(os.getpid()), encoding="ascii")
++        except OSError:
++            pass
+         yield
+     finally:
++        try:
++            (state / "taufit.pid").unlink(missing_ok=True)
++        except OSError:
++            pass
+         context.__exit__(None, None, None)
+ 
+ 
+@@ -1362,6 +1380,77 @@ def running_address(state):
+     return info["address"] if info else None
+ 
+ 
++def health_of(info, timeout=5):
++    """Stav běžící instance, nebo None, když neodpovídá (zaseklá nebo starší verze bez /api/health)."""
++    from urllib.request import Request, urlopen
++    try:
++        request = Request(info["address"] + "api/health", headers={"X-TauFit-Focus": info.get("focus_key", "")})
++        with urlopen(request, timeout=timeout) as response:
++            return json.loads(response.read())
++    except Exception:
++        return None
++
++
++def lock_holder(state):
++    try:
++        return int((state / "taufit.pid").read_text(encoding="ascii").strip())
++    except (OSError, ValueError):
++        return None
++
++
++def second_launch(a, state):
++    """Další spuštění, když TauFit už běží. Vrací True (vyřízeno) nebo False (zaseklou instanci
++    jsme ukončili a je třeba spustit novou)."""
++    info = running_info(state, wait=0 if a.no_open else 20)
++    health = health_of(info) if info else None
++    # Pomalý první start (antivirus kontroluje soubory) není zaseknutí: neodpovídající proces
++    # ukončíme až 90 s po jeho startu (stáří souboru taufit.pid).
++    while health is None and not a.no_open:
++        try:
++            age = time.time() - (state / "taufit.pid").stat().st_mtime
++        except OSError:
++            break
++        if age >= float(os.environ.get("TAUFIT_STUCK_AFTER", "90")):
++            break
++        time.sleep(2)
++        info = running_info(state) or info
++        health = health_of(info) if info else None
++    deadline = time.monotonic() + 40
++    while health and health.get("window") in {"starting", "loading"} and time.monotonic() < deadline:
++        time.sleep(1)                       # vlastní okno se teprve načítá; jeho hlídač rozhodne
++        health = health_of(info)
++    if a.no_open and info:
++        print(f"TauFit už běží: {info['address']}", flush=True)
++        return True
++    if health is None:
++        pid = (info or {}).get("pid") or lock_holder(state)
++        if pid and pid != os.getpid() and portable.is_taufit_process(pid):
++            print(f"Běžící TauFit (pid {pid}) neodpovídá nebo je ze starší verze; ukončuji ho a spouštím znovu.",
++                  flush=True)
++            try:
++                portable.kill_process_tree(pid)
++            except (OSError, subprocess.SubprocessError) as exc:
++                print(f"Ukončení se nepodařilo: {exc}", flush=True)
++            for _ in range(40):
++                if not portable.process_alive(pid):
++                    break
++                time.sleep(.25)
++            for name in ("server.json", "taufit.pid"):
++                (state / name).unlink(missing_ok=True)
++            return False
++        print("TauFit už běží, ale neodpovídá a nelze ho bezpečně ukončit. Ukonči ho ve Správci úloh.", flush=True)
++        return True
++    portable.allow_foreground()
++    if health.get("window") in {"loaded", "fallback"} and focus_running(info):
++        print("TauFit už běží; jeho okno je v popředí.", flush=True)
++        return True
++    # Běží s náhradním oknem (nebo vlastní okno není vidět): otevřít okno k běžící instanci.
++    if a.browser or portable.open_app_window(info["address"], state) is None:
++        portable.open_in_browser(info["address"])
++    print(f"TauFit už běží: otevírám jeho okno ({info['address']}).", flush=True)
++    return True
++
++
+ def focus_running(info):
+     """Požádá běžící instanci, aby své okno přenesla do popředí."""
+     from urllib.request import Request, urlopen
+@@ -1381,6 +1470,7 @@ def open_ui(address, state, server, prefer_tab=False):
+     if window is None:
+         portable.open_in_browser(address)
+         return
++    server.fallback_window = window
+     started = time.monotonic()
+     code = window.wait()
+     if time.monotonic() - started < 4:
+@@ -1419,32 +1509,69 @@ def serve(a, state):
+             finally:
+                 stopped.set()
+ 
+-        native = not a.no_open and not a.browser and okno.available()
++        def publish(native_window):
++            try:
++                atomic_json(state / "server.json", {"address": address, "pid": os.getpid(), "native": native_window,
++                                                    "focus_key": server.focus_key})
++            except OSError:
++                pass
++
++        # Hned zveřejnit adresu: další spuštění se může ptát na stav, i když okno teprve vzniká.
++        server.window_state = lambda: "starting"
++        publish(False)
++        threading.Thread(target=serve_loop, daemon=True).start()
++        wanted = not a.no_open and not a.browser and not a.app_window
++        native = wanted and okno.native_allowed(state) and okno.available()
++        if wanted and not native:
++            print("Vlastní okno se nepoužije (na tomto počítači dříve selhalo nebo není k dispozici); "
++                  "otevírám náhradní okno.", flush=True)
+         if native:
+             server.focus = okno.focus
+-        try:
+-            atomic_json(state / "server.json", {"address": address, "pid": os.getpid(), "native": native,
+-                                                "focus_key": server.focus_key})
+-        except OSError:
+-            pass
++            server.window_state = lambda: okno.CURRENT["state"] if okno.CURRENT["state"] != "none" else "loading"
++        elif a.no_open:
++            server.window_state = lambda: "none"
++        else:
++            server.window_state = lambda: "fallback"
++            server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
++                                        and portable.focus_window_of_pid(server.fallback_window.pid))
++        publish(native)
+         try:
+             if native:
+                 # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
+-                thread = threading.Thread(target=serve_loop, daemon=True)
+-                thread.start()
+                 busy = lambda: any(j.active() and j.cmd.role != "review" for j in list(jobs.jobs))
+-                if okno.run(address, stopped, busy, state / "okno-data"):
++
++                def rescue():
++                    """Vlastní okno se zaseklo: náhradní okno, a po jeho zavření úplné ukončení
++                    (hlavní vlákno zůstává v zaseklé knihovně okna)."""
++                    server.window_state = lambda: "fallback"
++                    server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
++                                                and portable.focus_window_of_pid(server.fallback_window.pid))
++                    publish(False)
++                    open_ui(address, state, server, False)
++                    stopped.wait()
++                    jobs.close()
++                    (state / "server.json").unlink(missing_ok=True)
++                    print("Ukončuji TauFit (náhradní okno zavřeno).", flush=True)
++                    os._exit(0)
++
++                if okno.run(address, stopped, busy, state / "okno-data", state_dir=state,
++                            on_timeout=lambda: threading.Thread(target=rescue, daemon=True).start()):
+                     print("Okno aplikace bylo zavřeno.", flush=True)
+                     if not stopped.is_set():
+                         server.shutdown()
+                 else:  # okno nešlo otevřít: náhradní okno v prohlížeči, server běží dál
++                    server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
++                                                and portable.focus_window_of_pid(server.fallback_window.pid))
++                    server.window_state = lambda: "fallback"
++                    publish(False)
+                     threading.Thread(target=open_ui, args=(address, state, server, False), daemon=True).start()
+                     while not stopped.wait(.5):
+                         pass
+             else:
+                 if not a.no_open:
+                     threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
+-                serve_loop()
++                while not stopped.wait(.5):
++                    pass
+         except KeyboardInterrupt:
+             pass
+         finally:
+@@ -1487,6 +1614,8 @@ def cli():
+     p = argparse.ArgumentParser(description=__doc__)
+     p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
+     p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")
++    p.add_argument("--app-window", action="store_true",
++                   help="Náhradní okno přes Edge/Chrome místo vlastního okna (když vlastní okno nefunguje)")
+     p.add_argument("--browser", action="store_true",
+                    help="Otevřít v běžné kartě prohlížeče místo samostatného okna aplikace")
+     p.add_argument("--state-dir", type=Path, help="Kam ukládat nastavení projektů")
+@@ -1514,23 +1643,19 @@ def cli():
+             print(f"Projekty z dřívější verze se nepodařilo převzít: {exc}", flush=True)
+     try:
+         state.mkdir(mode=0o700, parents=True, exist_ok=True)
+-        with studio_lock(state):
+-            serve(a, state)
+-    except AlreadyRunning:
+-        # TauFit už běží nebo se právě spouští (typicky opakované kliknutí na ikonu).
+-        info = running_info(state, wait=0 if a.no_open else 120)
+-        if info and info.get("native") and not a.no_open:
+-            focus_running(info)
+-            print("TauFit už běží; jeho okno je v popředí.", flush=True)
+-            return
+-        address = info["address"] if info else None
+-        if address and not a.no_open:
+-            # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
+-            if a.browser or portable.open_app_window(address, state) is None:
+-                portable.open_in_browser(address)
+-            print(f"TauFit už běží: {address}", flush=True)
+-            return
+-        p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
++        for attempt in range(3):
++            try:
++                with studio_lock(state):
++                    serve(a, state)
++                break
++            except AlreadyRunning:
++                # Typicky opakované kliknutí na ikonu, nebo zaseklý proces ze starší verze.
++                if second_launch(a, state):
++                    return
++                time.sleep(1)
++        else:
++            p.exit(2, "Chyba: TauFit se nepodařilo spustit, protože jiný proces drží jeho zámek. "
++                      "Ukonči procesy Python/pythonw ve Správci úloh.\n")
+     except (OSError, Problem) as exc:
+         p.exit(2, f"Chyba: {exc}\n")
+ 
+diff --git a/tests/check_installed.py b/tests/check_installed.py
+new file mode 100644
+index 0000000..21d3e28
+--- /dev/null
++++ b/tests/check_installed.py
+@@ -0,0 +1,127 @@
++"""Test of the INSTALLED app, started exactly like the Start-menu shortcut.
++
++Usage (CI, after a silent install):  python tests/check_installed.py --app-dir C:\\TauFitTest
++
++Checks, with an isolated settings folder:
++  1. one click: the user interface loads in a window and talks to the program
++     (native WebView2 window, or the Edge fallback window);
++  2. more clicks: no second program, no blind "focus" of an invisible window;
++  3. "Ukončit": the program ends and releases its lock;
++  4. the next start after that works again.
++Always prints taufit.log, so a failure shows its exact cause.
++"""
++import argparse
++import json
++import os
++from pathlib import Path
++import re
++import subprocess
++import sys
++import tempfile
++import time
++from urllib.request import Request, urlopen
++
++LOAD_TIMEOUT = 240
++
++
++def launch(app, env):
++    exe = app / "python" / ("pythonw.exe" if os.name == "nt" else "python3")
++    if not exe.is_file():
++        exe = Path(sys.executable)
++    return subprocess.Popen([str(exe), "-X", "utf8", str(app / "taufit.py")], env=env, cwd=str(app),
++                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
++
++
++def wait_log(log, pattern, timeout):
++    deadline = time.monotonic() + timeout
++    while time.monotonic() < deadline:
++        text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
++        if re.search(pattern, text):
++            return text
++        time.sleep(1)
++    return None
++
++
++def quit_app(state):
++    info = json.loads((state / "server.json").read_text(encoding="utf-8"))
++    url = info["address"]
++    token = re.search(rb'tess-session" content="([^"]+)', urlopen(url, timeout=20).read())[1].decode()
++    headers = {"X-Tess-Session": token, "Origin": url.rstrip("/"), "Content-Type": "application/json"}
++    urlopen(Request(url + "api/quit", data=b'{"force": true}', headers=headers, method="POST"), timeout=20).read()
++
++
++def main():
++    p = argparse.ArgumentParser()
++    p.add_argument("--app-dir", type=Path, required=True)
++    a = p.parse_args()
++    app = a.app_dir.resolve()
++    assert (app / "taufit.py").is_file(), f"No installed TauFit in {app}"
++    home = Path(tempfile.mkdtemp(prefix="taufit_installed_"))
++    env = {**os.environ, "APPDATA": str(home), "XDG_CONFIG_HOME": str(home), "TAUFIT_LOG": "1"}
++    env.pop("PYTHONPATH", None)
++    state = Path(subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import portable; "
++                                 "print(portable.config_dir())", str(app / "engines")], env=env,
++                                capture_output=True, text=True).stdout.strip())
++    log = state / "taufit.log"
++    failures = []
++    first = None
++    try:
++        started = time.monotonic()
++        first = launch(app, env)
++        text = wait_log(log, r"Rozhraní načteno", LOAD_TIMEOUT)
++        if text is None:
++            failures.append(f"UI did not load within {LOAD_TIMEOUT} s after the first click")
++        else:
++            took = time.monotonic() - started
++            mode = "native window" if "Vlastní okno je načtené" in text else "fallback (Edge) window"
++            print(f"[1] UI loaded after {took:.0f} s in the {mode}.")
++            if mode != "native window":
++                print("::warning::Native WebView2 window did not load on this machine; fallback window used.")
++            # [2] three more clicks
++            for _ in range(3):
++                launch(app, env).wait(timeout=180)
++            text = log.read_text(encoding="utf-8", errors="replace")
++            replies = re.findall(r"TauFit už běží[^\n]*", text)
++            print("[2] repeated clicks:", replies)
++            if len(replies) < 3:
++                failures.append("repeated clicks were not handled by the running TauFit")
++            if "neodpovídá nebo je ze starší verze" in text:
++                failures.append("a healthy instance was treated as stuck")
++            # [3] quit
++            quit_app(state)
++            try:
++                first.wait(timeout=60)
++                print("[3] Ukončit: program ended.")
++            except subprocess.TimeoutExpired:
++                failures.append("program did not end after Ukončit")
++            # [4] start again
++            second = launch(app, env)
++            again = wait_log(log, r"(?s)Ukončuji TauFit.*Rozhraní načteno", 180)
++            if again is None:
++                failures.append("second start after quitting did not load the UI")
++            else:
++                print("[4] next start loaded the UI again.")
++                quit_app(state)
++                try:
++                    second.wait(timeout=60)
++                except subprocess.TimeoutExpired:
++                    failures.append("second instance did not end after Ukončit")
++    finally:
++        for proc in (first,):
++            if proc and proc.poll() is None:
++                proc.kill()
++        if os.name == "nt":   # leftover Edge fallback windows of the isolated profile
++            subprocess.run(["taskkill", "/F", "/T", "/IM", "pythonw.exe"], capture_output=True)
++        print("\n----- taufit.log -----")
++        print(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "(no log written)")
++        status = state / "okno_stav.json"
++        if status.exists():
++            print("okno_stav.json:", status.read_text(encoding="utf-8"))
++    if failures:
++        print("\nFAILED: " + "; ".join(failures))
++        sys.exit(1)
++    print("\nInstalled TauFit: start, repeated clicks, quit and restart verified.")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/check_stuck_window.py b/tests/check_stuck_window.py
+new file mode 100644
+index 0000000..7cb1774
+--- /dev/null
++++ b/tests/check_stuck_window.py
+@@ -0,0 +1,79 @@
++"""Stuck native window (WebView2/Qt never loads): TauFit must open the fallback window
++after the timeout, a second launch must not just silently "focus" nothing, and closing
++the fallback window must end the process."""
++import json, os, subprocess, sys, tempfile, time
++from pathlib import Path
++
++STUDIO = Path(__file__).resolve().parents[1]
++HARNESS = r'''
++import sys, threading, types
++sys.path.insert(0, {engines!r}); sys.path.insert(0, {studio!r})
++class Ev:
++    def __init__(self): self.loaded = threading.Event(); self.closing = self
++    def __iadd__(self, f): return self
++class Win:
++    def __init__(self): self.events = Ev()
++    def destroy(self): pass
++fake = types.ModuleType("webview")
++fake.create_window = lambda *a, **k: Win()
++fake.start = lambda *a, **k: threading.Event().wait()      # never loads, never returns
++sys.modules["webview"] = fake
++import okno
++okno.available = lambda: True
++sys.argv = ["taufit.py"] + sys.argv[1:]
++import taufit
++taufit.cli()
++'''
++FAKE_BROWSER = r'''
++import json, os, sys, time
++from urllib.request import urlopen
++url = next(a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--app="))
++ok = b"TauFit" in urlopen(url, timeout=20).read()
++with open(os.environ["FB_LOG"], "a") as f: f.write(json.dumps({"ok": ok}) + "\n")
++time.sleep(float(os.environ["FB_LIFE"]))
++'''
++
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="taufit_stuck_") as name:
++        base = Path(name).resolve()
++        (base / "h.py").write_text(HARNESS.format(engines=str(STUDIO / "engines"), studio=str(STUDIO)), encoding="utf-8")
++        (base / "fb.py").write_text(FAKE_BROWSER, encoding="utf-8")
++        if os.name == "nt":
++            browser = base / "fb.cmd"; browser.write_text(f'@"{sys.executable}" "{base / "fb.py"}" %*\r\n')
++        else:
++            browser = base / "fb.sh"; browser.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{base / "fb.py"}" "$@"\n'); browser.chmod(0o755)
++        log = base / "fb.log"
++        env = {**os.environ, "TAUFIT_WINDOW_TIMEOUT": "3", "TAUFIT_APP_BROWSER": str(browser),
++               "FB_LOG": str(log), "FB_LIFE": "10"}
++        cmd = [sys.executable, "-X", "utf8", str(base / "h.py"), "--port", "0", "--state-dir", str(base / "state")]
++        first = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
++        time.sleep(1)
++        # second click while the first one is stuck: must not hang or silently do nothing
++        second = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
++        time.sleep(4)   # past the 3 s timeout: native window declared stuck
++        third = subprocess.run(cmd, env={**env, "FB_LIFE": "1"}, capture_output=True, text=True, encoding="utf-8", timeout=60)
++        try:
++            first.wait(timeout=60)
++        except subprocess.TimeoutExpired:
++            first.kill(); raise AssertionError("TauFit did not exit after the fallback window closed:\n" + first.communicate()[0])
++        out = first.communicate()[0]
++        assert "přecházím na náhradní okno" in out, out
++        opened = [json.loads(l) for l in log.read_text().splitlines()]
++        assert opened and all(o["ok"] for o in opened), opened
++        assert "otevírám jeho okno" in second.stdout, second.stdout
++        # Next launch remembers the failure: no native attempt, no waiting.
++        started = time.monotonic()
++        nxt = subprocess.Popen(cmd, env={**env, "FB_LIFE": "6"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
++                               text=True, encoding="utf-8")
++        out2 = nxt.communicate(timeout=60)[0]
++        assert "Vlastní okno se nepoužije" in out2 and "přecházím" not in out2, out2
++        assert time.monotonic() - started < 20, "remembered failure should open the fallback window immediately"
++        assert len(opened) >= 2, ("click after timeout must open the fallback window", third.stdout)
++        assert not (base / "state" / "server.json").exists()
++        print(f"Zaseknuté okno: náhradní okno otevřeno ({len(opened)}×); další spuštění rovnou náhradní okno"
++              f" za {time.monotonic() - started:.0f} s.")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/check_zombie.py b/tests/check_zombie.py
+new file mode 100644
+index 0000000..298e122
+--- /dev/null
++++ b/tests/check_zombie.py
+@@ -0,0 +1,72 @@
++"""A stuck TauFit from an older version (holds the lock, never answers) must not block
++new launches: the new launch ends it and starts normally. A healthy running TauFit
++must never be killed; a second launch just opens its window."""
++import json, os, subprocess, sys, tempfile, time
++from pathlib import Path
++
++STUDIO = Path(__file__).resolve().parents[1]
++ZOMBIE = r'''
++import json, os, sys, time
++sys.path.insert(0, {engines!r})
++import portable
++state = sys.argv[1]
++with portable.exclusive_lock(os.path.join(state, ".studio.lock")):
++    with open(os.path.join(state, "server.json"), "w") as f:
++        json.dump({{"address": "http://127.0.0.1:9/", "pid": os.getpid(), "native": True}}, f)
++    open(os.path.join(state, "zombie_ready"), "w").close()
++    time.sleep(600)
++'''
++FAKE_BROWSER = r'''
++import json, os, sys, time
++from urllib.request import urlopen
++url = next(a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--app="))
++ok = b"TauFit" in urlopen(url, timeout=20).read()
++with open(os.environ["FB_LOG"], "a") as f: f.write(json.dumps({"ok": ok, "url": url}) + "\n")
++time.sleep(float(os.environ["FB_LIFE"]))
++'''
++
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="taufit_zombie_") as name:
++        base = Path(name).resolve(); state = base / "state"; state.mkdir()
++        zdir = base / "old"; zdir.mkdir()
++        (zdir / "taufit.py").write_text(ZOMBIE.format(engines=str(STUDIO / "engines")), encoding="utf-8")
++        (base / "fb.py").write_text(FAKE_BROWSER, encoding="utf-8")
++        if os.name == "nt":
++            browser = base / "fb.cmd"; browser.write_text(f'@"{sys.executable}" "{base / "fb.py"}" %*\r\n')
++        else:
++            browser = base / "fb.sh"; browser.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{base / "fb.py"}" "$@"\n'); browser.chmod(0o755)
++        log = base / "fb.log"
++        env = {**os.environ, "TAUFIT_WINDOW": "app", "TAUFIT_APP_BROWSER": str(browser), "FB_LOG": str(log),
++               "FB_LIFE": "12", "TAUFIT_STUCK_AFTER": "0"}
++        zombie = subprocess.Popen([sys.executable, str(zdir / "taufit.py"), str(state)])
++        for _ in range(50):
++            if (state / "zombie_ready").exists(): break
++            time.sleep(.2)
++        cmd = [sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--state-dir", str(state)]
++        new = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
++        try:
++            zombie.wait(timeout=60)
++        except subprocess.TimeoutExpired:
++            zombie.kill(); new.kill(); raise AssertionError("stuck old instance was not ended:\n" + new.communicate()[0])
++        for _ in range(100):
++            if log.exists() and log.read_text().strip(): break
++            time.sleep(.2)
++        assert log.exists(), "new TauFit did not open its window"
++        # Healthy instance + second click: must NOT be killed; opens a window to the same address.
++        second = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", timeout=90)
++        assert new.poll() is None, "healthy instance was killed by a second launch"
++        assert "otevírám jeho okno" in second.stdout, second.stdout
++        for _ in range(100):
++            windows = [json.loads(l) for l in log.read_text().splitlines()]
++            if len(windows) >= 2: break
++            time.sleep(.2)
++        assert len(windows) >= 2 and len({w["url"] for w in windows}) == 1 and all(w["ok"] for w in windows), windows
++        new.wait(timeout=60)
++        out = new.communicate()[0]
++        assert "neodpovídá nebo je ze starší verze" in out, out
++    print("Zaseklý starý TauFit ukončen a nahrazen; zdravý běžící TauFit při dalším kliknutí zůstal a jen otevřel okno.")
++
++
++if __name__ == "__main__":
++    main()

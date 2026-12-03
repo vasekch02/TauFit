@@ -92,14 +92,58 @@ def _user_agent():
     return f"{base} {USER_AGENT_MARK}"
 
 
-CURRENT = {"window": None}
+CURRENT = {"window": None, "state": "none"}   # none | loading | loaded | failed
+
+STATUS_FILE = "okno_stav.json"
+
+
+def fingerprint():
+    """Identita verze okna: při aktualizaci TauFitu nebo pywebview se vlastní okno zkusí znovu."""
+    import hashlib
+    import platform
+    try:
+        import webview
+        lib = getattr(webview, "__version__", "") or ""
+    except Exception:
+        lib = "missing"
+    own = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    return f"{own}|{lib}|{platform.system()} {platform.release()}"
+
+
+def remember(state, status, detail=""):
+    import json
+    try:
+        (Path(state) / STATUS_FILE).write_text(json.dumps(
+            {"fingerprint": fingerprint(), "status": status, "detail": str(detail)[:500]},
+            ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def native_allowed(state):
+    """Vlastní okno jen tam, kde na tomto počítači s touto verzí nezklamalo.
+
+    status "trying" bez pozdějšího "ok" znamená, že předchozí pokus spadl nebo zamrzl
+    (proces zabitý) – pak rovnou náhradní okno, bez opakovaného čekání.
+    TAUFIT_WINDOW=native vynutí nový pokus.
+    """
+    import json
+    if os.environ.get("TAUFIT_WINDOW", "").lower() == "native":
+        return True
+    try:
+        saved = json.loads((Path(state) / STATUS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if saved.get("fingerprint") != fingerprint():
+        return True
+    return saved.get("status") == "ok"
 
 
 def focus():
     """Přenese otevřené okno TauFitu do popředí (při opakovaném spuštění z ikony)."""
     window = CURRENT["window"]
-    if window is None:
-        return False
+    if window is None or CURRENT["state"] != "loaded":
+        return False           # okno se nenačetlo: volající otevře náhradní okno
     import time
     for action in ("restore", "show"):
         try:
@@ -139,7 +183,14 @@ class Api:
         threading.Timer(.3, self.window.destroy).start()
 
 
-def run(address, stopped, busy, storage):
+def load_timeout():
+    try:
+        return float(os.environ.get("TAUFIT_WINDOW_TIMEOUT", "25"))
+    except ValueError:
+        return 25.
+
+
+def run(address, stopped, busy, storage, on_timeout=None, state_dir=None):
     """Otevře okno a blokuje, dokud není zavřené.
 
     stopped: threading.Event, nastaví se po zastavení serveru (tlačítko Ukončit).
@@ -153,7 +204,9 @@ def run(address, stopped, busy, storage):
     window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
                                    min_size=(960, 620), text_select=True, background_color="#f0f4f3")
     api.window = window
-    CURRENT["window"] = window
+    CURRENT.update(window=window, state="loading")
+    if state_dir:
+        remember(state_dir, "trying")
 
     def closing():
         try:
@@ -176,6 +229,30 @@ def run(address, stopped, busy, storage):
             pass
 
     threading.Thread(target=follow_server, daemon=True).start()
+
+    def watchdog():
+        """Když se okno do časového limitu nenačte (zaseklé WebView2/Qt), přejdeme na náhradu."""
+        import time
+        deadline = time.monotonic() + load_timeout()
+        while time.monotonic() < deadline:
+            if window.events.loaded.is_set():
+                CURRENT["state"] = "loaded"
+                print("Vlastní okno je načtené.", flush=True)
+                if state_dir:
+                    remember(state_dir, "ok")
+                return
+            if stopped.is_set():
+                return
+            time.sleep(.25)
+        print(f"Vlastní okno se do {load_timeout():g} s nenačetlo; přecházím na náhradní okno. "
+              "Příště se rovnou použije náhradní okno.", flush=True)
+        CURRENT.update(window=None, state="failed")
+        if state_dir:
+            remember(state_dir, "failed", "timeout")
+        if on_timeout:
+            on_timeout()
+
+    threading.Thread(target=watchdog, daemon=True).start()
     storage = Path(storage)
     storage.mkdir(parents=True, exist_ok=True)
     icon = Path(__file__).resolve().parent.parent / "web" / "taufit.png"
@@ -207,7 +284,9 @@ def run(address, stopped, busy, storage):
         import traceback
         print(f"Vlastní okno nelze otevřít ({exc}); použiji náhradní způsob.", flush=True)
         traceback.print_exc()
-        CURRENT["window"] = None
+        CURRENT.update(window=None, state="failed")
+        if state_dir:
+            remember(state_dir, "failed", exc)
         return False
-    CURRENT["window"] = None
+    CURRENT.update(window=None, state="none")
     return True

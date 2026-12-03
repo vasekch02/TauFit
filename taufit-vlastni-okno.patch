@@ -1,0 +1,1273 @@
+From 7c34f98d54389de444cfcbb84850f7b39b4498ee Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:53:08 +0000
+Subject: [PATCH 1/3] =?UTF-8?q?Samostatn=C3=A9=20okno=20aplikace;=20zav?=
+ =?UTF-8?q?=C5=99en=C3=ADm=20okna=20se=20TauFit=20ukon=C4=8D=C3=AD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .github/workflows/release.yml |  1 +
+ CTI_ME.md                     |  4 +++
+ README.md                     |  2 +-
+ engines/portable.py           | 63 +++++++++++++++++++++++++++++++++++
+ taufit.py                     | 29 +++++++++++++---
+ tests/check_window.py         | 59 ++++++++++++++++++++++++++++++++
+ web/studio.js                 | 12 +++++--
+ 7 files changed, 163 insertions(+), 7 deletions(-)
+ create mode 100644 tests/check_window.py
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 0357bdc..a4495a1 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -34,6 +34,7 @@ jobs:
+       - run: python -X utf8 tests/check_preparation.py
+       - run: python -X utf8 tests/check_server.py
+       - run: python -X utf8 tests/check_kepler.py
++      - run: python -X utf8 tests/check_window.py
+       - if: runner.os == 'Linux'
+         run: node tests/check_frontend.cjs
+ 
+diff --git a/CTI_ME.md b/CTI_ME.md
+index 73015c4..21610eb 100644
+--- a/CTI_ME.md
++++ b/CTI_ME.md
+@@ -10,6 +10,10 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb
+ - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
+ - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
+ 
++## Samostatné okno
++
++TauFit se otevře ve vlastním okně bez záložek a adresního řádku (Edge ve Windows; Chrome, Chromium, Edge nebo Brave na Linuxu). **Zavřením okna se TauFit ukončí**; běžící výpočet se korektně zastaví a jeho rozpracovaný stav zůstane uložený (okno se předtím zeptá). Když vhodný prohlížeč chybí, otevře se běžná karta – pak aplikaci ukonči tlačítkem **Ukončit**. Vynutit kartu: `taufit.py --browser`; vlastní prohlížeč: proměnná `TAUFIT_APP_BROWSER=/cesta/k/prohlizeci` (`none` = vždy karta).
++
+ ## Instalace ve Windows
+ 
+ Stáhni `TauFit_Setup.exe` a spusť ho. Windows může zobrazit upozornění SmartScreen („Neznámý vydavatel“), protože instalátor není podepsaný certifikátem – zvol *Další informace → Přesto spustit*. Přenosná verze: rozbal `TauFit_Windows_portable.zip` a spusť `TauFit.cmd`.
+diff --git a/README.md b/README.md
+index c079cba..7d99f44 100644
+--- a/README.md
++++ b/README.md
+@@ -12,7 +12,7 @@ Hotové soubory jsou na stránce **[Releases](../../releases/latest)**. Python a
+ | Linux (x86_64) | `TauFit-x86_64.AppImage` | Vlastnosti souboru → *Povolit spouštění* (nebo `chmod +x`), pak dvojklik. Sám se přidá do nabídky aplikací. |
+ | Linux bez FUSE | `TauFit-linux-x86_64.tar.gz` | Rozbal a spusť `./taufit/install.sh`. |
+ 
+-Aplikace se otevře v prohlížeči. Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: tlačítko **Ukončit** vlevo dole.
++Aplikace se otevře ve vlastním okně (přes Edge ve Windows, Chrome/Chromium na Linuxu; jinak v běžné kartě prohlížeče). Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: zavři okno, nebo tlačítko **Ukončit** vlevo dole.
+ 
+ Windows může u instalátoru ukázat upozornění SmartScreen („neznámý vydavatel“), protože instalátor není podepsaný placeným certifikátem: *Další informace → Přesto spustit*.
+ 
+diff --git a/engines/portable.py b/engines/portable.py
+index 0fdf817..675542d 100644
+--- a/engines/portable.py
++++ b/engines/portable.py
+@@ -182,3 +182,66 @@ def storage_status(path):
+             mount = Path(*parts[:depth])
+             return "missing_folder" if mount.is_dir() else "missing_drive"
+     return "missing_folder"
++
++
++def app_browser():
++    """Prohlížeč, který umí okno aplikace (--app): Edge, Chrome, Chromium, Brave.
++
++    TAUFIT_APP_BROWSER může určit vlastní cestu; hodnota "none" vynutí běžnou kartu.
++    """
++    import shutil
++    forced = os.environ.get("TAUFIT_APP_BROWSER", "").strip()
++    if forced.lower() == "none":
++        return None
++    if forced:
++        return forced if Path(forced).is_file() or shutil.which(forced) else None
++    if WINDOWS:
++        roots = [os.environ.get(k, "") for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
++        tails = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe",
++                 r"BraveSoftware\Brave-Browser\Application\brave.exe"]
++        for tail in tails:                        # Edge má přednost: je v každých Windows 10/11
++            for root in roots:
++                if root and Path(root, tail).is_file():
++                    return str(Path(root, tail))
++        return shutil.which("msedge") or shutil.which("chrome")
++    if sys.platform == "darwin":
++        for app in ("Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"):
++            exe = Path("/Applications") / f"{app}.app" / "Contents" / "MacOS" / app
++            if exe.is_file():
++                return str(exe)
++        return None
++    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
++                 "microsoft-edge", "microsoft-edge-stable", "brave-browser", "brave"):
++        found = shutil.which(name)
++        if found:
++            return found
++    return None
++
++
++def app_profile_dir(browser, state):
++    """Vlastní profil prohlížeče = samostatné okno, jehož zavření TauFit pozná.
++
++    Chromium ze Snapu smí zapisovat jen do ~/snap/…; skrytou ~/.config mu nedáme.
++    """
++    resolved = str(Path(browser).resolve()) if Path(browser).exists() else str(browser)
++    if "/snap/" in resolved or resolved.startswith("/snap"):
++        return Path.home() / "snap" / "chromium" / "common" / "taufit-okno"
++    return Path(state) / "okno"
++
++
++def open_app_window(address, state):
++    """Otevře TauFit jako samostatné okno. Vrátí proces okna, nebo None (pak běžná karta)."""
++    browser = app_browser()
++    if not browser:
++        return None
++    profile = app_profile_dir(browser, state)
++    try:
++        profile.mkdir(parents=True, exist_ok=True)
++        args = [browser, f"--app={address}", f"--user-data-dir={profile}", "--window-size=1440,920",
++                "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-features=Translate"]
++        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
++        if not WINDOWS:
++            options["start_new_session"] = True
++        return subprocess.Popen(args, **options)
++    except OSError:
++        return None
+diff --git a/taufit.py b/taufit.py
+index 24c4748..7b414ac 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -1191,6 +1191,25 @@ def running_address(state):
+         return None
+ 
+ 
++def open_ui(address, state, server, prefer_tab=False):
++    """Samostatné okno aplikace; jeho zavřením se TauFit ukončí. Jinak karta prohlížeče."""
++    time.sleep(.3)
++    window = None if prefer_tab else portable.open_app_window(address, state)
++    if window is None:
++        webbrowser.open(address)
++        return
++    started = time.monotonic()
++    code = window.wait()
++    if time.monotonic() - started < 4:
++        # Prohlížeč okno předal jiné své instanci a skončil hned; zavření pak nepoznáme.
++        print("Okno aplikace nelze sledovat; TauFit ukonči tlačítkem Ukončit.", flush=True)
++        if code not in (0, None):
++            webbrowser.open(address)
++        return
++    print("Okno aplikace bylo zavřeno.", flush=True)
++    server.shutdown()
++
++
+ def serve(a, state):
+     projects = Projects(state, a.disk.expanduser().resolve() if a.disk else None)
+     jobs = Jobs(portable.engine_python())
+@@ -1208,9 +1227,7 @@ def serve(a, state):
+             pass
+         print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
+         if not a.no_open:
+-            launch = threading.Timer(.3, lambda: webbrowser.open(address))
+-            launch.daemon = True
+-            launch.start()
++            threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
+ 
+         def shutdown_signal(*_):
+             raise KeyboardInterrupt
+@@ -1241,6 +1258,8 @@ def cli():
+     p = argparse.ArgumentParser(description=__doc__)
+     p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
+     p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")
++    p.add_argument("--browser", action="store_true",
++                   help="Otevřít v běžné kartě prohlížeče místo samostatného okna aplikace")
+     p.add_argument("--state-dir", type=Path, help="Kam ukládat nastavení projektů")
+     p.add_argument("--disk", type=Path, default=None,
+                    help="Základ pro předvolby JIH a SEVER (výchozí: původní disk, pokud je připojený)")
+@@ -1265,7 +1284,9 @@ def cli():
+     except AlreadyRunning:
+         address = running_address(state)
+         if address and not a.no_open:
+-            webbrowser.open(address)
++            # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
++            if a.browser or portable.open_app_window(address, state) is None:
++                webbrowser.open(address)
+             print(f"TauFit už běží: {address}", flush=True)
+             return
+         p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
+diff --git a/tests/check_window.py b/tests/check_window.py
+new file mode 100644
+index 0000000..2fb8641
+--- /dev/null
++++ b/tests/check_window.py
+@@ -0,0 +1,59 @@
++"""App window: TauFit opens itself with --app=… and quits when that window closes.
++
++A stand-in browser loads the page, stays open for a few seconds and exits, like a
++user closing the window. Works on Linux and Windows (via a .cmd wrapper).
++"""
++import json, os, subprocess, sys, tempfile, time
++from pathlib import Path
++
++STUDIO = Path(__file__).resolve().parents[1]
++FAKE = r'''
++import json, os, sys, time
++from urllib.request import urlopen
++url = next(a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--app="))
++ok = b"TauFit" in urlopen(url, timeout=20).read()
++json.dump({"args": sys.argv[1:], "page_ok": ok}, open(os.environ["FB_LOG"], "w"))
++time.sleep(float(os.environ["FB_LIFE"]))
++'''
++
++
++def run(base, life, wait):
++    fake = base / "fake_browser.py"
++    fake.write_text(FAKE, encoding="utf-8")
++    if os.name == "nt":
++        browser = base / "browser.cmd"
++        browser.write_text(f'@"{sys.executable}" "{fake}" %*\r\n', encoding="utf-8")
++    else:
++        browser = base / "browser.sh"
++        browser.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
++        browser.chmod(0o755)
++    log = base / f"log_{life}.json"
++    env = {**os.environ, "TAUFIT_APP_BROWSER": str(browser), "FB_LOG": str(log), "FB_LIFE": str(life)}
++    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0",
++                             "--state-dir", str(base / f"state_{life}")], env=env,
++                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
++    try:
++        proc.wait(timeout=wait)
++        exited = True
++    except subprocess.TimeoutExpired:
++        exited = False
++        proc.kill()
++    out = proc.communicate()[0]
++    info = json.loads(log.read_text(encoding="utf-8"))
++    assert info["page_ok"], info
++    assert any(a.startswith("--user-data-dir=") for a in info["args"]), info
++    return exited, out
++
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="taufit_okno_") as name:
++        base = Path(name).resolve()
++        exited, out = run(base, life=8, wait=40)
++        assert exited and "Okno aplikace bylo zavřeno" in out, out
++        exited, out = run(base, life=1, wait=12)       # browser handed off and exited at once
++        assert not exited and "nelze sledovat" in out, out
++    print("Okno aplikace: otevření, ukončení po zavření okna a bezpečné předání ověřeno.")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/web/studio.js b/web/studio.js
+index f3a0ad0..cfe0e7b 100644
+--- a/web/studio.js
++++ b/web/studio.js
+@@ -781,8 +781,16 @@ async function quitStudio() {
+     if(!/Běží výpočetní úloha/.test(e.message) || !window.confirm(e.message+' Přesto ukončit? Rozpracovaný stav se uloží.')) throw e;
+     await api('/api/quit',{force:true});
+   }
+-  document.body.replaceChildren(el('p','TauFit byl ukončen. Okno prohlížeče můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
+-}
++  quitting=true;
++  document.body.replaceChildren(el('p','TauFit byl ukončen. Okno můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
++  setTimeout(()=>window.close(),600);  // samostatné okno aplikace se zavře samo
++}
++let quitting=false;
++// Zavření okna ukončí TauFit; běžící výpočet by se zastavil (stav se uloží), proto se zeptáme.
++window.addEventListener('beforeunload',e=>{
++  if(quitting || !jobs.some(j=>isActive(j) && j.role!=='review')) return;
++  e.preventDefault(); e.returnValue='';
++});
+ $('segmentBy').onchange=refreshSegmentation;
+ $('pointsTarget').oninput=refreshSegmentation;
+ $('mission').onchange=refreshMission;
+-- 
+2.43.0
+
+
+From e8b6577199cc8a616429d7e695c3035851eaa7e6 Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 13:44:44 +0000
+Subject: [PATCH 2/3] =?UTF-8?q?Vlastn=C3=AD=20okno=20aplikace=20(pywebview?=
+ =?UTF-8?q?:=20WebView2=20/=20Qt),=20bez=20prohl=C3=AD=C5=BEe=C4=8De?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .github/workflows/release.yml |   4 +
+ CTI_ME.md                     |   6 +-
+ README.md                     |   2 +-
+ engines/okno.py               | 167 ++++++++++++++++++++++++++++++++++
+ engines/portable.py           |  30 +++++-
+ packaging/linux/AppRun        |   3 +
+ packaging/linux/build.sh      |  25 +++++
+ packaging/windows/build.ps1   |   7 ++
+ requirements.txt              |   5 +
+ taufit.py                     |  42 +++++++--
+ tests/check_window.py         |   3 +-
+ web/studio.css                |   2 +
+ web/studio.js                 | 135 ++++++++++++++-------------
+ web/taufit.png                | Bin 0 -> 2997 bytes
+ 14 files changed, 356 insertions(+), 75 deletions(-)
+ create mode 100644 engines/okno.py
+ create mode 100644 web/taufit.png
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index a4495a1..127e35e 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -71,6 +71,10 @@ jobs:
+     runs-on: ubuntu-22.04
+     steps:
+       - uses: actions/checkout@v5
++      - name: Tools for bundling and window test
++        run: |
++          sudo apt-get update -qq
++          sudo apt-get install -y -qq xvfb libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2 > /dev/null
+       - name: Build AppImage and tarball
+         run: |
+           export TAUFIT_VERSION="${TAUFIT_VERSION#v}"
+diff --git a/CTI_ME.md b/CTI_ME.md
+index 21610eb..811f698 100644
+--- a/CTI_ME.md
++++ b/CTI_ME.md
+@@ -10,9 +10,11 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb
+ - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
+ - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
+ 
+-## Samostatné okno
++## Vlastní okno
+ 
+-TauFit se otevře ve vlastním okně bez záložek a adresního řádku (Edge ve Windows; Chrome, Chromium, Edge nebo Brave na Linuxu). **Zavřením okna se TauFit ukončí**; běžící výpočet se korektně zastaví a jeho rozpracovaný stav zůstane uložený (okno se předtím zeptá). Když vhodný prohlížeč chybí, otevře se běžná karta – pak aplikaci ukonči tlačítkem **Ukončit**. Vynutit kartu: `taufit.py --browser`; vlastní prohlížeč: proměnná `TAUFIT_APP_BROWSER=/cesta/k/prohlizeci` (`none` = vždy karta).
++TauFit je samostatný program s vlastním oknem; žádný prohlížeč se neotevírá. Okno zobrazuje vestavěná komponenta: ve Windows WebView2 (součást Windows 10/11), na Linuxu přibalené Qt WebEngine. **Zavřením okna se TauFit ukončí**; když běží výpočet, okno se nejdřív zeptá, výpočet se pak korektně zastaví a rozpracovaný stav zůstane uložený. Soubory (CSV, PNG, JSON) se ukládají přes běžné okno „Uložit jako“.
++
++Kdyby vlastní okno na nějakém počítači nešlo otevřít (např. velmi starý systém), TauFit to pozná předem a použije náhradu: okno aplikace v Edge/Chrome, případně běžnou kartu prohlížeče. Volba ručně: `TAUFIT_WINDOW=app` (okno v prohlížeči), `TAUFIT_WINDOW=browser` nebo `taufit.py --browser` (karta). Kontrola okna: `TAUFIT_WINDOW_SELFTEST=1 taufit.py` otevře okno, ověří rozhraní a zavře se.
+ 
+ ## Instalace ve Windows
+ 
+diff --git a/README.md b/README.md
+index 7d99f44..facbf18 100644
+--- a/README.md
++++ b/README.md
+@@ -12,7 +12,7 @@ Hotové soubory jsou na stránce **[Releases](../../releases/latest)**. Python a
+ | Linux (x86_64) | `TauFit-x86_64.AppImage` | Vlastnosti souboru → *Povolit spouštění* (nebo `chmod +x`), pak dvojklik. Sám se přidá do nabídky aplikací. |
+ | Linux bez FUSE | `TauFit-linux-x86_64.tar.gz` | Rozbal a spusť `./taufit/install.sh`. |
+ 
+-Aplikace se otevře ve vlastním okně (přes Edge ve Windows, Chrome/Chromium na Linuxu; jinak v běžné kartě prohlížeče). Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: zavři okno, nebo tlačítko **Ukončit** vlevo dole.
++Aplikace se otevře ve vlastním okně jako každý jiný program – prohlížeč nepotřebuje. Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: zavři okno, nebo tlačítko **Ukončit** vlevo dole.
+ 
+ Windows může u instalátoru ukázat upozornění SmartScreen („neznámý vydavatel“), protože instalátor není podepsaný placeným certifikátem: *Další informace → Přesto spustit*.
+ 
+diff --git a/engines/okno.py b/engines/okno.py
+new file mode 100644
+index 0000000..bcfed07
+--- /dev/null
++++ b/engines/okno.py
+@@ -0,0 +1,167 @@
++"""Vlastní okno aplikace TauFit (pywebview).
++
++Rozhraní zůstává stejné (HTML ze místního serveru), ale zobrazuje se ve
++skutečném okně programu: ve Windows přes WebView2 (součást systému), na Linuxu
++přes přibalené Qt WebEngine, na macOS přes WebKit. Žádný prohlížeč se neotevírá.
++
++Když vlastní okno spustit nejde (chybí knihovna, starý systém), TauFit
++pokračuje náhradou: okno aplikace v Edge/Chrome, případně karta prohlížeče.
++"""
++from __future__ import annotations
++
++import base64
++import os
++from pathlib import Path
++import subprocess
++import sys
++import threading
++import webbrowser
++
++TITLE = "TauFit"
++# Značka v User-Agent: server podle ní povolí okně komunikaci se stránkou (eval).
++USER_AGENT_MARK = "TauFitWindow/1"
++
++
++def backend():
++    if os.name == "nt":
++        return "edgechromium"
++    if sys.platform == "darwin":
++        return "cocoa"
++    return "qt"
++
++
++def prepare_environment():
++    if not sys.platform.startswith("linux"):
++        return
++    # Chromium v Qt WebEngine pod rootem (kontejnery, CI) vyžaduje --no-sandbox.
++    if hasattr(os, "geteuid") and os.geteuid() == 0:
++        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
++        if "--no-sandbox" not in flags:
++            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " --no-sandbox").strip()
++    os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false;js=false")
++
++
++_QT_PROBE = (
++    "import sys\n"
++    "from PyQt6.QtWidgets import QApplication\n"
++    "from PyQt6 import QtWebEngineWidgets\n"
++    "app = QApplication(sys.argv)\n"
++    "print('taufit-okno-ok')\n"
++)
++
++
++def available():
++    """Lze otevřít vlastní okno? Qt se zkouší v samostatném procesu: chybějící
++    systémová knihovna by jinak shodila celý program bez možnosti zachytit chybu."""
++    if os.environ.get("TAUFIT_WINDOW", "").lower() in {"browser", "app", "none"}:
++        return False
++    try:
++        import webview  # noqa: F401
++    except Exception:
++        return False
++    if backend() != "qt":
++        return True
++    prepare_environment()
++    try:
++        probe = subprocess.run([sys.executable, "-c", _QT_PROBE], capture_output=True, text=True,
++                               timeout=60, env=os.environ)
++    except (OSError, subprocess.SubprocessError):
++        return False
++    return probe.returncode == 0 and "taufit-okno-ok" in probe.stdout
++
++
++def _user_agent():
++    """Výchozí User-Agent daného enginu + naše značka."""
++    base = {"edgechromium": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
++            "qt": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine Chrome/130.0 Safari/537.36",
++            "cocoa": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"}[backend()]
++    return f"{base} {USER_AGENT_MARK}"
++
++
++class Api:
++    """Funkce, které stránka volá přes window.pywebview.api."""
++
++    def __init__(self):
++        self.window = None
++
++    def save_file(self, name, data_base64):
++        import webview
++        name = Path(str(name)).name or "vysledek"
++        chosen = self.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=name)
++        if not chosen:
++            return ""
++        path = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
++        path.write_bytes(base64.b64decode(data_base64))
++        return str(path)
++
++    def open_external(self, url):
++        if isinstance(url, str) and url.startswith(("http://127.0.0.1:", "https://")):
++            webbrowser.open(url)
++
++    def quit(self):
++        threading.Timer(.3, self.window.destroy).start()
++
++
++def run(address, stopped, busy, storage):
++    """Otevře okno a blokuje, dokud není zavřené.
++
++    stopped: threading.Event, nastaví se po zastavení serveru (tlačítko Ukončit).
++    busy(): True, pokud běží výpočet – zavření okna se pak potvrzuje.
++    Vrací False, pokud okno vůbec nešlo otevřít (volající použije náhradu).
++    """
++    import webview
++    prepare_environment()
++    api = Api()
++    window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
++                                   min_size=(960, 620), text_select=True, background_color="#f0f4f3")
++    api.window = window
++
++    def closing():
++        if busy():
++            return window.create_confirmation_dialog(
++                "Ukončit TauFit?",
++                "Běží výpočet. Zavřením okna se korektně zastaví a rozpracovaný stav zůstane uložený, "
++                "takže ho později můžeš dokončit. Opravdu ukončit?")
++        return True
++
++    window.events.closing += closing
++
++    def follow_server():
++        stopped.wait()
++        try:
++            window.destroy()
++        except Exception:
++            pass
++
++    threading.Thread(target=follow_server, daemon=True).start()
++    storage = Path(storage)
++    storage.mkdir(parents=True, exist_ok=True)
++    icon = Path(__file__).resolve().parent.parent / "web" / "taufit.png"
++    selftest = None
++    if os.environ.get("TAUFIT_WINDOW_SELFTEST"):
++        def selftest():
++            """Kontrola zevnitř skutečného okna (testy na GitHubu i ručně)."""
++            import json
++            import time
++            result = {}
++            for _ in range(120):
++                time.sleep(.5)
++                try:
++                    result = json.loads(window.evaluate_js(
++                        "JSON.stringify({title: document.title, ui: !!document.getElementById('project'),"
++                        " api: !!(window.pywebview && window.pywebview.api && window.pywebview.api.save_file),"
++                        " welcome: !!document.querySelector('dialog#welcome[open]')})") or "{}")
++                except Exception as exc:
++                    result = {"error": str(exc)}
++                if result.get("api") and result.get("ui"):
++                    break
++            print("TAUFIT-SELFTEST " + json.dumps(result, ensure_ascii=False), flush=True)
++            window.destroy()
++    try:
++        webview.start(selftest, gui=backend(), private_mode=False, storage_path=str(storage),
++                      user_agent=_user_agent(),
++                      icon=str(icon) if icon.is_file() else None)
++    except Exception as exc:  # WebView2/Qt se nepodařilo spustit
++        print(f"Vlastní okno nelze otevřít ({exc}); použiji náhradní způsob.", flush=True)
++        return False
++    return True
+diff --git a/engines/portable.py b/engines/portable.py
+index 675542d..9e49ad9 100644
+--- a/engines/portable.py
++++ b/engines/portable.py
+@@ -229,6 +229,33 @@ def app_profile_dir(browser, state):
+     return Path(state) / "okno"
+ 
+ 
++def external_env():
++    """Prostředí pro cizí programy (prohlížeč): bez našich přibalených knihoven."""
++    env = os.environ.copy()
++    bundled = env.get("TAUFIT_BUNDLED_LIBS")
++    if bundled and env.get("LD_LIBRARY_PATH"):
++        kept = [p for p in env["LD_LIBRARY_PATH"].split(os.pathsep) if p and p != bundled]
++        if kept:
++            env["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
++        else:
++            env.pop("LD_LIBRARY_PATH")
++    return env
++
++
++def open_in_browser(address):
++    """Běžná karta prohlížeče (poslední náhrada), bez přibalených knihoven v prostředí."""
++    import webbrowser
++    if not os.environ.get("TAUFIT_BUNDLED_LIBS") or WINDOWS:
++        return webbrowser.open(address)
++    opener = "open" if sys.platform == "darwin" else "xdg-open"
++    try:
++        subprocess.Popen([opener, address], env=external_env(), stdin=subprocess.DEVNULL,
++                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
++        return True
++    except OSError:
++        return webbrowser.open(address)
++
++
+ def open_app_window(address, state):
+     """Otevře TauFit jako samostatné okno. Vrátí proces okna, nebo None (pak běžná karta)."""
+     browser = app_browser()
+@@ -239,7 +266,8 @@ def open_app_window(address, state):
+         profile.mkdir(parents=True, exist_ok=True)
+         args = [browser, f"--app={address}", f"--user-data-dir={profile}", "--window-size=1440,920",
+                 "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-features=Translate"]
+-        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
++        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
++                   "env": external_env()}
+         if not WINDOWS:
+             options["start_new_session"] = True
+         return subprocess.Popen(args, **options)
+diff --git a/packaging/linux/AppRun b/packaging/linux/AppRun
+index b495444..27c066a 100755
+--- a/packaging/linux/AppRun
++++ b/packaging/linux/AppRun
+@@ -17,4 +17,7 @@ if [ -n "${APPIMAGE:-}" ] && [ "${TAUFIT_NO_MENU:-}" != "1" ]; then
+     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
+   fi
+ fi
++# Přibalené knihovny pro okno (Qt/X11); TauFit je nepředává externím programům.
++export TAUFIT_BUNDLED_LIBS="$HERE/usr/lib"
++export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+ exec "$HERE/usr/python/bin/python3" -X utf8 "$HERE/usr/app/taufit.py" "$@"
+diff --git a/packaging/linux/build.sh b/packaging/linux/build.sh
+index efe826b..09ac256 100755
+--- a/packaging/linux/build.sh
++++ b/packaging/linux/build.sh
+@@ -37,6 +37,21 @@ PY="$APPDIR/usr/python/bin/python3"
+ "$PY" -m pip install --upgrade --no-warn-script-location pip
+ "$PY" -m pip install --no-warn-script-location -r "$ROOT/requirements.txt"
+ 
++# 2b) Small X11 libraries Qt needs for its window but many systems lack
++#     (e.g. libxcb-cursor0). Taken from the build system (Ubuntu 22.04 in CI) for
++#     broad compatibility. If unavailable, TauFit falls back to a browser window.
++mkdir -p "$APPDIR/usr/lib"
++DEBS="$(mktemp -d)"
++if (cd "$DEBS" && apt-get download libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
++        libxcb-render-util0 libxkbcommon-x11-0 libxcb-util1 >/dev/null 2>&1); then
++  for deb in "$DEBS"/*.deb; do dpkg-deb -x "$deb" "$DEBS/x"; done
++  find "$DEBS/x" -name "*.so*" \( -type f -o -type l \) -exec cp -a {} "$APPDIR/usr/lib/" \;
++  echo "Přibaleny knihovny X11: $(ls "$APPDIR/usr/lib" | tr '\n' ' ')"
++else
++  echo "VAROVÁNÍ: knihovny X11 se nepodařilo stáhnout; vlastní okno bude záviset na systému."
++fi
++rm -rf "$DEBS"
++
+ # 3) Application
+ mkdir -p "$APPDIR/usr/app"
+ cp -r "$ROOT/taufit.py" "$ROOT/CTI_ME.md" "$ROOT/requirements.txt" "$ROOT/engines" "$ROOT/web" "$APPDIR/usr/app/"
+@@ -55,6 +70,15 @@ cp "$ROOT/packaging/linux/taufit.png" "$APPDIR/.DirIcon"
+ rm -rf "$BUILD/demo_fit"
+ "$PY" -X utf8 "$APPDIR/usr/app/engines/run_engine.py" fittovani_orbit_kompaktni.py --demo --root "$BUILD" --out "$BUILD/demo_fit" --quiet
+ "$PY" -X utf8 "$ROOT/tests/check_server.py"
++# Vlastní okno (Qt) zevnitř balíčku, pokud je k dispozici virtuální displej. Nezávazné:
++# stroj bez grafických knihoven okno neotevře a TauFit pak použije náhradní okno.
++if command -v xvfb-run >/dev/null 2>&1; then
++  out="$(LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" TAUFIT_WINDOW_SELFTEST=1 \
++         timeout 180 xvfb-run -a "$PY" -X utf8 "$APPDIR/usr/app/taufit.py" --port 0 --state-dir "$BUILD/okno-test" 2>&1 || true)"
++  echo "$out" | grep "TAUFIT-SELFTEST" || echo "VAROVÁNÍ: test vlastního okna nic nevrátil"
++  echo "$out" | grep -q '"api": true' && echo "Vlastní okno: OK" || echo "::warning::Vlastní okno se v testu neotevřelo (použije se náhradní okno)."
++  rm -rf "$BUILD/okno-test"
++fi
+ find "$APPDIR/usr/app" -name "__pycache__" -path "*tests*" -prune -exec rm -rf {} + 2>/dev/null || true
+ 
+ # 5) AppImage
+@@ -63,6 +87,7 @@ if [ ! -f "$TOOL" ]; then
+   curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$TOOL"
+   chmod +x "$TOOL"
+ fi
++chmod -R a+rX "$APPDIR"
+ rm -f "$BUILD/TauFit-x86_64.AppImage"
+ ARCH=x86_64 VERSION="$VERSION" "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$BUILD/TauFit-x86_64.AppImage"
+ 
+diff --git a/packaging/windows/build.ps1 b/packaging/windows/build.ps1
+index a7ec84e..206f4f9 100644
+--- a/packaging/windows/build.ps1
++++ b/packaging/windows/build.ps1
+@@ -67,6 +67,13 @@ if (Test-Path $demo) { Remove-Item $demo -Recurse -Force }
+ if ($LASTEXITCODE -ne 0) { throw "synthetic orbit demo failed in the bundle" }
+ & $exe -X utf8 (Join-Path $Root "tests\check_server.py")
+ if ($LASTEXITCODE -ne 0) { throw "server smoke test failed in the bundle" }
++# Native window (WebView2) from inside the bundle. Non-fatal: if it cannot open,
++# TauFit falls back to an Edge app window, so the build still succeeds.
++$env:TAUFIT_WINDOW_SELFTEST = "1"
++$selftest = & $exe -X utf8 (Join-Path $App "taufit.py") --port 0 --state-dir (Join-Path $Build "okno-test") 2>&1 | Out-String
++Remove-Item Env:TAUFIT_WINDOW_SELFTEST
++Write-Host ($selftest -split "`n" | Select-String "TAUFIT-SELFTEST|okno|Okno")
++if ($selftest -match '"api": true') { Write-Host "Native window: OK" } else { Write-Host "::warning::Native window self-test did not pass; the app will use the Edge window fallback." }
+ Write-Host "Bundle ready: $App"
+ 
+ if ($Installer) {
+diff --git a/requirements.txt b/requirements.txt
+index 1db3ca9..6e1fde2 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -3,3 +3,8 @@ scipy>=1.11,<2
+ astropy>=6,<8
+ matplotlib>=3.8,<4
+ lightkurve>=2.5,<3
++# Vlastní okno aplikace (ve Windows přes systémové WebView2, na Linuxu přes přibalené Qt)
++pywebview>=5,<7
++PyQt6>=6.5,<7 ; sys_platform == "linux"
++PyQt6-WebEngine>=6.5,<7 ; sys_platform == "linux"
++qtpy>=2 ; sys_platform == "linux"
+diff --git a/taufit.py b/taufit.py
+index 7b414ac..4bf7d4a 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -35,6 +35,7 @@ WEB = BASE / "web"
+ sys.path.insert(0, str(ENGINES))
+ import prohlizet_orbity as orbit_gallery
+ import portable
++import okno
+ 
+ DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
+ PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
+@@ -1003,8 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
+         self.send_header("X-Content-Type-Options", "nosniff")
+         self.send_header("Referrer-Policy", "no-referrer")
+         if mime.startswith("text/html"):
++            # Vlastní okno (pywebview) komunikuje se stránkou přes eval; povolíme ho jen jemu.
++            script = "'self' 'unsafe-eval'" if okno.USER_AGENT_MARK in self.headers.get("User-Agent", "") else "'self'"
+             self.send_header("Content-Security-Policy",
+-                             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
++                             f"default-src 'none'; script-src {script}; style-src 'self'; connect-src 'self'; "
+                              "img-src 'self' blob: data:; frame-src http://127.0.0.1:*; frame-ancestors 'none'; "
+                              "base-uri 'none'; form-action 'none'")
+         if filename:
+@@ -1196,7 +1199,7 @@ def open_ui(address, state, server, prefer_tab=False):
+     time.sleep(.3)
+     window = None if prefer_tab else portable.open_app_window(address, state)
+     if window is None:
+-        webbrowser.open(address)
++        portable.open_in_browser(address)
+         return
+     started = time.monotonic()
+     code = window.wait()
+@@ -1204,7 +1207,7 @@ def open_ui(address, state, server, prefer_tab=False):
+         # Prohlížeč okno předal jiné své instanci a skončil hned; zavření pak nepoznáme.
+         print("Okno aplikace nelze sledovat; TauFit ukonči tlačítkem Ukončit.", flush=True)
+         if code not in (0, None):
+-            webbrowser.open(address)
++            portable.open_in_browser(address)
+         return
+     print("Okno aplikace bylo zavřeno.", flush=True)
+     server.shutdown()
+@@ -1226,20 +1229,45 @@ def serve(a, state):
+         except OSError:
+             pass
+         print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
+-        if not a.no_open:
+-            threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
+ 
+         def shutdown_signal(*_):
+             raise KeyboardInterrupt
+ 
+         if hasattr(signal, "SIGTERM"):
+             signal.signal(signal.SIGTERM, shutdown_signal)
++        stopped = threading.Event()
++
++        def serve_loop():
++            try:
++                server.serve_forever(poll_interval=.3)
++            finally:
++                stopped.set()
++
++        native = not a.no_open and not a.browser and okno.available()
+         try:
+-            server.serve_forever(poll_interval=.3)
++            if native:
++                # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
++                thread = threading.Thread(target=serve_loop, daemon=True)
++                thread.start()
++                busy = lambda: any(j.active() and j.cmd.role != "review" for j in list(jobs.jobs))
++                if okno.run(address, stopped, busy, state / "okno-data"):
++                    print("Okno aplikace bylo zavřeno.", flush=True)
++                    if not stopped.is_set():
++                        server.shutdown()
++                else:  # okno nešlo otevřít: náhradní okno v prohlížeči, server běží dál
++                    threading.Thread(target=open_ui, args=(address, state, server, False), daemon=True).start()
++                    while not stopped.wait(.5):
++                        pass
++            else:
++                if not a.no_open:
++                    threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
++                serve_loop()
+         except KeyboardInterrupt:
+             pass
+         finally:
+             print("\nUkončuji TauFit.", flush=True)
++            if not stopped.is_set():
++                threading.Thread(target=server.shutdown, daemon=True).start()
+             jobs.close()
+             (state / "server.json").unlink(missing_ok=True)
+ 
+@@ -1286,7 +1314,7 @@ def cli():
+         if address and not a.no_open:
+             # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
+             if a.browser or portable.open_app_window(address, state) is None:
+-                webbrowser.open(address)
++                portable.open_in_browser(address)
+             print(f"TauFit už běží: {address}", flush=True)
+             return
+         p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
+diff --git a/tests/check_window.py b/tests/check_window.py
+index 2fb8641..304094d 100644
+--- a/tests/check_window.py
++++ b/tests/check_window.py
+@@ -28,7 +28,8 @@ def run(base, life, wait):
+         browser.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
+         browser.chmod(0o755)
+     log = base / f"log_{life}.json"
+-    env = {**os.environ, "TAUFIT_APP_BROWSER": str(browser), "FB_LOG": str(log), "FB_LIFE": str(life)}
++    # TAUFIT_WINDOW=app: test the browser-window fallback (the native window is tested by the build).
++    env = {**os.environ, "TAUFIT_WINDOW": "app", "TAUFIT_APP_BROWSER": str(browser), "FB_LOG": str(log), "FB_LIFE": str(life)}
+     proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0",
+                              "--state-dir", str(base / f"state_{life}")], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+diff --git a/web/studio.css b/web/studio.css
+index 5bf2ff6..57766d0 100644
+--- a/web/studio.css
++++ b/web/studio.css
+@@ -123,3 +123,5 @@ td {max-width:300px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+   .nav-setting {margin-top:0}.navfoot {display:none}.layout {grid-template-columns:1fr}.topbar {min-height:57px}
+   .intro {margin-top:1.28rem}.options {grid-template-columns:1fr}
+ }
++.navfoot button{margin-left:auto;background:transparent;color:#dcebe7;border:1px solid #4f6e6b}
++.navfoot button:hover{background:#25463f;color:#fff}
+diff --git a/web/studio.js b/web/studio.js
+index cfe0e7b..dbef3b9 100644
+--- a/web/studio.js
++++ b/web/studio.js
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ const $ = id => document.getElementById(id);
+-const value = id => $(id).value.trim();
++const fieldValue = id => $(id).value.trim();
+ const checked = id => $(id).checked;
+ const token = document.querySelector('meta[name=tess-session]').content;
+ const names = {targets:'Cíle a data', analysis:'Analýza pulsací', review:'Ruční revize', fit:'Orbitální fit', results:'Výsledky'};
+@@ -110,8 +110,8 @@ function tabs(which) {
+     else nav.removeAttribute('aria-current');
+   }
+   $('breadcrumbs').textContent=(projects[pid]?.name||'Pracovní prostor')+' / '+names[which];
+-  if(which==='results' && !currentGallery && value('resultDir')) {
+-    if(projectState?.tables.orbits || projectState?.fit_ready_dirs?.includes(value('resultDir'))) {
++  if(which==='results' && !currentGallery && fieldValue('resultDir')) {
++    if(projectState?.tables.orbits || projectState?.fit_ready_dirs?.includes(fieldValue('resultDir'))) {
+       loadGallery(false).catch(error);
+     }
+   }
+@@ -153,34 +153,34 @@ function useFormat(project) {
+ function refreshFitFields(resetOutput=false) {
+   const p=projects[pid];
+   if(!p) return;
+-  const ids=p.targets||[], fromScope=value('fitPmSource')==='scoped';
+-  const single=value('fitSource')==='single';
++  const ids=p.targets||[], fromScope=fieldValue('fitPmSource')==='scoped';
++  const single=fieldValue('fitSource')==='single';
+   const filt=cadences('fit').length>0;
+   $('fitSingle').hidden=!single;
+-  $('fitModes').disabled=value('fitCombine')==='joint';
+-  if(ids.length===1&&(!value('fitTic')||resetOutput)) $('fitTic').value=ids[0];
++  $('fitModes').disabled=fieldValue('fitCombine')==='joint';
++  if(ids.length===1&&(!fieldValue('fitTic')||resetOutput)) $('fitTic').value=ids[0];
+   const base=(ids.length ? projectState?.analysis_used : p.pm) || p.pm;
+   let suggested=p.orbits;
+-  const joint=value('fitCombine')==='joint';
++  const joint=fieldValue('fitCombine')==='joint';
+   if(joint && !p.orbits.endsWith('_spolecne')) suggested=p.orbits+'_spolecne';
+   if(!joint && p.orbits.endsWith('_spolecne')) suggested=p.orbits.replace(/_spolecne$/,'');
+   if(ids.length || single || filt) {
+-    const suffix=single && !ids.length && /^\d+$/.test(value('fitTic')) ? '_TIC_'+value('fitTic') : '';
++    const suffix=single && !ids.length && /^\d+$/.test(fieldValue('fitTic')) ? '_TIC_'+fieldValue('fitTic') : '';
+     suggested=pathJoin(base, 'orbitalni_fity_'+(fromScope?'aktivni_':'vybrane_')+
+-      (value('fitCombine')==='joint'?'spolecne':'zvlast')+suffix);
++      (fieldValue('fitCombine')==='joint'?'spolecne':'zvlast')+suffix);
+   }
+-  if(resetOutput || !value('fitOut') || value('fitOut')===desiredFitOut) $('fitOut').value=suggested;
++  if(resetOutput || !fieldValue('fitOut') || fieldValue('fitOut')===desiredFitOut) $('fitOut').value=suggested;
+   desiredFitOut=suggested;
+   $('fitHint').textContent=single?'Použij jen pro ověření konkrétního TIC. Vynechané módy se berou podle filtrů fitteru.'
+     : 'Seznam pro fit: '+(fromScope ? pathJoin(base,'PM_grafy/revize/kandidati_pro_fit.csv') : (projectState?.candidate_path||p.candidates||pathJoin(p.review,'kandidati_pro_fit.csv')));
+ }
+ function refreshReviewFields(preferDefault=false) {
+   if(!projects[pid]) return;
+-  const p=projects[pid], isScoped=value('reviewSource')==='scoped';
++  const p=projects[pid], isScoped=fieldValue('reviewSource')==='scoped';
+   if(preferDefault) $('reviewScope').value=(isScoped?projectState?.scoped_review_union:projectState?.review_is_union)?'extend':'regular';
+-  if(isScoped && ['extend','cadences'].includes(value('reviewScope')) && !projectState?.scoped_review_union) $('reviewScope').value='regular';
+-  $('unionBox').hidden=value('reviewScope')!=='union';
+-  $('reviewStyle').disabled=value('reviewScope')!=='regular';
++  if(isScoped && ['extend','cadences'].includes(fieldValue('reviewScope')) && !projectState?.scoped_review_union) $('reviewScope').value='regular';
++  $('unionBox').hidden=fieldValue('reviewScope')!=='union';
++  $('reviewStyle').disabled=fieldValue('reviewScope')!=='regular';
+   if($('reviewStyle').disabled) $('reviewStyle').value='manual';
+   $('reviewPath').textContent='Rozhodnutí: '+(isScoped && projectState ? pathJoin(projectState.analysis_used,'PM_grafy/revize') : p.review);
+ }
+@@ -218,7 +218,7 @@ async function refreshState(reset=false) {
+     updateOption(key,'scoped',available);
+     if(!available) $(key).value='project';
+   }
+-  const resultDirs=Array.from(new Set([...(d.orbit_dirs||[]),value('resultDir'),lastJobOut].filter(Boolean)));
++  const resultDirs=Array.from(new Set([...(d.orbit_dirs||[]),fieldValue('resultDir'),lastJobOut].filter(Boolean)));
+   $('resultDirs').replaceChildren();
+   for(const folder of resultDirs) option($('resultDirs'),folder,folder);
+   refreshFitFields(reset);
+@@ -239,7 +239,7 @@ async function switchProject(id) {
+   await poll();
+ }
+ async function saveTargets(mode) {
+-  const text=mode==='single'?value('singleTic'):mode==='txt'?$('txtText').value:'';
++  const text=mode==='single'?fieldValue('singleTic'):mode==='txt'?$('txtText').value:'';
+   const r=await api('/api/targets',{id:pid,mode,text});
+   projects[pid].targets=r.targets;
+   if(r.targets.join(',')!==previousTargets) {
+@@ -253,27 +253,27 @@ const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] inp
+ 
+ function actionOptions(kind) {
+   if(['download','inventory'].includes(kind)) {
+-    return {mission:value('mission'), kepler_cadence:value('keplerCadence'), segment_by:value('segmentBy'),
+-            lc_target:value('lcTarget'), lc_min:value('lcMin'), lc_max:value('lcMax'),
+-            sc_target:value('scTarget'), sc_min:value('scMin'), sc_max:value('scMax'),
+-            points_target:value('pointsTarget'), points_min:value('pointsMin'), points_max:value('pointsMax'),
+-            cadence_mode:value('downloadCadence'), format:value('downloadFormat'), limit:value('downloadLimit'),
+-            segment_days:value('segmentDays'), min_days:value('minDays'), max_days:value('maxDays'),
+-            coverage:value('coverage'), gap_days:value('gapDays'), refresh_archive:checked('refreshArchive'), keep_fits:checked('keepFits')};
++    return {mission:fieldValue('mission'), kepler_cadence:fieldValue('keplerCadence'), segment_by:fieldValue('segmentBy'),
++            lc_target:fieldValue('lcTarget'), lc_min:fieldValue('lcMin'), lc_max:fieldValue('lcMax'),
++            sc_target:fieldValue('scTarget'), sc_min:fieldValue('scMin'), sc_max:fieldValue('scMax'),
++            points_target:fieldValue('pointsTarget'), points_min:fieldValue('pointsMin'), points_max:fieldValue('pointsMax'),
++            cadence_mode:fieldValue('downloadCadence'), format:fieldValue('downloadFormat'), limit:fieldValue('downloadLimit'),
++            segment_days:fieldValue('segmentDays'), min_days:fieldValue('minDays'), max_days:fieldValue('maxDays'),
++            coverage:fieldValue('coverage'), gap_days:fieldValue('gapDays'), refresh_archive:checked('refreshArchive'), keep_fits:checked('keepFits')};
+   }
+   if(kind.startsWith('analysis_')) {
+     return {modes:[['pm','modePm'],['fm','modeFm'],['track','modeTrack']].filter(([,k])=>checked(k)).map(([m])=>m),
+-      cadences:cadences('analysis'), plot_level:value('plotLevel'), nfreq:value('nfreq'), workers:value('workers'),
+-      group_limit:value('groupLimit'), limit:value('segmentLimit'), in_tic:checked('inTic'),
+-      nyquist:value('nyquistMode'), nyquist_fmax:value('nyquistFmax')};
++      cadences:cadences('analysis'), plot_level:fieldValue('plotLevel'), nfreq:fieldValue('nfreq'), workers:fieldValue('workers'),
++      group_limit:fieldValue('groupLimit'), limit:fieldValue('segmentLimit'), in_tic:checked('inTic'),
++      nyquist:fieldValue('nyquistMode'), nyquist_fmax:fieldValue('nyquistFmax')};
+   }
+-  if(kind==='review') return {scope:value('reviewScope'),style:value('reviewStyle'),lists:value('unionLists'),active:value('reviewSource')==='scoped'};
+-  if(kind==='fit' || kind==='fit_list') return {source:value('fitSource'), active:value('fitPmSource')==='scoped',
+-      out:value('fitOut'), tic:value('fitTic'), fit_modes:value('fitModes'), cadences:cadences('fit'),
+-      joint:value('fitCombine')==='joint', period_min:value('periodMin'), period_max:value('periodMax'),
+-      period_guess:value('periodGuess'), primary_mass:value('primaryMass'), no_drift:checked('noDrift'), diagonal:checked('diagonal')};
+-  if(kind==='catalog') return {directory:value('resultDir'),masses:value('catalogMasses'),catalog_limit:value('catalogLimit'),gaia:checked('catalogGaia'),tic_mass:checked('ticMass')};
+-  if(kind==='gallery_export') return {directory:value('resultDir')};
++  if(kind==='review') return {scope:fieldValue('reviewScope'),style:fieldValue('reviewStyle'),lists:fieldValue('unionLists'),active:fieldValue('reviewSource')==='scoped'};
++  if(kind==='fit' || kind==='fit_list') return {source:fieldValue('fitSource'), active:fieldValue('fitPmSource')==='scoped',
++      out:fieldValue('fitOut'), tic:fieldValue('fitTic'), fit_modes:fieldValue('fitModes'), cadences:cadences('fit'),
++      joint:fieldValue('fitCombine')==='joint', period_min:fieldValue('periodMin'), period_max:fieldValue('periodMax'),
++      period_guess:fieldValue('periodGuess'), primary_mass:fieldValue('primaryMass'), no_drift:checked('noDrift'), diagonal:checked('diagonal')};
++  if(kind==='catalog') return {directory:fieldValue('resultDir'),masses:fieldValue('catalogMasses'),catalog_limit:fieldValue('catalogLimit'),gaia:checked('catalogGaia'),tic_mass:checked('ticMass')};
++  if(kind==='gallery_export') return {directory:fieldValue('resultDir')};
+   return {};
+ }
+ async function start(kind) {
+@@ -334,7 +334,7 @@ function renderReview() {
+     $('reviewFrame').hidden=!next;
+     if(next) $('reviewFrame').src=next;
+     else {$('reviewFrame').src='about:blank';$('reviewFrame').removeAttribute('src');}
+-    $('openReviewTab').hidden=!next;
++    $('openReviewTab').hidden=!next || !!nativeApi();
+     if(next) $('openReviewTab').href=next;
+     else $('openReviewTab').removeAttribute('href');
+     if(next && view==='review') say('');
+@@ -404,8 +404,8 @@ function fillProjectForm(p) {
+ async function saveProject() {
+   smallError('settingsError',null);
+   try {
+-    const data={id:settingsId,name:value('projectName'),ls_engine:value('lsEngine'),orbit_engine:value('orbitEngine')};
+-    for(const key of Object.keys(fieldNames)) data[key]=value('s-'+key);
++    const data={id:settingsId,name:fieldValue('projectName'),ls_engine:fieldValue('lsEngine'),orbit_engine:fieldValue('orbitEngine')};
++    for(const key of Object.keys(fieldNames)) data[key]=fieldValue('s-'+key);
+     const r=await api('/api/projects',data);
+     projects=r.projects;$('settings').close();
+     await switchProject(r.id);
+@@ -416,7 +416,7 @@ function pick(field,isFile) {
+   $('pickerTitle').textContent=isFile?'Vybrat soubor':'Vybrat složku';
+   $('pickerAccept').hidden=isFile;
+   $('picker').showModal();
+-  browse(value(field)||projects[pid]?.data||'').catch(e=>smallError('pickerError',e));
++  browse(fieldValue(field)||projects[pid]?.data||'').catch(e=>smallError('pickerError',e));
+ }
+ async function browse(path) {
+   smallError('pickerError',null);
+@@ -459,9 +459,18 @@ function makeTable(columns, rows) {
+   table.append(body);wrap.append(table);
+   return wrap;
+ }
++const nativeApi=()=>window.pywebview?.api;
++function base64Of(blob) {
++  return new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=fail;r.readAsDataURL(blob);});
++}
+ async function download(url, name) {
+   const r=await request(url);
+   const blob=await r.blob();
++  if(nativeApi()?.save_file) {   // vlastní okno: běžné dialogové okno „Uložit jako“
++    const saved=await nativeApi().save_file(name, await base64Of(blob));
++    if(saved) say('Uloženo: '+saved);
++    return;
++  }
+   const link=el('a');
+   link.href=URL.createObjectURL(blob);link.download=name;
+   document.body.append(link);link.click();link.remove();
+@@ -469,8 +478,8 @@ async function download(url, name) {
+ }
+ function openTable(key) {
+   tableKey=key;currentTableOptions={};
+-  if(['orbits','errors','catalog','catalog_test'].includes(key)) currentTableOptions.directory=value('resultDir');
+-  if(key==='candidates' && value('reviewSource')==='scoped') currentTableOptions.active='1';
++  if(['orbits','errors','catalog','catalog_test'].includes(key)) currentTableOptions.directory=fieldValue('resultDir');
++  if(key==='candidates' && fieldValue('reviewSource')==='scoped') currentTableOptions.active='1';
+   $('tableTitle').textContent=labels[key]||key;
+   $('tableQuery').value='';$('tableData').replaceChildren();$('tableHint').textContent='Načítám…';
+   if(!$('tableDialog').open) $('tableDialog').showModal();
+@@ -479,7 +488,7 @@ function openTable(key) {
+ async function refreshTable() {
+   const gen=++tableLoading;
+   try {
+-    const d=await api(endpoint('/api/table',{key:tableKey,q:value('tableQuery'),...currentTableOptions}));
++    const d=await api(endpoint('/api/table',{key:tableKey,q:fieldValue('tableQuery'),...currentTableOptions}));
+     if(gen!==tableLoading) return;
+     $('tableHint').textContent=d.path+' · '+human(d.match)+' odpovídajících řádků'+(d.match>d.rows.length?' · prvních '+d.rows.length:'');
+     $('tableData').replaceChildren(makeTable(d.columns,d.rows));
+@@ -495,7 +504,7 @@ function tableFilename(key) {
+ async function loadAnalysis() {
+   const generation=++analysisGeneration;
+   $('analysisOutputs').hidden=false;
+-  const source=value('analysisOutputSource');
++  const source=fieldValue('analysisOutputSource');
+   $('analysisHint').textContent='Načítám…';
+   $('analysisPlot').hidden=true;
+   try {
+@@ -507,8 +516,8 @@ async function loadAnalysis() {
+   }
+ }
+ function filterAnalysis(updateText=true) {
+-  const q=value('scanQuery').replace(/^TIC[_ ]*/i,'');
+-  const old=value('analysisGroup'), s=$('analysisGroup');
++  const q=fieldValue('scanQuery').replace(/^TIC[_ ]*/i,'');
++  const old=fieldValue('analysisGroup'), s=$('analysisGroup');
+   const groups=analysisRows.filter(g=>g.tic.includes(q));
+   s.replaceChildren();
+   for(const x of groups) option(s,x.id,x.tic+' / '+x.cadence);
+@@ -517,19 +526,19 @@ function filterAnalysis(updateText=true) {
+   showAnalysis();
+ }
+ function showAnalysis() {
+-  const x=analysisRows.find(g=>g.id===value('analysisGroup'));
++  const x=analysisRows.find(g=>g.id===fieldValue('analysisGroup'));
+   const bar=$('analysisFileActions');
+   bar.replaceChildren();
+   $('analysisPlot').hidden=true;
+   if(!x) {analysisImageGeneration++;return;}
+   const select=x.files.find(k=>k.endsWith('_plot'));
+   for(const key of x.files) {
+-    const selectFile={source:value('analysisOutputSource'),group:x.id,file:key};
++    const selectFile={source:fieldValue('analysisOutputSource'),group:x.id,file:key};
+     const url=endpoint('/api/analysis-file',selectFile);
+     bar.append(button(analysisNames[key]||key,guard(()=>key.endsWith('_plot')?
+       setAnalysisImage(url):key==='nyquist'?showNyquist(url):download(url,key+'.csv'))));
+   }
+-  if(select) setAnalysisImage(endpoint('/api/analysis-file',{source:value('analysisOutputSource'),group:x.id,file:select})).catch(error);
++  if(select) setAnalysisImage(endpoint('/api/analysis-file',{source:fieldValue('analysisOutputSource'),group:x.id,file:select})).catch(error);
+ }
+ async function showNyquist(url) {
+   const r=await (await request(url)).json();
+@@ -555,7 +564,7 @@ async function setAnalysisImage(url) {
+ 
+ async function loadGallery(explicit=true) {
+   const gen=++galleryGeneration;
+-  const dir=value('resultDir');
++  const dir=fieldValue('resultDir');
+   if(!dir) { if(explicit) throw new Error('Vyber složku s orbitami.'); return; }
+   $('galleryPanel').hidden=false;
+   $('galleryHint').textContent='Načítám přehled fitů…';
+@@ -583,8 +592,8 @@ async function loadGallery(explicit=true) {
+ function filterGallery(keep=true) {
+   if(!currentGallery) return;
+   const old=keep?galleryRows[orbitIndex]?.id:'';
+-  const query=value('orbitQuery').replace(/^TIC[_ ]*/i,'');
+-  const scope=value('orbitScope'), cad=value('orbitCadence');
++  const query=fieldValue('orbitQuery').replace(/^TIC[_ ]*/i,'');
++  const scope=fieldValue('orbitScope'), cad=fieldValue('orbitCadence');
+   galleryRows=currentGallery.items.filter(r=>(!query||r.tic.includes(query))&&(!cad||r.cadence===cad)
+     &&(scope==='all'||scope==='current'&&r.current||scope==='problems'&&r.kind!=='fit'));
+   orbitIndex=Math.max(0,galleryRows.findIndex(r=>r.id===old));
+@@ -692,7 +701,7 @@ for(const [key,label] of Object.entries(fieldNames)) {
+ }
+ $('newProject').onclick=()=>{settingsId='';fillProjectForm({});};
+ $('fillPaths').onclick=()=>{
+-  const base=normPath(value('s-data'));
++  const base=normPath(fieldValue('s-data'));
+   if(!base) {smallError('settingsError','Nejdřív vyber složku dat.');return;}
+   const pm=pathJoin(base,'analyza_usporna');
+   $('s-analysis').value=$('s-pm').value=pm;
+@@ -700,7 +709,7 @@ $('fillPaths').onclick=()=>{
+   $('s-orbits').value=pathJoin(pm,'orbitalni_fity_spolecne');
+ };
+ $('saveProject').onclick=saveProject;
+-$('project').onchange=guard(()=>switchProject(value('project')));
++$('project').onchange=guard(()=>switchProject(fieldValue('project')));
+ $('typeSingle').onclick=()=>setMode('single');
+ $('typeTxt').onclick=()=>setMode('txt');
+ for(const k of ['singleTic','txtText']) $(k).oninput=()=>{targetDirty=true;updateScope();};
+@@ -715,8 +724,8 @@ $('txtFile').onchange=guard(async ()=>{
+   targetDirty=true;updateScope();
+   await saveTargets('txt');
+ });
+-$('pickerGo').onclick=guard(()=>browse(value('pickerPath')));
+-$('pickerPath').onkeydown=guard(e=>{if(e.key==='Enter')return browse(value('pickerPath'));});
++$('pickerGo').onclick=guard(()=>browse(fieldValue('pickerPath')));
++$('pickerPath').onkeydown=guard(e=>{if(e.key==='Enter')return browse(fieldValue('pickerPath'));});
+ $('pickerUp').onclick=guard(()=>picker?.location&&browse(picker.location.parent));
+ $('pickerHome').onclick=guard(()=>picker?.location&&browse(picker.location.home));
+ $('pickerAccept').onclick=()=>picker?.location&&acceptPick(picker.location.path);
+@@ -724,7 +733,7 @@ $('tableQuery').oninput=()=>{clearTimeout(window.tessTableDelay);window.tessTabl
+ $('tableDownload').onclick=guard(()=>download(endpoint('/api/table-file',{key:tableKey,...currentTableOptions}),tableFilename(tableKey)));
+ $('activityToggle').onclick=()=>showActivity($('activity').hidden);
+ $('hideActivity').onclick=()=>showActivity(false);
+-$('jobSelect').onchange=()=>{jobId=value('jobSelect');poll();};
++$('jobSelect').onchange=()=>{jobId=fieldValue('jobSelect');poll();};
+ $('stopJob').onclick=guard(()=>stopJob(jobId));
+ $('reviewStop').onclick=guard(()=>stopJob(jobs.find(j=>j.role==='review'&&j.project===pid&&isActive(j))?.id));
+ $('reviewSource').onchange=()=>refreshReviewFields(true);
+@@ -735,7 +744,7 @@ $('loadGallery').onclick=guard(()=>loadGallery());
+ $('resultDir').onchange=()=>{currentGallery=null;$('galleryPanel').hidden=true;};
+ for(const k of ['orbitCadence','orbitScope']) $(k).onchange=()=>filterGallery();
+ $('orbitQuery').oninput=()=>filterGallery();
+-$('orbitSelect').onchange=()=>{orbitIndex=Number(value('orbitSelect'));showOrbit().catch(error);};
++$('orbitSelect').onchange=()=>{orbitIndex=Number(fieldValue('orbitSelect'));showOrbit().catch(error);};
+ $('orbitPrev').onclick=()=>moveOrbit(-1);$('orbitNext').onclick=()=>moveOrbit(1);
+ $('openAnalysisOutputs').onclick=$('analysisOutputSource').onchange=$('reloadAnalysisOutputs').onclick=guard(loadAnalysis);
+ $('scanQuery').oninput=()=>filterAnalysis();
+@@ -746,9 +755,9 @@ window.addEventListener('keydown',e=>{
+ });
+ 
+ function refreshSegmentation() {
+-  const points=value('segmentBy')==='points';
++  const points=fieldValue('segmentBy')==='points';
+   $('segDays').hidden=points;$('segPoints').hidden=!points;
+-  const n=Number(value('pointsTarget'));
++  const n=Number(fieldValue('pointsTarget'));
+   if(points && n>0) {
+     const parts=Object.entries(cadenceSeconds).map(([name,sec])=>{
+       const days=n*sec/86400;
+@@ -758,16 +767,16 @@ function refreshSegmentation() {
+   }
+ }
+ function refreshMission() {
+-  const kepler=value('mission')!=='tess';
++  const kepler=fieldValue('mission')!=='tess';
+   $('keplerCadence').disabled=!kepler;
+-  $('downloadCadence').disabled=value('mission')==='kepler';
++  $('downloadCadence').disabled=fieldValue('mission')==='kepler';
+   updateOption('downloadFormat','legacy',!kepler);
+   if(kepler) $('downloadFormat').value='compact';
+ }
+ async function createQuickProject() {
+   smallError('welcomeError',null);
+   try {
+-    const r=await api('/api/projects/quick',{name:value('welcomeName'),folder:value('welcomeFolder')});
++    const r=await api('/api/projects/quick',{name:fieldValue('welcomeName'),folder:fieldValue('welcomeFolder')});
+     projects=r.projects;$('welcome').close();
+     if(!pid) setInterval(poll,1600);
+     await switchProject(r.id);
+@@ -783,12 +792,12 @@ async function quitStudio() {
+   }
+   quitting=true;
+   document.body.replaceChildren(el('p','TauFit byl ukončen. Okno můžeš zavřít. Znovu ho spustíš z nabídky Start nebo zástupcem.','notice'));
+-  setTimeout(()=>window.close(),600);  // samostatné okno aplikace se zavře samo
++  setTimeout(()=>nativeApi()?.quit ? nativeApi().quit() : window.close(),600);  // okno aplikace se zavře samo
+ }
+ let quitting=false;
+ // Zavření okna ukončí TauFit; běžící výpočet by se zastavil (stav se uloží), proto se zeptáme.
+ window.addEventListener('beforeunload',e=>{
+-  if(quitting || !jobs.some(j=>isActive(j) && j.role!=='review')) return;
++  if(quitting || nativeApi() || !jobs.some(j=>isActive(j) && j.role!=='review')) return;
+   e.preventDefault(); e.returnValue='';
+ });
+ $('segmentBy').onchange=refreshSegmentation;
+diff --git a/web/taufit.png b/web/taufit.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..f9d52e1eebaa497ae30444745b49ce7a601aa9e6
+GIT binary patch
+literal 2997
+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
+K>QHllnDTG2K5|3=
+
+literal 0
+HcmV?d00001
+
+-- 
+2.43.0
+
+
+From 2a0e42e97ccd77eaa04c5a72367f71f613636457 Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 15:05:27 +0000
+Subject: [PATCH 3/3] =?UTF-8?q?Skr=C3=BDt=20nepodstatn=C3=A1=20varov=C3=A1?=
+ =?UTF-8?q?n=C3=AD=20(oktopus,=20boto3)=20ve=20v=C3=BDpisu=20stahov=C3=A1n?=
+ =?UTF-8?q?=C3=AD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ engines/run_engine.py | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/engines/run_engine.py b/engines/run_engine.py
+index 2caf690..894e5ea 100644
+--- a/engines/run_engine.py
++++ b/engines/run_engine.py
+@@ -45,6 +45,18 @@ def patient_replace():
+     os.replace = replace
+ 
+ 
++def quiet_irrelevant_warnings():
++    """Skryje opakovaná varování, která se výpočtů netýkají (výpis zůstane čitelný).
++
++    - Lightkurve: chybí volitelný modul oktopus pro modelování PRF (nepoužíváme).
++    - astroquery: stahování z cloudu AWS by potřebovalo boto3; data jdou přímo z MAST.
++    Varování o kvalitě dat (quality mask) zůstávají, nesou užitečnou informaci.
++    """
++    import warnings
++    warnings.filterwarnings("ignore", message=r".*tpfmodel submodule is not available.*")
++    warnings.filterwarnings("ignore", message=r".*install the `boto3` and `botocore` packages.*")
++
++
+ def main():
+     # Výpočty vždy v UTF-8 režimu (české texty v souborech i výpisech). Česká
+     # Windows mají cp1250, GitHub Windows cp1252; bez -X utf8 by skript spadl
+@@ -62,6 +74,7 @@ def main():
+     if script.parent != HERE or script.suffix != ".py" or not script.is_file():
+         sys.exit(f"Neznámý výpočetní skript: {sys.argv[1]}")
+     patient_replace()
++    quiet_irrelevant_warnings()
+     if str(HERE) not in sys.path:
+         sys.path.insert(0, str(HERE))
+     stop = os.environ.get("TAUFIT_STOP_FILE")
+-- 
+2.43.0
+

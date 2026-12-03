@@ -1,0 +1,281 @@
+From 062403d5d169a038ea5a9405035b0c5ae25895dd Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:25:56 +0000
+Subject: [PATCH] =?UTF-8?q?Windows:=20jedno=20okno=20p=C5=99i=20opakovan?=
+ =?UTF-8?q?=C3=A9m=20spu=C5=A1t=C4=9Bn=C3=AD,=20rychlej=C5=A1=C3=AD=20star?=
+ =?UTF-8?q?t,=20z=C3=A1znam=20taufit.log,=20srozumiteln=C3=A1=20zpr=C3=A1v?=
+ =?UTF-8?q?a=20p=C5=99i=20ztr=C3=A1t=C4=9B=20spojen=C3=AD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ engines/okno.py             | 41 +++++++++++++++---
+ packaging/linux/AppRun      |  2 +
+ packaging/windows/build.ps1 |  5 ++-
+ taufit.py                   | 84 ++++++++++++++++++++++++++++++++-----
+ web/studio.js               |  7 +++-
+ 5 files changed, 121 insertions(+), 18 deletions(-)
+
+diff --git a/engines/okno.py b/engines/okno.py
+index ab9f847..0b0ee34 100644
+--- a/engines/okno.py
++++ b/engines/okno.py
+@@ -92,6 +92,29 @@ def _user_agent():
+     return f"{base} {USER_AGENT_MARK}"
+ 
+ 
++CURRENT = {"window": None}
++
++
++def focus():
++    """Přenese otevřené okno TauFitu do popředí (při opakovaném spuštění z ikony)."""
++    window = CURRENT["window"]
++    if window is None:
++        return False
++    import time
++    for action in ("restore", "show"):
++        try:
++            getattr(window, action)()
++        except Exception:
++            pass
++    try:  # krátké „vždy navrchu“ spolehlivě přenese okno dopředu ve Windows i Linuxu
++        window.on_top = True
++        time.sleep(.3)
++        window.on_top = False
++    except Exception:
++        pass
++    return True
++
++
+ class Api:
+     """Funkce, které stránka volá přes window.pywebview.api."""
+ 
+@@ -130,13 +153,17 @@ def run(address, stopped, busy, storage):
+     window = webview.create_window(TITLE, address, js_api=api, width=1440, height=920,
+                                    min_size=(960, 620), text_select=True, background_color="#f0f4f3")
+     api.window = window
++    CURRENT["window"] = window
+ 
+     def closing():
+-        if busy():
+-            return window.create_confirmation_dialog(
+-                "Ukončit TauFit?",
+-                "Běží výpočet. Zavřením okna se korektně zastaví a rozpracovaný stav zůstane uložený, "
+-                "takže ho později můžeš dokončit. Opravdu ukončit?")
++        try:
++            if busy():
++                return bool(window.create_confirmation_dialog(
++                    "Ukončit TauFit?",
++                    "Běží výpočet. Zavřením okna se korektně zastaví a rozpracovaný stav zůstane uložený, "
++                    "takže ho později můžeš dokončit. Opravdu ukončit?"))
++        except Exception as exc:   # dialog nesmí zablokovat zavření okna
++            print(f"Potvrzení zavření selhalo: {exc}", flush=True)
+         return True
+ 
+     window.events.closing += closing
+@@ -177,6 +204,10 @@ def run(address, stopped, busy, storage):
+                       user_agent=_user_agent(),
+                       icon=str(icon) if icon.is_file() else None)
+     except Exception as exc:  # WebView2/Qt se nepodařilo spustit
++        import traceback
+         print(f"Vlastní okno nelze otevřít ({exc}); použiji náhradní způsob.", flush=True)
++        traceback.print_exc()
++        CURRENT["window"] = None
+         return False
++    CURRENT["window"] = None
+     return True
+diff --git a/packaging/linux/AppRun b/packaging/linux/AppRun
+index de22df5..ae4675c 100755
+--- a/packaging/linux/AppRun
++++ b/packaging/linux/AppRun
+@@ -20,4 +20,6 @@ fi
+ # Přibalené knihovny pro okno (Qt/X11); TauFit je nepředává externím programům.
+ export TAUFIT_BUNDLED_LIBS="$HERE/usr/lib"
+ export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
++# Spuštěno bez terminálu (ikona, dvojklik): výpis do ~/.config/taufit/taufit.log
++[ -t 1 ] || export TAUFIT_LOG=1
+ exec "$HERE/usr/python/bin/python3" -X utf8 "$HERE/usr/app/taufit.py" "$@"
+diff --git a/packaging/windows/build.ps1 b/packaging/windows/build.ps1
+index 206f4f9..739f178 100644
+--- a/packaging/windows/build.ps1
++++ b/packaging/windows/build.ps1
+@@ -55,7 +55,10 @@ Copy-Item (Join-Path $Root "engines") $App -Recurse
+ Copy-Item (Join-Path $Root "web") $App -Recurse
+ Copy-Item (Join-Path $PSScriptRoot "taufit.ico") $App
+ Copy-Item (Join-Path $PSScriptRoot "TauFit.cmd") $App     # launcher for the portable zip
+-Get-ChildItem $App -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
++Get-ChildItem (Join-Path $App "engines"), (Join-Path $App "web") -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
++# Předkompilovat vše předem: první spuštění pak nečeká na překlad tisíců souborů
++# (a antivirus je kontroluje jen jednou při instalaci).
++& (Join-Path $Py "python.exe") -m compileall -q -j 0 $App | Out-Null
+ 
+ # 5) Smoke test of the bundle itself: imports, synthetic orbit fit, server start + quit.
+ $exe = Join-Path $Py "python.exe"
+diff --git a/taufit.py b/taufit.py
+index 982dc97..e9bdcbe 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -1114,6 +1114,8 @@ class StudioServer(ThreadingHTTPServer):
+         super().__init__(("127.0.0.1", port), Handler)
+         self.origin = f"http://127.0.0.1:{self.server_port}"
+         self.token = secrets.token_urlsafe(34)
++        self.focus_key = secrets.token_urlsafe(24)   # jen pro „přenes okno do popředí“ z druhého spuštění
++        self.focus = None
+         self.projects, self.jobs = projects, jobs
+         self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
+ 
+@@ -1172,6 +1174,11 @@ class Handler(BaseHTTPRequestHandler):
+             mime = {"/studio.js": "application/javascript; charset=utf-8", "/studio.css": "text/css; charset=utf-8",
+                     "/favicon.svg": "image/svg+xml"}[route]
+             return self.send(200, (WEB / route[1:]).read_bytes(), mime)
++        if method == "POST" and route == "/api/focus":
++            if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
++                raise Problem("Neplatný požadavek.", 403)
++            done = bool(server.focus and server.focus())
++            return self.obj({"focused": done})
+         if not secrets.compare_digest(self.headers.get("X-Tess-Session", ""), server.token):
+             raise Problem("Neplatná relace. Obnov stránku.", 403)
+         if method == "POST":
+@@ -1319,14 +1326,36 @@ def studio_lock(state):
+         context.__exit__(None, None, None)
+ 
+ 
++def running_info(state, wait=0.):
++    """Údaje o už běžící instanci. Když se teprve spouští, chvíli počká na server.json."""
++    deadline = time.monotonic() + wait
++    while True:
++        try:
++            info = json.loads((state / "server.json").read_text(encoding="utf-8"))
++            if re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d{0,4}/", str(info.get("address", ""))):
++                return info
++        except (OSError, ValueError, AttributeError):
++            pass
++        if time.monotonic() >= deadline:
++            return None
++        time.sleep(.5)
++
++
+ def running_address(state):
+-    """Adresa už běžící instance (pro opakované spuštění z nabídky Start)."""
++    info = running_info(state)
++    return info["address"] if info else None
++
++
++def focus_running(info):
++    """Požádá běžící instanci, aby své okno přenesla do popředí."""
++    from urllib.request import Request, urlopen
+     try:
+-        info = json.loads((state / "server.json").read_text(encoding="utf-8"))
+-        address = info.get("address", "")
+-        return address if re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d{0,4}/", address) else None
+-    except (OSError, ValueError, AttributeError):
+-        return None
++        request = Request(info["address"] + "api/focus", data=b"{}", method="POST",
++                          headers={"X-TauFit-Focus": info.get("focus_key", ""), "Content-Type": "application/json"})
++        with urlopen(request, timeout=10) as response:
++            return bool(json.loads(response.read()).get("focused"))
++    except Exception:
++        return False
+ 
+ 
+ def open_ui(address, state, server, prefer_tab=False):
+@@ -1359,10 +1388,6 @@ def serve(a, state):
+         server = StudioServer(0, projects, jobs)
+     with server:
+         address = server.origin + "/"
+-        try:
+-            atomic_json(state / "server.json", {"address": address, "pid": os.getpid()})
+-        except OSError:
+-            pass
+         print(f"TauFit: {address}\nTerminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.", flush=True)
+ 
+         def shutdown_signal(*_):
+@@ -1379,6 +1404,13 @@ def serve(a, state):
+                 stopped.set()
+ 
+         native = not a.no_open and not a.browser and okno.available()
++        if native:
++            server.focus = okno.focus
++        try:
++            atomic_json(state / "server.json", {"address": address, "pid": os.getpid(), "native": native,
++                                                "focus_key": server.focus_key})
++        except OSError:
++            pass
+         try:
+             if native:
+                 # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
+@@ -1416,6 +1448,24 @@ def utf8_console():
+             pass
+ 
+ 
++def log_to_file(state):
++    """Bez konzole (ikona ve Windows, dvojklik na Linuxu) jde výpis do state/taufit.log."""
++    import faulthandler
++    import platform
++    path = state / "taufit.log"
++    try:
++        if path.is_file() and path.stat().st_size > 2_000_000:
++            os.replace(path, path.with_suffix(".log.1"))
++        stream = path.open("a", encoding="utf-8", errors="replace", buffering=1)
++    except OSError:
++        return None
++    sys.stdout = sys.stderr = stream
++    faulthandler.enable(stream)
++    print(f"\n===== TauFit {time.strftime('%Y-%m-%d %H:%M:%S')} | pid {os.getpid()} | "
++          f"{platform.platform()} | Python {platform.python_version()} | {sys.executable}", flush=True)
++    return path
++
++
+ def cli():
+     utf8_console()
+     p = argparse.ArgumentParser(description=__doc__)
+@@ -1433,6 +1483,12 @@ def cli():
+         p.error("Port musí být 0 až 65535.")
+     state = a.state_dir or portable.config_dir()
+     state = state.expanduser().resolve()
++    if sys.stdout is None or os.environ.get("TAUFIT_LOG"):
++        try:
++            state.mkdir(mode=0o700, parents=True, exist_ok=True)
++        except OSError:
++            pass
++        log_to_file(state)
+     if a.state_dir is None:
+         try:
+             moved = portable.migrate_config(state)
+@@ -1445,7 +1501,13 @@ def cli():
+         with studio_lock(state):
+             serve(a, state)
+     except AlreadyRunning:
+-        address = running_address(state)
++        # TauFit už běží nebo se právě spouští (typicky opakované kliknutí na ikonu).
++        info = running_info(state, wait=0 if a.no_open else 120)
++        if info and info.get("native") and not a.no_open:
++            focus_running(info)
++            print("TauFit už běží; jeho okno je v popředí.", flush=True)
++            return
++        address = info["address"] if info else None
+         if address and not a.no_open:
+             # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
+             if a.browser or portable.open_app_window(address, state) is None:
+diff --git a/web/studio.js b/web/studio.js
+index e854579..5dd5f8b 100644
+--- a/web/studio.js
++++ b/web/studio.js
+@@ -79,7 +79,12 @@ async function request(path, body) {
+     opt.headers['Content-Type']='application/json';
+     opt.body=JSON.stringify(body);
+   }
+-  const resp=await fetch(path,opt);
++  let resp;
++  try { resp=await fetch(path,opt); }
++  catch(e) {
++    // Program za oknem neběží (byl ukončen nebo spadl): srozumitelná zpráva místo „Failed to fetch“.
++    throw new Error('Spojení s TauFitem se přerušilo – program pravděpodobně už neběží. Zavři toto okno a spusť TauFit znovu z ikony. Rozpracované výpočty zůstaly uložené.');
++  }
+   if(!resp.ok) {
+     let details;
+     try { details=(await resp.json()).error; } catch (_) {}
+-- 
+2.43.0
+

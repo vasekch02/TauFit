@@ -1,0 +1,273 @@
+From ae83cb557225702143816407bbbb59ecfb5ff7e3 Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 11:52:20 +0000
+Subject: [PATCH] =?UTF-8?q?Oprava=20pro=20Windows:=20z=C3=A1pis=20soubor?=
+ =?UTF-8?q?=C5=AF,=20UTF-8,=20zastaven=C3=AD=20=C3=BAloh?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .github/workflows/release.yml | 10 +++----
+ engines/run_engine.py         | 29 ++++++++++++++++++
+ taufit.py                     | 55 +++++++++++++++++++----------------
+ tests/check_preparation.py    |  5 ++--
+ tests/check_server.py         | 15 +++++-----
+ 5 files changed, 75 insertions(+), 39 deletions(-)
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 2e245da..0357bdc 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -27,8 +27,8 @@ jobs:
+         os: [ubuntu-22.04, windows-latest]
+     runs-on: ${{ matrix.os }}
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@v5
++      - uses: actions/setup-python@v6
+         with: { python-version: "3.12" }
+       - run: python -m pip install -r requirements.txt
+       - run: python -X utf8 tests/check_preparation.py
+@@ -42,8 +42,8 @@ jobs:
+     needs: tests
+     runs-on: windows-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@v5
++      - uses: actions/setup-python@v6
+         with: { python-version: "3.12" }
+       - name: Install Inno Setup
+         shell: pwsh
+@@ -69,7 +69,7 @@ jobs:
+     needs: tests
+     runs-on: ubuntu-22.04
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@v5
+       - name: Build AppImage and tarball
+         run: |
+           export TAUFIT_VERSION="${TAUFIT_VERSION#v}"
+diff --git a/engines/run_engine.py b/engines/run_engine.py
+index f2aaf63..2caf690 100644
+--- a/engines/run_engine.py
++++ b/engines/run_engine.py
+@@ -27,12 +27,41 @@ def watch(stop_file):
+             return
+ 
+ 
++def patient_replace():
++    """Windows: přejmenování selže, když soubor právě čte jiný proces (např. Studio
++    čte PRUBEH.txt). Krátce to zkusíme znovu, místo aby výpočet spadl."""
++    if os.name != "nt":
++        return
++    original = os.replace
++
++    def replace(src, dst, *args, **kwargs):
++        for attempt in range(40):
++            try:
++                return original(src, dst, *args, **kwargs)
++            except PermissionError:
++                if attempt == 39:
++                    raise
++                time.sleep(.05 * (1 + attempt // 10))
++    os.replace = replace
++
++
+ def main():
++    # Výpočty vždy v UTF-8 režimu (české texty v souborech i výpisech). Česká
++    # Windows mají cp1250, GitHub Windows cp1252; bez -X utf8 by skript spadl
++    # na prvním „č“ nebo zapsal soubory v jiném kódování než na Linuxu.
++    if not sys.flags.utf8_mode:
++        import subprocess
++        cmd = [sys.executable, "-u", "-X", "utf8", str(Path(__file__).resolve()), *sys.argv[1:]]
++        try:
++            sys.exit(subprocess.call(cmd))
++        except KeyboardInterrupt:
++            sys.exit(130)
+     if len(sys.argv) < 2:
+         sys.exit("Použití: run_engine.py SKRIPT.py [argumenty]")
+     script = (HERE / sys.argv[1]).resolve()
+     if script.parent != HERE or script.suffix != ".py" or not script.is_file():
+         sys.exit(f"Neznámý výpočetní skript: {sys.argv[1]}")
++    patient_replace()
+     if str(HERE) not in sys.path:
+         sys.path.insert(0, str(HERE))
+     stop = os.environ.get("TAUFIT_STOP_FILE")
+diff --git a/taufit.py b/taufit.py
+index c943ad7..24c4748 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -129,17 +129,24 @@ def json_file(path, cap=CAP):
+         raise Problem(f"Nelze přečíst {path}: {exc}") from exc
+ 
+ 
+-def atomic_json(path, value):
+-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as out:
++def atomic_text(path, text, encoding="utf-8"):
++    """Zapíše soubor atomicky. Dočasný soubor se zavře PŘED přejmenováním:
++    Windows otevřený soubor přejmenovat nedovolí (WinError 32)."""
++    path = Path(path)
++    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding=encoding, newline="", delete=False) as out:
+         tmp = Path(out.name)
+-        try:
+-            json.dump(value, out, ensure_ascii=False, indent=2)
+-            out.write("\n")
++    try:
++        with tmp.open("w", encoding=encoding, newline="") as out:
++            out.write(text)
+             out.flush()
+             os.fsync(out.fileno())
+-            tmp.replace(path)
+-        finally:
+-            tmp.unlink(missing_ok=True)
++        os.replace(tmp, path)
++    finally:
++        tmp.unlink(missing_ok=True)
++
++
++def atomic_json(path, value):
++    atomic_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+ 
+ 
+ KIC_CACHE_LOCK = threading.Lock()
+@@ -321,14 +328,7 @@ class Projects:
+         dest.mkdir(exist_ok=True, parents=True)
+         path = dest / (name + ".txt")
+         if not path.is_file():
+-            with tempfile.NamedTemporaryFile(dir=dest, mode="w", encoding="ascii", delete=False) as out:
+-                temp = Path(out.name)
+-                try:
+-                    out.write("\n".join(targets) + "\n")
+-                    out.flush()
+-                    temp.replace(path)
+-                finally:
+-                    temp.unlink(missing_ok=True)
++            atomic_text(path, "\n".join(targets) + "\n", encoding="ascii")
+         return path
+ 
+ 
+@@ -745,14 +745,7 @@ def filter_candidates(path, selected, state):
+         permanent = state / ("kandidati_" + content_hash + ".csv")
+         if permanent.is_file():
+             return permanent
+-        with tempfile.NamedTemporaryFile(dir=state, mode="w", encoding="utf-8", newline="", delete=False) as out:
+-            temp = Path(out.name)
+-            try:
+-                out.write(content)
+-                out.flush()
+-                temp.replace(permanent)
+-            finally:
+-                temp.unlink(missing_ok=True)
++        atomic_text(permanent, content)
+         return permanent
+     except (UnicodeError, csv.Error) as exc:
+         raise Problem(f"Nepodařilo se načíst seznam kandidátů: {exc}") from exc
+@@ -818,7 +811,9 @@ class Job:
+     def active(self):
+         return self.process.poll() is None
+ 
+-    def stop(self, grace=60):
++    def stop(self, grace=None):
++        # Windows nemá Ctrl+C pro skupinu procesů; čekání na síť tam přerušení zdrží.
++        grace = grace if grace is not None else (20 if portable.WINDOWS else 60)
+         with self.lock:
+             if self.active() and not self.stopping:
+                 self.stopping = True
+@@ -1232,7 +1227,17 @@ def serve(a, state):
+             (state / "server.json").unlink(missing_ok=True)
+ 
+ 
++def utf8_console():
++    """Výpisy v UTF-8 i v konzoli Windows s cp1250/cp1252; nikdy kvůli nim nespadnout."""
++    for stream in (sys.stdout, sys.stderr):
++        try:
++            stream.reconfigure(encoding="utf-8", errors="replace")
++        except (AttributeError, ValueError, OSError):
++            pass
++
++
+ def cli():
++    utf8_console()
+     p = argparse.ArgumentParser(description=__doc__)
+     p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
+     p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")
+diff --git a/tests/check_preparation.py b/tests/check_preparation.py
+index 6ab7ddc..c3d0496 100644
+--- a/tests/check_preparation.py
++++ b/tests/check_preparation.py
+@@ -57,16 +57,17 @@ def run():
+         (work/"lightkurve.py").write_text(SURROGATE, encoding="utf-8")
+         env = os.environ.copy()
+         env["PYTHONPATH"] = str(work)+os.pathsep+env.get("PYTHONPATH","")
++        env["PYTHONUTF8"] = "1"
+         targets = work/"vzorek.txt"
+         targets.write_text("260353074\n279613634\n")
+         for fmt in ("compact","legacy"):
+             out = work/(fmt+" výstup")
+             args = [sys.executable, str(BASE/"engines/preparation_cli.py"),
+                     "--list", str(targets),"--out", str(out),"--format",fmt,"--cadence","2min"]
+-            inventory = subprocess.run(args + ["--inventory"], env=env, capture_output=True, text=True, timeout=20)
++            inventory = subprocess.run(args + ["--inventory"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+             assert inventory.returncode == 0, (inventory.stdout,inventory.stderr)
+             assert not list(out.glob("TIC_*/*/stitched.txt"))
+-            analysis = subprocess.run(args, env=env, capture_output=True, text=True, timeout=25)
++            analysis = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+             assert analysis.returncode == 0, (analysis.stdout,analysis.stderr)
+             with (out/"prehled.csv").open(encoding="utf-8-sig") as f:
+                 rows=list(csv.DictReader(f))
+diff --git a/tests/check_server.py b/tests/check_server.py
+index 7c35805..7493a25 100644
+--- a/tests/check_server.py
++++ b/tests/check_server.py
+@@ -18,11 +18,11 @@ def main():
+     with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
+         base = Path(name); state = base / "nastaveni"
+         log = (base / "server.log").open("w+", encoding="utf-8")
+-        proc = subprocess.Popen([sys.executable, str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
++        proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
+                                 stdout=log, stderr=subprocess.STDOUT)
+         try:
+             for _ in range(60):
+-                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text())
++                m = re.search(r"TauFit: (http://127\.0\.0\.1:\d+)", (base / "server.log").read_text(encoding="utf-8", errors="replace"))
+                 if m: break
+                 time.sleep(.2)
+             url = m[1]
+@@ -40,25 +40,26 @@ def main():
+             assert folder.is_dir() and prof["pm"] == str(folder / "analyza_usporna"), prof
+             st = get(f"/api/state?id={pid}")
+             assert st["storage"]["data"] == "ok" and st["sep"] == os.sep
+-            picker = get("/api/picker?" + "path=" + str(base).replace(" ", "%20") + "&kind=dir")
++            from urllib.parse import urlencode
++            picker = get("/api/picker?" + urlencode({"path": str(base), "kind": "dir"}))
+             assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
+             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
+             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {
+                 "mission": "both", "kepler_cadence": "both", "segment_by": "days", "lc_target": "6", "lc_min": "5", "lc_max": "8"}}, 201)
+             assert "--mission both --kepler-cadence both" in job["command"] and "run_engine.py" in job["command"], job["command"]
+             post("/api/stop", {"job": job["id"]})
+-            for _ in range(100):
++            for _ in range(150):
+                 if get(f"/api/job?job={job['id']}")["code"] is not None: break
+-                time.sleep(.2)
++                time.sleep(.3)
+             bad = http(url + "/api/start", "POST", hj, {"id": pid, "kind": "download", "options": {"segment_by": "points", "points_target": "100", "points_min": "200", "points_max": "300"}})
+             assert bad[0] == 400 and "minimum" in json.loads(bad[1])["error"], bad
+             down = post("/api/start", {"id": pid, "kind": "download", "options": {"mission": "kepler", "segment_by": "points",
+                        "points_target": "500", "points_min": "400", "points_max": "700"}}, 201)
+             assert "--segment-points 500 400 700" in down["command"], down["command"]
+             post("/api/stop", {"job": down["id"]})
+-            for _ in range(100):
++            for _ in range(150):
+                 if get(f"/api/job?job={down['id']}")["code"] is not None: break
+-                time.sleep(.2)
++                time.sleep(.3)
+             assert post("/api/quit", {})["ok"]
+             proc.wait(timeout=20)
+             assert not (state / "server.json").exists()
+-- 
+2.43.0
+

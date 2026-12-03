@@ -278,10 +278,17 @@ def plot_group(path, tic, cadence, modes_rows, labels, freqs):
 
 
 def groups(root):
-    for pm in sorted(root.glob("TIC_*/*/pm.csv")):
-        ref = pm.with_name("reference.json")
-        if ref.is_file():
-            yield pm.parent.parent.name, pm.parent.name, pm, ref
+    """Výsledky PM: ROOT/TIC_…/kadence/pm.csv, nebo (starší běhy s výsledky u dat)
+    ROOT/TIC_…/tess_ls_results/kadence/pm.csv."""
+    seen = set()
+    for pattern in ("TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
+        for pm in sorted(root.glob(pattern)):
+            ref = pm.with_name("reference.json")
+            star = next(part for part in pm.relative_to(root).parts if part.startswith("TIC_"))
+            key = (star, pm.parent.name)
+            if ref.is_file() and key not in seen:
+                seen.add(key)
+                yield star, pm.parent.name, pm, ref
 
 
 def main(argv=None):
@@ -320,8 +327,12 @@ def main(argv=None):
                                                seg=r.get("segment")))
         metrics = {m: mode_metrics(rows, freqs.get(m, float(rows[0].get("f", 0) or 0))) for m, rows in by_mode.items()}
         curve = None
-        if ls is not None and data is not None:
-            stitched = Path(data) / tic / cadence / "stitched.txt"
+        if ls is not None and data is None and pm_path.parent.parent.name == "tess_ls_results":
+            data_dir = pm_path.parent.parent.parent.parent   # výsledky ležely přímo u stažených dat
+        else:
+            data_dir = data
+        if ls is not None and data_dir is not None:
+            stitched = Path(data_dir) / tic / cadence / "stitched.txt"
             try:
                 cad_s = ls.cadence_from_name(cadence)
                 curve = ls.read_curve(stitched, cad_s) if stitched.is_file() else None

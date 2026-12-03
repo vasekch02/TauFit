@@ -1132,6 +1132,9 @@ class StudioServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(34)
         self.focus_key = secrets.token_urlsafe(24)   # jen pro „přenes okno do popředí“ z druhého spuštění
         self.focus = None
+        self.window_state = lambda: "none"
+        self.ui_seen = False
+        self.fallback_window = None
         self.projects, self.jobs = projects, jobs
         self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
 
@@ -1190,6 +1193,10 @@ class Handler(BaseHTTPRequestHandler):
             mime = {"/studio.js": "application/javascript; charset=utf-8", "/studio.css": "text/css; charset=utf-8",
                     "/favicon.svg": "image/svg+xml"}[route]
             return self.send(200, (WEB / route[1:]).read_bytes(), mime)
+        if method == "GET" and route == "/api/health":
+            if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
+                raise Problem("Neplatný požadavek.", 403)
+            return self.obj({"window": server.window_state(), "ui": server.ui_seen, "pid": os.getpid()})
         if method == "POST" and route == "/api/focus":
             if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
                 raise Problem("Neplatný požadavek.", 403)
@@ -1197,6 +1204,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj({"focused": done})
         if not secrets.compare_digest(self.headers.get("X-Tess-Session", ""), server.token):
             raise Problem("Neplatná relace. Obnov stránku.", 403)
+        if not server.ui_seen:
+            server.ui_seen = True
+            print("Rozhraní načteno a komunikuje s programem.", flush=True)
         if method == "POST":
             if self.headers.get("Origin") != server.origin:
                 raise Problem("Neplatný původ požadavku.", 403)
@@ -1337,8 +1347,16 @@ def studio_lock(state):
     except BlockingIOError:
         raise AlreadyRunning() from None
     try:
+        try:
+            (state / "taufit.pid").write_text(str(os.getpid()), encoding="ascii")
+        except OSError:
+            pass
         yield
     finally:
+        try:
+            (state / "taufit.pid").unlink(missing_ok=True)
+        except OSError:
+            pass
         context.__exit__(None, None, None)
 
 
@@ -1362,6 +1380,77 @@ def running_address(state):
     return info["address"] if info else None
 
 
+def health_of(info, timeout=5):
+    """Stav běžící instance, nebo None, když neodpovídá (zaseklá nebo starší verze bez /api/health)."""
+    from urllib.request import Request, urlopen
+    try:
+        request = Request(info["address"] + "api/health", headers={"X-TauFit-Focus": info.get("focus_key", "")})
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read())
+    except Exception:
+        return None
+
+
+def lock_holder(state):
+    try:
+        return int((state / "taufit.pid").read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def second_launch(a, state):
+    """Další spuštění, když TauFit už běží. Vrací True (vyřízeno) nebo False (zaseklou instanci
+    jsme ukončili a je třeba spustit novou)."""
+    info = running_info(state, wait=0 if a.no_open else 20)
+    health = health_of(info) if info else None
+    # Pomalý první start (antivirus kontroluje soubory) není zaseknutí: neodpovídající proces
+    # ukončíme až 90 s po jeho startu (stáří souboru taufit.pid).
+    while health is None and not a.no_open:
+        try:
+            age = time.time() - (state / "taufit.pid").stat().st_mtime
+        except OSError:
+            break
+        if age >= float(os.environ.get("TAUFIT_STUCK_AFTER", "90")):
+            break
+        time.sleep(2)
+        info = running_info(state) or info
+        health = health_of(info) if info else None
+    deadline = time.monotonic() + 40
+    while health and health.get("window") in {"starting", "loading"} and time.monotonic() < deadline:
+        time.sleep(1)                       # vlastní okno se teprve načítá; jeho hlídač rozhodne
+        health = health_of(info)
+    if a.no_open and info:
+        print(f"TauFit už běží: {info['address']}", flush=True)
+        return True
+    if health is None:
+        pid = (info or {}).get("pid") or lock_holder(state)
+        if pid and pid != os.getpid() and portable.is_taufit_process(pid):
+            print(f"Běžící TauFit (pid {pid}) neodpovídá nebo je ze starší verze; ukončuji ho a spouštím znovu.",
+                  flush=True)
+            try:
+                portable.kill_process_tree(pid)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Ukončení se nepodařilo: {exc}", flush=True)
+            for _ in range(40):
+                if not portable.process_alive(pid):
+                    break
+                time.sleep(.25)
+            for name in ("server.json", "taufit.pid"):
+                (state / name).unlink(missing_ok=True)
+            return False
+        print("TauFit už běží, ale neodpovídá a nelze ho bezpečně ukončit. Ukonči ho ve Správci úloh.", flush=True)
+        return True
+    portable.allow_foreground()
+    if health.get("window") in {"loaded", "fallback"} and focus_running(info):
+        print("TauFit už běží; jeho okno je v popředí.", flush=True)
+        return True
+    # Běží s náhradním oknem (nebo vlastní okno není vidět): otevřít okno k běžící instanci.
+    if a.browser or portable.open_app_window(info["address"], state) is None:
+        portable.open_in_browser(info["address"])
+    print(f"TauFit už běží: otevírám jeho okno ({info['address']}).", flush=True)
+    return True
+
+
 def focus_running(info):
     """Požádá běžící instanci, aby své okno přenesla do popředí."""
     from urllib.request import Request, urlopen
@@ -1381,6 +1470,7 @@ def open_ui(address, state, server, prefer_tab=False):
     if window is None:
         portable.open_in_browser(address)
         return
+    server.fallback_window = window
     started = time.monotonic()
     code = window.wait()
     if time.monotonic() - started < 4:
@@ -1419,32 +1509,69 @@ def serve(a, state):
             finally:
                 stopped.set()
 
-        native = not a.no_open and not a.browser and okno.available()
+        def publish(native_window):
+            try:
+                atomic_json(state / "server.json", {"address": address, "pid": os.getpid(), "native": native_window,
+                                                    "focus_key": server.focus_key})
+            except OSError:
+                pass
+
+        # Hned zveřejnit adresu: další spuštění se může ptát na stav, i když okno teprve vzniká.
+        server.window_state = lambda: "starting"
+        publish(False)
+        threading.Thread(target=serve_loop, daemon=True).start()
+        wanted = not a.no_open and not a.browser and not a.app_window
+        native = wanted and okno.native_allowed(state) and okno.available()
+        if wanted and not native:
+            print("Vlastní okno se nepoužije (na tomto počítači dříve selhalo nebo není k dispozici); "
+                  "otevírám náhradní okno.", flush=True)
         if native:
             server.focus = okno.focus
-        try:
-            atomic_json(state / "server.json", {"address": address, "pid": os.getpid(), "native": native,
-                                                "focus_key": server.focus_key})
-        except OSError:
-            pass
+            server.window_state = lambda: okno.CURRENT["state"] if okno.CURRENT["state"] != "none" else "loading"
+        elif a.no_open:
+            server.window_state = lambda: "none"
+        else:
+            server.window_state = lambda: "fallback"
+            server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
+                                        and portable.focus_window_of_pid(server.fallback_window.pid))
+        publish(native)
         try:
             if native:
                 # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
-                thread = threading.Thread(target=serve_loop, daemon=True)
-                thread.start()
                 busy = lambda: any(j.active() and j.cmd.role != "review" for j in list(jobs.jobs))
-                if okno.run(address, stopped, busy, state / "okno-data"):
+
+                def rescue():
+                    """Vlastní okno se zaseklo: náhradní okno, a po jeho zavření úplné ukončení
+                    (hlavní vlákno zůstává v zaseklé knihovně okna)."""
+                    server.window_state = lambda: "fallback"
+                    server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
+                                                and portable.focus_window_of_pid(server.fallback_window.pid))
+                    publish(False)
+                    open_ui(address, state, server, False)
+                    stopped.wait()
+                    jobs.close()
+                    (state / "server.json").unlink(missing_ok=True)
+                    print("Ukončuji TauFit (náhradní okno zavřeno).", flush=True)
+                    os._exit(0)
+
+                if okno.run(address, stopped, busy, state / "okno-data", state_dir=state,
+                            on_timeout=lambda: threading.Thread(target=rescue, daemon=True).start()):
                     print("Okno aplikace bylo zavřeno.", flush=True)
                     if not stopped.is_set():
                         server.shutdown()
                 else:  # okno nešlo otevřít: náhradní okno v prohlížeči, server běží dál
+                    server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
+                                                and portable.focus_window_of_pid(server.fallback_window.pid))
+                    server.window_state = lambda: "fallback"
+                    publish(False)
                     threading.Thread(target=open_ui, args=(address, state, server, False), daemon=True).start()
                     while not stopped.wait(.5):
                         pass
             else:
                 if not a.no_open:
                     threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
-                serve_loop()
+                while not stopped.wait(.5):
+                    pass
         except KeyboardInterrupt:
             pass
         finally:
@@ -1487,6 +1614,8 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", type=int, default=None, help="Výchozí 8765, jinak volný port; 0 = automaticky")
     p.add_argument("--no-open", action="store_true", help="Jen vypíše místní adresu")
+    p.add_argument("--app-window", action="store_true",
+                   help="Náhradní okno přes Edge/Chrome místo vlastního okna (když vlastní okno nefunguje)")
     p.add_argument("--browser", action="store_true",
                    help="Otevřít v běžné kartě prohlížeče místo samostatného okna aplikace")
     p.add_argument("--state-dir", type=Path, help="Kam ukládat nastavení projektů")
@@ -1514,23 +1643,19 @@ def cli():
             print(f"Projekty z dřívější verze se nepodařilo převzít: {exc}", flush=True)
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with studio_lock(state):
-            serve(a, state)
-    except AlreadyRunning:
-        # TauFit už běží nebo se právě spouští (typicky opakované kliknutí na ikonu).
-        info = running_info(state, wait=0 if a.no_open else 120)
-        if info and info.get("native") and not a.no_open:
-            focus_running(info)
-            print("TauFit už běží; jeho okno je v popředí.", flush=True)
-            return
-        address = info["address"] if info else None
-        if address and not a.no_open:
-            # Druhé spuštění: nové okno ve stejném profilu, jinak karta prohlížeče.
-            if a.browser or portable.open_app_window(address, state) is None:
-                portable.open_in_browser(address)
-            print(f"TauFit už běží: {address}", flush=True)
-            return
-        p.exit(2, "Chyba: TauFit už s tímto nastavením běží. Použij jeho otevřenou kartu.\n")
+        for attempt in range(3):
+            try:
+                with studio_lock(state):
+                    serve(a, state)
+                break
+            except AlreadyRunning:
+                # Typicky opakované kliknutí na ikonu, nebo zaseklý proces ze starší verze.
+                if second_launch(a, state):
+                    return
+                time.sleep(1)
+        else:
+            p.exit(2, "Chyba: TauFit se nepodařilo spustit, protože jiný proces drží jeho zámek. "
+                      "Ukonči procesy Python/pythonw ve Správci úloh.\n")
     except (OSError, Problem) as exc:
         p.exit(2, f"Chyba: {exc}\n")
 

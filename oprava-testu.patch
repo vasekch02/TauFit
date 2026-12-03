@@ -1,0 +1,45 @@
+From 6f28899afe60d99939ccb79b784bf90542098a99 Mon Sep 17 00:00:00 2001
+From: TauFit <taufit@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:00:08 +0000
+Subject: [PATCH] =?UTF-8?q?Testy:=20porovn=C3=A1vat=20=C3=BApln=C3=A9=20ce?=
+ =?UTF-8?q?sty=20(Windows=208.3)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ tests/check_kepler.py | 2 +-
+ tests/check_server.py | 4 +++-
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/tests/check_kepler.py b/tests/check_kepler.py
+index 821301f..116ad4f 100644
+--- a/tests/check_kepler.py
++++ b/tests/check_kepler.py
+@@ -132,7 +132,7 @@ class _kept:
+ def main():
+     keep = os.environ.get("TESS_TEST_KEEP")
+     with (tempfile.TemporaryDirectory(prefix="studio_kepler_") if not keep else _kept(keep)) as name:
+-        work = Path(name)
++        work = Path(name).resolve()
+         fake = work / "fake"
+         (fake / "astroquery").mkdir(parents=True)
+         (fake / "lightkurve.py").write_text(SURROGATE_LK, encoding="utf-8")
+diff --git a/tests/check_server.py b/tests/check_server.py
+index 7493a25..960cdb7 100644
+--- a/tests/check_server.py
++++ b/tests/check_server.py
+@@ -16,7 +16,9 @@ def http(url, method="GET", headers=None, data=None):
+ 
+ def main():
+     with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
+-        base = Path(name); state = base / "nastaveni"
++        # resolve(): Windows may hand out the short 8.3 form (C:/Users/RUNNER~1/...);
++        # the app stores full paths, so compare against the full form too.
++        base = Path(name).resolve(); state = base / "nastaveni"
+         log = (base / "server.log").open("w+", encoding="utf-8")
+         proc = subprocess.Popen([sys.executable, "-X", "utf8", str(STUDIO / "taufit.py"), "--port", "0", "--no-open", "--state-dir", str(state)],
+                                 stdout=log, stderr=subprocess.STDOUT)
+-- 
+2.43.0
+
