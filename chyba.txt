@@ -1,19 +1,24 @@
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	﻿2026-12-01T11:57:52.0185468Z ##[group]Run python -X utf8 tests/check_server.py
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0185869Z [36;1mpython -X utf8 tests/check_server.py[0m
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0243174Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0243476Z env:
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0243637Z   TAUFIT_VERSION: v1.0.1
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0243903Z   pythonLocation: C:\hostedtoolcache\windows\Python\3.12.10\x64
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0244271Z   PKG_CONFIG_PATH: C:\hostedtoolcache\windows\Python\3.12.10\x64/lib/pkgconfig
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0244654Z   Python_ROOT_DIR: C:\hostedtoolcache\windows\Python\3.12.10\x64
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0244975Z   Python2_ROOT_DIR: C:\hostedtoolcache\windows\Python\3.12.10\x64
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0245288Z   Python3_ROOT_DIR: C:\hostedtoolcache\windows\Python\3.12.10\x64
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.0245550Z ##[endgroup]
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6666161Z Traceback (most recent call last):
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6672630Z   File "D:\a\TauFit\TauFit\tests\check_server.py", line 72, in <module>
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6673205Z     main()
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6673563Z   File "D:\a\TauFit\TauFit\tests\check_server.py", line 40, in main
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6674101Z     assert folder.is_dir() and prof["pm"] == str(folder / "analyza_usporna"), prof
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6694513Z            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.6699187Z AssertionError: {'name': 'Moje hvězdy', 'targets': [], 'data': 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\studio_server_7d5phwt3\\Externí disk\\TESS data', 'analysis': 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\studio_server_7d5phwt3\\Externí disk\\TESS data\\analyza_usporna', 'pm': 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\studio_server_7d5phwt3\\Externí disk\\TESS data\\analyza_usporna', 'review': 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\studio_server_7d5phwt3\\Externí disk\\TESS data\\analyza_usporna\\PM_grafy\\revize', 'candidates': '', 'orbits': 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\studio_server_7d5phwt3\\Externí disk\\TESS data\\analyza_usporna\\orbitalni_fity_spolecne', 'ls_engine': 'compact', 'orbit_engine': 'compact'}
-Tests (windows-latest)	Run python -X utf8 tests/check_server.py	2026-12-01T11:57:52.7654859Z ##[error]Process completed with exit code 1.
+Windows installer	Install like a user and start like the Start-menu icon	﻿2026-12-03T20:49:09.2884736Z ##[group]Run Start-Process build/TauFit_Setup.exe -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/DIR=C:\TauFitTest'
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2885411Z [36;1mStart-Process build/TauFit_Setup.exe -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/DIR=C:\TauFitTest'[0m
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2885869Z [36;1mif (-not (Test-Path C:\TauFitTest\taufit.py)) { throw "Installer did not install TauFit" }[0m
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2886181Z [36;1mpython -X utf8 tests/check_installed.py --app-dir C:\TauFitTest[0m
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2943320Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2943552Z env:
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2943669Z   TAUFIT_VERSION: v1.7.0
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2943860Z   pythonLocation: C:\hostedtoolcache\windows\Python\3.12.10\x64
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2945359Z   PKG_CONFIG_PATH: C:\hostedtoolcache\windows\Python\3.12.10\x64/lib/pkgconfig
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2945692Z   Python_ROOT_DIR: C:\hostedtoolcache\windows\Python\3.12.10\x64
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2945960Z   Python2_ROOT_DIR: C:\hostedtoolcache\windows\Python\3.12.10\x64
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2946191Z   Python3_ROOT_DIR: C:\hostedtoolcache\windows\Python\3.12.10\x64
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:49:09.2946379Z ##[endgroup]
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2192968Z 
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2193645Z ----- taufit.log -----
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2193902Z 
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2194168Z ===== TauFit 2026-12-03 20:49:54 | pid 7220 | Windows-2025Server-10.0.26100-SP0 | Python 3.12.10 | C:\TauFitTest\python\pythonw.exe
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2194617Z TauFit: http://127.0.0.1:8765/
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2195783Z Terminál nech běžet. Ukončení: Ctrl+C nebo tlačítko Ukončit v aplikaci.
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2196174Z 
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2196387Z okno_stav.json: {"fingerprint": "ef89273a8463||Windows 2025Server", "status": "trying", "detail": ""}
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2196622Z 
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2196753Z FAILED: UI did not load within 240 s after the first click
+Windows installer	Install like a user and start like the Start-menu icon	2026-12-03T20:53:54.2578215Z ##[error]Process completed with exit code 1.

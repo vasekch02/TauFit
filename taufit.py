@@ -1135,6 +1135,8 @@ class StudioServer(ThreadingHTTPServer):
         self.window_state = lambda: "none"
         self.ui_seen = False
         self.fallback_window = None
+        self.window_manager = None
+        self.busy = lambda: False
         self.projects, self.jobs = projects, jobs
         self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
 
@@ -1197,6 +1199,14 @@ class Handler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
                 raise Problem("Neplatný požadavek.", 403)
             return self.obj({"window": server.window_state(), "ui": server.ui_seen, "pid": os.getpid()})
+        if method == "GET" and route == "/api/window":
+            if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
+                raise Problem("Neplatný požadavek.", 403)
+            manager = server.window_manager
+            if q.get("op") == "busy":
+                return self.obj({"busy": bool(server.busy())})
+            orders = manager.take() if manager else {"focus": False, "quit": False}
+            return self.obj(orders)
         if method == "POST" and route == "/api/focus":
             if not secrets.compare_digest(self.headers.get("X-TauFit-Focus", ""), server.focus_key):
                 raise Problem("Neplatný požadavek.", 403)
@@ -1521,57 +1531,44 @@ def serve(a, state):
         publish(False)
         threading.Thread(target=serve_loop, daemon=True).start()
         wanted = not a.no_open and not a.browser and not a.app_window
-        native = wanted and okno.native_allowed(state) and okno.available()
+        native = wanted and okno.available() and okno.native_allowed(state)
         if wanted and not native:
             print("Vlastní okno se nepoužije (na tomto počítači dříve selhalo nebo není k dispozici); "
                   "otevírám náhradní okno.", flush=True)
-        if native:
-            server.focus = okno.focus
-            server.window_state = lambda: okno.CURRENT["state"] if okno.CURRENT["state"] != "none" else "loading"
-        elif a.no_open:
-            server.window_state = lambda: "none"
-        else:
+        server.busy = lambda: any(j.active() and j.cmd.role != "review" for j in list(jobs.jobs))
+
+        def focus_fallback():
+            return bool(server.fallback_window and server.fallback_window.poll() is None
+                        and portable.focus_window_of_pid(server.fallback_window.pid))
+
+        def use_fallback():
+            server.window_manager = None
+            server.focus = focus_fallback
             server.window_state = lambda: "fallback"
-            server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
-                                        and portable.focus_window_of_pid(server.fallback_window.pid))
-        publish(native)
+            publish(False)
+            threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
+
+        if a.no_open:
+            server.window_state = lambda: "none"
+            publish(False)
+        elif not native:
+            use_fallback()
         try:
             if native:
-                # Vlastní okno potřebuje hlavní vlákno; server běží na pozadí.
-                busy = lambda: any(j.active() and j.cmd.role != "review" for j in list(jobs.jobs))
-
-                def rescue():
-                    """Vlastní okno se zaseklo: náhradní okno, a po jeho zavření úplné ukončení
-                    (hlavní vlákno zůstává v zaseklé knihovně okna)."""
-                    server.window_state = lambda: "fallback"
-                    server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
-                                                and portable.focus_window_of_pid(server.fallback_window.pid))
-                    publish(False)
-                    open_ui(address, state, server, False)
-                    stopped.wait()
-                    jobs.close()
-                    (state / "server.json").unlink(missing_ok=True)
-                    print("Ukončuji TauFit (náhradní okno zavřeno).", flush=True)
-                    os._exit(0)
-
-                if okno.run(address, stopped, busy, state / "okno-data", state_dir=state,
-                            on_timeout=lambda: threading.Thread(target=rescue, daemon=True).start()):
+                # Okno běží v samostatném procesu; když zamrzne nebo spadne, otevře se náhradní okno.
+                manager = okno.Manager(server, address, state)
+                server.window_manager = manager
+                server.focus = manager.focus
+                server.window_state = lambda: manager.status
+                publish(True)
+                outcome = manager.run(stopped)
+                if outcome == "closed":
                     print("Okno aplikace bylo zavřeno.", flush=True)
-                    if not stopped.is_set():
-                        server.shutdown()
-                else:  # okno nešlo otevřít: náhradní okno v prohlížeči, server běží dál
-                    server.focus = lambda: bool(server.fallback_window and server.fallback_window.poll() is None
-                                                and portable.focus_window_of_pid(server.fallback_window.pid))
-                    server.window_state = lambda: "fallback"
-                    publish(False)
-                    threading.Thread(target=open_ui, args=(address, state, server, False), daemon=True).start()
-                    while not stopped.wait(.5):
-                        pass
-            else:
-                if not a.no_open:
-                    threading.Thread(target=open_ui, args=(address, state, server, a.browser), daemon=True).start()
-                while not stopped.wait(.5):
-                    pass
+                    server.shutdown()
+                elif outcome == "failed":
+                    use_fallback()
+            while not stopped.wait(.5):
+                pass
         except KeyboardInterrupt:
             pass
         finally:
