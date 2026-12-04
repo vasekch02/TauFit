@@ -39,7 +39,7 @@ def main():
             folder = base / "Externí disk" / "TESS data"
             created = post("/api/projects/quick", {"name": "Moje hvězdy", "folder": str(folder)})
             pid = created["id"]; prof = created["projects"][pid]
-            assert folder.is_dir() and prof["pm"] == str(folder / "analyza_usporna"), prof
+            assert folder.is_dir() and prof["layout"] == "knihovna" and prof["pm"] == str(folder / "hvezdy"), prof
             st = get(f"/api/state?id={pid}")
             assert st["storage"]["data"] == "ok" and st["sep"] == os.sep
             from urllib.parse import urlencode
@@ -47,8 +47,19 @@ def main():
             assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
             st = get(f"/api/state?id={pid}")
-            assert "vysledky_vyberu" in st["analysis_used"] and "seznam_2_hvezd_" in st["analysis_used"], st["analysis_used"]
+            assert st["library"] is True, st
+            stars = get(f"/api/stars?id={pid}")
+            assert stars["library"] and stars["stars"] == [] and stars["selected"] == ["260353074", "279613634"], stars
             assert get(f"/api/runs?id={pid}") == {"runs": []}
+            # an older project (explicit paths, e.g. JIH/SEVER) keeps the original layout
+            old = base / "Starý projekt"; pm = old / "analyza_usporna"
+            made = post("/api/projects", {"name": "Starý", "data": str(old), "analysis": str(pm), "pm": str(pm),
+                                          "review": str(pm / "PM_grafy" / "revize"), "orbits": str(pm / "orbitalni_fity_spolecne")})
+            oid = made["id"]; assert made["projects"][oid].get("layout") != "knihovna", made
+            post("/api/targets", {"id": oid, "mode": "txt", "text": "260353074\nTIC 279613634"})
+            ost = get(f"/api/state?id={oid}")
+            assert not ost["library"] and "vysledky_vyberu" in ost["analysis_used"] and "seznam_2_hvezd_" in ost["analysis_used"], ost
+            assert get(f"/api/stars?id={oid}") == {"library": False, "stars": []}
             outside = http(url + "/api/open", "POST", hj, {"id": pid, "path": str(base)})
             assert outside[0] == 403, outside
             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {

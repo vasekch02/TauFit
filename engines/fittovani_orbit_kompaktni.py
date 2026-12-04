@@ -90,7 +90,7 @@ BAD_FLAGS = {"weak_amplitude_formal_significance", "phase_poorly_constrained",
     "close_modes_below_segment_rayleigh", "ill_conditioned_model",
     "phase_wrap_near_boundary", "reference_phase_prediction_uncertain",
     "large_gap_within_segment", "frequency_at_refinement_bound"}
-SKIP_DIRS = {"jobs", "history", "graphs", "s_chybami", "__pycache__", "PM_grafy",
+SKIP_DIRS = {"archiv", "orbita", "jobs", "history", "graphs", "s_chybami", "__pycache__", "PM_grafy",
              "orbitalni_fity", "trideni_vysledku", "period04", "period04_vahy"}
 
 
@@ -1153,7 +1153,7 @@ def discover(root, output, args):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith('.')
                          and not (folder/d).resolve().is_relative_to(output))
         if 'pm.csv' not in files: continue
-        if folder.parent.name == 'tess_ls_results': star = folder.parent.parent.name; preferred = True
+        if folder.parent.name in ('tess_ls_results', 'analyza'): star = folder.parent.parent.name; preferred = True
         else: star = folder.parent.name; preferred = False
         if not re.fullmatch(r'TIC_\d+', star, re.I): continue
         tic = tic_name(star); seconds = cadence_seconds(folder.name)

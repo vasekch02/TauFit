@@ -25,6 +25,8 @@ def main():
                    help="Délka segmentů ve dnech pro Kepler short cadence (jinak jako TESS)")
     p.add_argument("--segment-points", nargs=3, type=int, metavar=("CIL", "MIN", "MAX"),
                    help="Délka segmentů podle počtu bodů; pro každou kadenci se převede na dny")
+    p.add_argument("--star-subdir", default="", help="Podsložka hvězdy pro data (knihovna hvězd: data)")
+    p.add_argument("--summary-dir", type=Path, help="Kam uložit prehled.csv a nastaveni.json (jinak --out)")
     p.add_argument("--mission", choices=("tess", "kepler", "both"), default="tess",
                    help="Zdroj dat; Kepler a TESS téže hvězdy se ukládají do stejné složky TIC_…")
     p.add_argument("--kepler-cadence", choices=("lc", "sc", "both"), default="lc",
@@ -36,6 +38,8 @@ def main():
             import pipeline_kompaktni as pipeline
             pipeline.PONECHAT_FITS_CACHE = a.keep_fits
             pipeline.MISSION, pipeline.KEPLER_CADENCE = a.mission, a.kepler_cadence
+            pipeline.STAR_SUBDIR = a.star_subdir
+            pipeline.SUMMARY_DIR = str(a.summary_dir) if a.summary_dir else None
             pipeline.SEGMENT_DAYS_BY_GROUP = {"1765s": a.segment_lc and tuple(a.segment_lc),
                                               "59s": a.segment_sc and tuple(a.segment_sc)}
             pipeline.SEGMENT_POINTS = a.segment_points and tuple(a.segment_points)
@@ -53,7 +57,9 @@ def main():
     pipeline.MIN_COVERAGE, pipeline.MAX_GAP_DAYS = a.coverage, a.gap_days
     a.out.mkdir(parents=True, exist_ok=True)
     try:
-        lock = exclusive_lock(a.out / ".tess_studio_prep.lock")
+        lock_dir = a.summary_dir or a.out          # knihovna: zámek u přehledů, ne mezi hvězdami
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock = exclusive_lock(lock_dir / ".tess_studio_prep.lock")
         lock.__enter__()
     except BlockingIOError:
         p.error("V této složce už běží příprava dat.")

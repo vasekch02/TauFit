@@ -33,10 +33,11 @@ class Node {
 for (const [,tag,id] of html.matchAll(/<([a-z]+)[^>]*\sid="([^"]+)"/g)) inputs.set(id,new Node(tag));
 const selected={pm:[],fit:[]};
 const reqs=[], running=[];
+let library=false;
 const proj={name:'Zkušební SEVER',targets:[],ls_engine:'auto',orbit_engine:'compact',
   data:'/mnt/TESS data',analysis:'/mnt/TESS data/analyza_usporna',pm:'/mnt/TESS data/analyza_usporna',
   review:'/mnt/TESS data/analyza_usporna/PM_grafy/revize',orbits:'/mnt/TESS data/analyza_usporna/orbitalni_fity_spolecne',candidates:''};
-const nav=Object.fromEntries(['targets','analysis','review','fit','results'].map(k=>[k,new Node('button')]));
+const nav=Object.fromEntries(['stars','targets','analysis','review','fit','results'].map(k=>[k,new Node('button')]));
 for(const k of ['modePm','modeFm','modeTrack']) inputs.get(k).checked=true;
 for(const [k,v] of Object.entries({plotLevel:'summary',downloadCadence:'all',reviewScope:'regular',reviewStyle:'manual',
   fitPmSource:'project',analysisOutputSource:'project',reviewSource:'project',fitSource:'selection',fitCombine:'joint'})) inputs.get(k).value=v;
@@ -47,7 +48,10 @@ const req=async (url,opt)=>{
   reqs.push({route:u.pathname,body,headers:opt?.headers});
   if(u.pathname==='/api/projects')return result({sever:proj});
   if(u.pathname==='/api/state')return result({paths:proj,tables:{},analysis_used:proj.analysis+'/vyber',candidate_path:proj.review+'/kandidati_pro_fit.csv',
-    data_exists:true,scoped_pm_exists:false,review_is_union:false,orbit_dirs:[proj.orbits]});
+    data_exists:true,scoped_pm_exists:false,review_is_union:false,orbit_dirs:[proj.orbits],library});
+  if(u.pathname==='/api/stars')return result({library:true,stars:[
+    {tic:'TIC_1',data:'1765s',analysis:'1765s',imported:'',variability:'',review:'',orbits:0,archived:0},
+    {tic:'TIC_22',data:'120s',analysis:'',imported:'',variability:'',review:'',orbits:0,archived:0}]});
   if(u.pathname==='/api/jobs')return result(running);
   if(u.pathname==='/api/job')return result(running[0]);
   if(u.pathname==='/api/targets'){
@@ -65,6 +69,7 @@ const globals={console,URL,URLSearchParams,TextDecoder,fetch:req,setTimeout,clea
   localStorage:{getItem:()=>null,setItem(){}},
   window:{scrollTo(){},confirm(){throw new Error('Filtered run unexpectedly requests confirmation.');},addEventListener(){}},
   document:{
+    body:new Node('body'),
     getElementById(id){assert(inputs.has(id),id);return inputs.get(id);},
     createElement(tag){return new Node(tag);},
     querySelector(q) {
@@ -103,5 +108,26 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(step.body.options.modes,['pm','fm','track']);
   assert(reqs.every(r=>r.headers['X-Tess-Session']==='test-session'));
   await delay();
+  // Knihovna hvězd: akce nad zaškrtnutými hvězdami
+  library=true;
+  await vm.runInContext("switchProject('sever')",ctx);
+  assert.equal(vm.runInContext('view',ctx),'stars');
+  await delay();
+  assert.equal(vm.runInContext('starRows.length',ctx),2);
+  vm.runInContext("starChecked.add('TIC_22')",ctx);
+  await vm.runInContext("starAction('analysis_new')",ctx);
+  assert.deepEqual(proj.targets,['22']);
+  assert.equal(reqs.findLast(x=>x.route==='/api/start').body.kind,'analysis_new');
+  x('starInput').value='';
+  vm.runInContext("starChecked.clear()",ctx);
+  await assert.rejects(vm.runInContext("starAction('download')",ctx),/Napiš do pole/);
+  x('starInput').value='260353074\nKIC 9651065';
+  await vm.runInContext("starAction('auto')",ctx);
+  assert.equal(reqs.findLast(x=>x.route==='/api/targets').body.text,'260353074\nKIC 9651065');
+  x('importSource').value='/media/disk/JIH';x('importVariability').checked=true;
+  await x('importStart').onclick();
+  const imp=reqs.findLast(x=>x.route==='/api/start').body;
+  assert.equal(imp.kind,'import');assert.deepEqual(imp.options,{source:'/media/disk/JIH',variability:true});
+  console.log('Frontend: knihovna hvězd – seznam, akce nad zaškrtnutými i napsanými hvězdami a import ověřeny.');
   console.log('Frontend: jedno TIC, automatické načtení TXT a volby analýzy ověřeny.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

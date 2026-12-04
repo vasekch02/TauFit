@@ -1175,7 +1175,8 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
     if root.name!="s_chybami":
         for meta in (m for base in search for m in base.rglob("metadata.json")):
             folder=meta.parent
-            if (not re.fullmatch(r"TIC_\d+",folder.parent.name,re.I) or cadence_from_name(folder.name) is None
+            owner=folder.parent.parent if folder.parent.name=="data" else folder.parent   # knihovna: TIC_…/data/<kadence>
+            if (not re.fullmatch(r"TIC_\d+",owner.name,re.I) or cadence_from_name(folder.name) is None
                     or folder.is_relative_to(out)): continue
             try: md=read_json(meta)
             except (OSError,ValueError): continue
@@ -1187,7 +1188,9 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
     for folder in sorted(set(directories)):
         index=indexes.get(folder)
         if folder.is_relative_to(out) or (index is None and not folder.is_dir()): continue
-        star=folder.parent.parent.name; cadence_name=folder.parent.name
+        library=folder.parent.parent.name=="data"
+        star_dir=folder.parent.parent.parent if library else folder.parent.parent
+        star=star_dir.name; cadence_name=folder.parent.name
         if not re.fullmatch(r"TIC_\d+",star,re.I) or (selected is not None and star.upper() not in selected): continue
         cadence=cadence_from_name(cadence_name)
         if cadences and (cadence is None or not any(np.isclose(cadence,c) for c in cadences)): continue
@@ -1200,7 +1203,8 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
         # Keep the raw data tree readable.  With --results-in-tic each group
         # writes to TIC_.../tess_ls_results/<cadence>/, while the global run
         # manifest and lock remain in --out.  The default layout is unchanged.
-        group_output=(folder.parent.parent/"tess_ls_results"/cadence_name
+        # Knihovna hvězd: výsledky vždy u hvězdy v TIC_…/analyza/<kadence>.
+        group_output=(star_dir/("analyza" if library else "tess_ls_results")/cadence_name
                       if results_in_tic else out/star/cadence_name)
         groups.append(dict(group=key,star=star,cadence_folder=cadence_name,cadence_s=cadence,
             stitched=str(folder.parent/"stitched.txt"),segments=list(map(str,paths)),

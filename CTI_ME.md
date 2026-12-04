@@ -4,15 +4,45 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.8 – knihovna hvězd:** nové projekty mají všechno o každé hvězdě v jedné složce, hlavní stránka **Hvězdy** se seznamem a detailem hvězdy, import starších výsledků kopírováním a archiv místo přepisování. Viz [Knihovna hvězd](#knihovna-hvězd-nové-projekty-od-verze-18).
 - **Windows bez instalace Pythonu:** instalátor `TauFit_Setup.exe` obsahuje Python i všechny knihovny. Instaluje se jen pro tvého uživatele (bez práv správce). Spouští se z nabídky Start; aplikace se otevře v prohlížeči a ukončí se tlačítkem **Ukončit** vlevo dole. Druhé spuštění jen znovu otevře okno.
 - **Data kdekoli, i na externím disku:** při prvním spuštění vyber složku pro data a výsledky (např. `E:\TESS_data`). Výběr složky ukazuje připojené disky. Když je disk odpojený, aplikace to oznámí a nic nespustí. Ponechaná cache FITS je ve složce dat (`.fits_cache`), ne v domovské složce. Nastavení aplikace je v `%APPDATA%\TauFit` (Linux `~/.config/taufit`).
 - **Kepler:** hvězdy zadávej jako `KIC 9651065` (převedou se na TIC přes katalog TIC na MAST). V kartě **Cíle a data** zvol družici TESS, Kepler nebo obojí. Kepler long cadence se ukládá do `TIC_…/1765s`, short cadence do `TIC_…/59s`, vedle TESS kadencí. Analýza, revize i společný fit tak fungují beze změny; společný fit Kepler + TESS má základnu ~10 let. Čas je stále BTJD = BJD_TDB − 2457000, pro Kepler tedy záporný.
 - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
 - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
 
-## Kde jsou moje soubory
+## Knihovna hvězd (nové projekty od verze 1.8)
 
-Všechno je uvnitř složky, kterou jsi vybral při založení projektu:
+Nový projekt je **knihovna hvězd**: všechno o jedné hvězdě je v její složce, takže není potřeba přemýšlet, který běh co vytvořil.
+
+```
+Diplomka/
+├── hvezdy/
+│   └── TIC_260353074/
+│       ├── data/1765s, data/120s …       stažená a segmentovaná data
+│       ├── analyza/1765s …               analýza pulsací (pm.csv, grafy, promennost.png)
+│       ├── orbita/                       orbitální fit
+│       └── archiv/2026-12-04_1530/       starší výsledky (nic se nemaže)
+├── prehled/
+│   ├── hvezdy.csv                        co je u které hvězdy hotové
+│   ├── promennost/                       charakteristiky proměnnosti všech hvězd
+│   ├── revize/                           ruční revize (rozhodnutí K/P/B pro celý projekt)
+│   ├── revize_automaticka/               návrhy automatického třídění
+│   ├── orbity/souhrn_orbit.csv           souhrn orbit všech hvězd
+│   └── import_….txt                      protokol importu
+└── .taufit/                              pracovní soubory aplikace (není třeba otevírat)
+```
+
+**Stránka Hvězdy** (výchozí v knihovně) ukazuje seznam hvězd a u každé, co má hotové: data, analýzu, proměnnost, revizi, orbitu a archiv. Zaškrtni hvězdy (nebo napiš nové TIC/KIC do pole) a zvol **Stáhnout**, **Analyzovat**, **Charakterizovat proměnnost** nebo **Udělat vše automaticky**. Kliknutím na hvězdu se otevře její detail: grafy analýzy pro každou kadenci, tabulka proměnnosti, orbita s grafem a seznam archivovaných výsledků.
+
+- **Výběr je jen filtr.** Výsledky se vždy ukládají ke hvězdě, ne do složky podle výběru. Nemusíš volit „aktuální výběr / projekt“.
+- **Nový výpočet nic nepřepíše.** Když hvězdu analyzuješ znovu s jiným nastavením nebo s novými daty, předchozí výsledek se přesune do `archiv/<datum>/`. Se stejným nastavením se hotová práce jen převezme.
+- **Import starších výsledků:** tlačítko **Importovat starší výsledky** na stránce Hvězdy. Vyber složku se starším projektem (např. JIH/SEVER na externím disku). TauFit ji prohledá a **zkopíruje** stažená data, analýzy pulsací (`analyza_usporna`, `tess_ls_batch_run`, `vysledky_vyberu` …), ruční revizi (včetně rozhodnutí a poznámek, zůstanou platná) a orbitální fity, roztříděné podle hvězd. U více verzí téže analýzy vezme nejnovější. Původní složka se nemění, po kontrole ji můžeš smazat. Hvězdy, které už v projektu jsou, se nepřepíšou, takže import lze bezpečně opakovat. Co se zkopírovalo, je v `prehled/import_….txt`.
+- Ruční revize a orbitální fit fungují jako dřív (karty 03 a 04), jen bez voleb zdroje: revize je vždy `prehled/revize`, fit se uloží do `orbita/` každé hvězdy.
+
+Starší projekty (JIH, SEVER a projekty založené před verzí 1.8) fungují dál v původním uspořádání popsaném níže. Do knihovny je převedeš tak, že založíš nový projekt a starý do něj importuješ.
+
+## Kde jsou soubory ve starších projektech
 
 ```
 Moje_data/
@@ -25,7 +55,7 @@ Moje_data/
            orbitalni_fity_automaticke = automatické fity)
 ```
 
-Cesty není potřeba znát: na kartě **Cíle a data** jsou tlačítka **Otevřít složku** (stažená data, výsledky výběru) a na stránce **Výsledky** se vybírá z pojmenovaného seznamu, např. „Automatické fity – TIC 260353074“. Segmenty se vždy ukládají v úsporném formátu; starší projekty s původním formátem fungují dál. Výsledky výběrů spočtené ve starší verzi (skrytá složka `.tess_studio_vybery`) aplikace dál najde.
+Cesty není potřeba znát: na kartě **Cíle a data** jsou tlačítka **Otevřít složku** (stažená data, výsledky výběru) a na stránce **Výsledky** se vybírá z pojmenovaného seznamu, např. „Automatické fity – TIC 260353074“. Výsledky výběrů spočtené ve starší verzi (skrytá složka `.tess_studio_vybery`) aplikace dál najde.
 
 Při dočasném výpadku archivu MAST („Request failed…“) zkusí stahování každý dotaz znovu (po 15 s, 1 min a 3 min); automatický režim se bez stažených dat zastaví se srozumitelnou zprávou.
 
@@ -37,7 +67,7 @@ Tlačítko **Charakterizovat proměnnost** (stránka Analýza pulsací; v automa
 
 ## Automatický režim
 
-Na kartě **Cíle a data** tlačítko **Spustit automatický režim** projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se výsledky ukládají zvlášť (`PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize ani ruční fity se nemění. Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
+V knihovně hvězd tlačítko **Udělat vše automaticky** na stránce Hvězdy (u starších projektů **Spustit automatický režim** na kartě Cíle a data) projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se návrhy ukládají zvlášť (knihovna: `prehled/revize_automaticka`; starší projekty: `PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize se nemění. V knihovně jde orbita do `orbita/` hvězdy (starší orbita se archivuje). Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
 
 ## Graf orbitálního fitu
 

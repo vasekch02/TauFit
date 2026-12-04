@@ -1,0 +1,2081 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 91ccb64..548dee6 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -39,6 +39,7 @@ jobs:
+       - run: python -X utf8 tests/check_zombie.py
+       - run: python -X utf8 tests/check_auto.py
+       - run: python -X utf8 tests/check_variability.py
++      - run: python -X utf8 tests/check_knihovna.py
+       - if: runner.os == 'Linux'
+         run: node tests/check_frontend.cjs
+ 
+diff --git a/CTI_ME.md b/CTI_ME.md
+index 14a1c36..8485acb 100644
+--- a/CTI_ME.md
++++ b/CTI_ME.md
+@@ -4,15 +4,45 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb
+ 
+ ## Novinky
+ 
++- **1.8 – knihovna hvězd:** nové projekty mají všechno o každé hvězdě v jedné složce, hlavní stránka **Hvězdy** se seznamem a detailem hvězdy, import starších výsledků kopírováním a archiv místo přepisování. Viz [Knihovna hvězd](#knihovna-hvězd-nové-projekty-od-verze-18).
+ - **Windows bez instalace Pythonu:** instalátor `TauFit_Setup.exe` obsahuje Python i všechny knihovny. Instaluje se jen pro tvého uživatele (bez práv správce). Spouští se z nabídky Start; aplikace se otevře v prohlížeči a ukončí se tlačítkem **Ukončit** vlevo dole. Druhé spuštění jen znovu otevře okno.
+ - **Data kdekoli, i na externím disku:** při prvním spuštění vyber složku pro data a výsledky (např. `E:\TESS_data`). Výběr složky ukazuje připojené disky. Když je disk odpojený, aplikace to oznámí a nic nespustí. Ponechaná cache FITS je ve složce dat (`.fits_cache`), ne v domovské složce. Nastavení aplikace je v `%APPDATA%\TauFit` (Linux `~/.config/taufit`).
+ - **Kepler:** hvězdy zadávej jako `KIC 9651065` (převedou se na TIC přes katalog TIC na MAST). V kartě **Cíle a data** zvol družici TESS, Kepler nebo obojí. Kepler long cadence se ukládá do `TIC_…/1765s`, short cadence do `TIC_…/59s`, vedle TESS kadencí. Analýza, revize i společný fit tak fungují beze změny; společný fit Kepler + TESS má základnu ~10 let. Čas je stále BTJD = BJD_TDB − 2457000, pro Kepler tedy záporný.
+ - **Délka segmentů:** zvlášť pro TESS, Kepler long cadence a Kepler short cadence, nebo podle počtu bodů v segmentu (pro každou kadenci se převede na dny, aplikace ukáže výslednou délku). Změna délky nevyžaduje nové stažení – segmenty se jen znovu rozdělí z uložené stitched křivky. Výchozí TESS nastavení dává stejné segmenty jako dřív.
+ - **Nyquistova frekvence:** analýza zkontroluje každou referenční frekvenci proti všem jejím odrazům k·fs ± f až do zvolené meze (výchozí 100 d⁻¹) na celé křivce. Díky barycentrické korekci času je skutečný pík nejsilnější (Murphy, Shibahashi & Kurtz 2013). Režim *Kontrolovat* jen zapíše `nyquist.json`; režim *Kontrolovat a použít* nahradí jednoznačné aliasy skutečnou super-Nyquistovou frekvencí ještě před PM, takže časová zpoždění mají správné znaménko i velikost. U krátkých záznamů (typicky jeden sektor TESS) bývá výsledek „nejednoznačné“ – to je poctivé, ne chyba.
+ 
+-## Kde jsou moje soubory
++## Knihovna hvězd (nové projekty od verze 1.8)
+ 
+-Všechno je uvnitř složky, kterou jsi vybral při založení projektu:
++Nový projekt je **knihovna hvězd**: všechno o jedné hvězdě je v její složce, takže není potřeba přemýšlet, který běh co vytvořil.
++
++```
++Diplomka/
++├── hvezdy/
++│   └── TIC_260353074/
++│       ├── data/1765s, data/120s …       stažená a segmentovaná data
++│       ├── analyza/1765s …               analýza pulsací (pm.csv, grafy, promennost.png)
++│       ├── orbita/                       orbitální fit
++│       └── archiv/2026-12-04_1530/       starší výsledky (nic se nemaže)
++├── prehled/
++│   ├── hvezdy.csv                        co je u které hvězdy hotové
++│   ├── promennost/                       charakteristiky proměnnosti všech hvězd
++│   ├── revize/                           ruční revize (rozhodnutí K/P/B pro celý projekt)
++│   ├── revize_automaticka/               návrhy automatického třídění
++│   ├── orbity/souhrn_orbit.csv           souhrn orbit všech hvězd
++│   └── import_….txt                      protokol importu
++└── .taufit/                              pracovní soubory aplikace (není třeba otevírat)
++```
++
++**Stránka Hvězdy** (výchozí v knihovně) ukazuje seznam hvězd a u každé, co má hotové: data, analýzu, proměnnost, revizi, orbitu a archiv. Zaškrtni hvězdy (nebo napiš nové TIC/KIC do pole) a zvol **Stáhnout**, **Analyzovat**, **Charakterizovat proměnnost** nebo **Udělat vše automaticky**. Kliknutím na hvězdu se otevře její detail: grafy analýzy pro každou kadenci, tabulka proměnnosti, orbita s grafem a seznam archivovaných výsledků.
++
++- **Výběr je jen filtr.** Výsledky se vždy ukládají ke hvězdě, ne do složky podle výběru. Nemusíš volit „aktuální výběr / projekt“.
++- **Nový výpočet nic nepřepíše.** Když hvězdu analyzuješ znovu s jiným nastavením nebo s novými daty, předchozí výsledek se přesune do `archiv/<datum>/`. Se stejným nastavením se hotová práce jen převezme.
++- **Import starších výsledků:** tlačítko **Importovat starší výsledky** na stránce Hvězdy. Vyber složku se starším projektem (např. JIH/SEVER na externím disku). TauFit ji prohledá a **zkopíruje** stažená data, analýzy pulsací (`analyza_usporna`, `tess_ls_batch_run`, `vysledky_vyberu` …), ruční revizi (včetně rozhodnutí a poznámek, zůstanou platná) a orbitální fity, roztříděné podle hvězd. U více verzí téže analýzy vezme nejnovější. Původní složka se nemění, po kontrole ji můžeš smazat. Hvězdy, které už v projektu jsou, se nepřepíšou, takže import lze bezpečně opakovat. Co se zkopírovalo, je v `prehled/import_….txt`.
++- Ruční revize a orbitální fit fungují jako dřív (karty 03 a 04), jen bez voleb zdroje: revize je vždy `prehled/revize`, fit se uloží do `orbita/` každé hvězdy.
++
++Starší projekty (JIH, SEVER a projekty založené před verzí 1.8) fungují dál v původním uspořádání popsaném níže. Do knihovny je převedeš tak, že založíš nový projekt a starý do něj importuješ.
++
++## Kde jsou soubory ve starších projektech
+ 
+ ```
+ Moje_data/
+@@ -25,7 +55,7 @@ Moje_data/
+            orbitalni_fity_automaticke = automatické fity)
+ ```
+ 
+-Cesty není potřeba znát: na kartě **Cíle a data** jsou tlačítka **Otevřít složku** (stažená data, výsledky výběru) a na stránce **Výsledky** se vybírá z pojmenovaného seznamu, např. „Automatické fity – TIC 260353074“. Segmenty se vždy ukládají v úsporném formátu; starší projekty s původním formátem fungují dál. Výsledky výběrů spočtené ve starší verzi (skrytá složka `.tess_studio_vybery`) aplikace dál najde.
++Cesty není potřeba znát: na kartě **Cíle a data** jsou tlačítka **Otevřít složku** (stažená data, výsledky výběru) a na stránce **Výsledky** se vybírá z pojmenovaného seznamu, např. „Automatické fity – TIC 260353074“. Výsledky výběrů spočtené ve starší verzi (skrytá složka `.tess_studio_vybery`) aplikace dál najde.
+ 
+ Při dočasném výpadku archivu MAST („Request failed…“) zkusí stahování každý dotaz znovu (po 15 s, 1 min a 3 min); automatický režim se bez stažených dat zastaví se srozumitelnou zprávou.
+ 
+@@ -37,7 +67,7 @@ Tlačítko **Charakterizovat proměnnost** (stránka Analýza pulsací; v automa
+ 
+ ## Automatický režim
+ 
+-Na kartě **Cíle a data** tlačítko **Spustit automatický režim** projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se výsledky ukládají zvlášť (`PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize ani ruční fity se nemění. Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
++V knihovně hvězd tlačítko **Udělat vše automaticky** na stránce Hvězdy (u starších projektů **Spustit automatický režim** na kartě Cíle a data) projde bez obsluhy všechny kroky: stažení a segmentace → analýza pulsací → automatické třídění → orbitální fit → galerie výsledků. Použije nastavení stažení z téže karty a nastavení z karty Analýza pulsací. Ruční revizi nahrazuje automatické třídění (`trideni_pm_kompaktni.py`): do fitu jdou dvojice TIC/kadence z kategorie *Navržené* se skupinou módů, jejichž časová zpoždění se shodují. Jde o transparentní pracovní pravidla, ne o potvrzení dvojhvězdy, proto se návrhy ukládají zvlášť (knihovna: `prehled/revize_automaticka`; starší projekty: `PM_grafy/revize_automaticka`, `orbitalni_fity_automaticke`) a ruční revize se nemění. V knihovně jde orbita do `orbita/` hvězdy (starší orbita se archivuje). Když třídění nenajde žádného kandidáta, automatika skončí po třídění se srozumitelnou zprávou. Opakované spuštění naváže na hotovou analýzu.
+ 
+ ## Graf orbitálního fitu
+ 
+diff --git a/README.md b/README.md
+index facbf18..58067e5 100644
+--- a/README.md
++++ b/README.md
+@@ -12,13 +12,13 @@ Hotové soubory jsou na stránce **[Releases](../../releases/latest)**. Python a
+ | Linux (x86_64) | `TauFit-x86_64.AppImage` | Vlastnosti souboru → *Povolit spouštění* (nebo `chmod +x`), pak dvojklik. Sám se přidá do nabídky aplikací. |
+ | Linux bez FUSE | `TauFit-linux-x86_64.tar.gz` | Rozbal a spusť `./taufit/install.sh`. |
+ 
+-Aplikace se otevře ve vlastním okně jako každý jiný program – prohlížeč nepotřebuje. Při prvním spuštění vybereš složku pro data (může být na externím disku). Ukončení: zavři okno, nebo tlačítko **Ukončit** vlevo dole.
++Aplikace se otevře ve vlastním okně jako každý jiný program – prohlížeč nepotřebuje. Při prvním spuštění vybereš složku projektu (může být na externím disku). Projekt je **knihovna hvězd**: na stránce **Hvězdy** je seznam hvězd, u každé vidíš, co má hotové, a kliknutím otevřeš její grafy a orbitu. Starší výsledky do ní nahraješ tlačítkem **Importovat starší výsledky** (zkopírují se, originál zůstane). Ukončení: zavři okno, nebo tlačítko **Ukončit** vlevo dole.
+ 
+ Windows může u instalátoru ukázat upozornění SmartScreen („neznámý vydavatel“), protože instalátor není podepsaný placeným certifikátem: *Další informace → Přesto spustit*.
+ 
+ ## Podrobný návod
+ 
+-Viz [CTI_ME.md](CTI_ME.md): práce s projekty, Kepler (zadávání `KIC …`), délka segmentů, kontrola Nyquistovy frekvence, spuštění ze zdrojových kódů.
++Viz [CTI_ME.md](CTI_ME.md): knihovna hvězd a import, práce s projekty, Kepler (zadávání `KIC …`), délka segmentů, kontrola Nyquistovy frekvence, spuštění ze zdrojových kódů.
+ 
+ ## Pro vývoj
+ 
+@@ -27,5 +27,5 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+ .venv/bin/python taufit.py
+ ```
+ 
+-Testy: `tests/check_preparation.py`, `tests/check_server.py`, `tests/check_kepler.py`, `node tests/check_frontend.cjs`.
++Testy: `tests/check_preparation.py`, `tests/check_server.py`, `tests/check_kepler.py`, `tests/check_knihovna.py`, `node tests/check_frontend.cjs`.
+ Sestavení: `packaging/linux/build.sh` (AppImage), `packaging/windows/build.ps1 -Installer` (Windows). Po vytvoření značky `v1.2.3` vše sestaví a zveřejní GitHub Actions (`.github/workflows/release.yml`).
+diff --git a/engines/automaticky_rezim.py b/engines/automaticky_rezim.py
+index 44e5f18..d3c4e5c 100644
+--- a/engines/automaticky_rezim.py
++++ b/engines/automaticky_rezim.py
+@@ -56,7 +56,8 @@ def downloaded(spec):
+     """Hvězdy z výběru, které mají stažená a segmentovaná data (metadata.json v kadenci)."""
+     root = Path(spec["root"])
+     tics = spec.get("tics") or [d.name[4:] for d in root.glob("TIC_*") if d.is_dir()]
+-    return [t for t in tics if any((root / f"TIC_{t}").glob("*/metadata.json"))]
++    return [t for t in tics if any((root / f"TIC_{t}").glob("*/metadata.json"))
++            or any((root / f"TIC_{t}").glob("data/*/metadata.json"))]   # knihovna hvězd
+ 
+ 
+ def main():
+diff --git a/engines/charakterizace_pm.py b/engines/charakterizace_pm.py
+index f7fcebd..6991ad4 100644
+--- a/engines/charakterizace_pm.py
++++ b/engines/charakterizace_pm.py
+@@ -281,7 +281,7 @@ def groups(root):
+     """Výsledky PM: ROOT/TIC_…/kadence/pm.csv, nebo (starší běhy s výsledky u dat)
+     ROOT/TIC_…/tess_ls_results/kadence/pm.csv."""
+     seen = set()
+-    for pattern in ("TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
++    for pattern in ("TIC_*/analyza/*/pm.csv", "TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
+         for pm in sorted(root.glob(pattern)):
+             ref = pm.with_name("reference.json")
+             star = next(part for part in pm.relative_to(root).parts if part.startswith("TIC_"))
+@@ -297,6 +297,8 @@ def main(argv=None):
+     p.add_argument("--data", type=Path, help="Stažená data (stitched křivky); výchozí z ROOT/run.json")
+     p.add_argument("--no-spectrum", action="store_true", help="Bez spektra reziduí (rychlejší)")
+     p.add_argument("--no-plots", action="store_true")
++    p.add_argument("--out", type=Path, help="Kam uložit tabulky (výchozí ROOT/promennost)")
++    p.add_argument("--tic-list", type=Path, help="Jen vybrané hvězdy; ostatní řádky v tabulkách zůstanou")
+     a = p.parse_args(argv)
+     root = a.root.expanduser().resolve()
+     data = a.data
+@@ -306,10 +308,22 @@ def main(argv=None):
+         except (OSError, ValueError, KeyError):
+             data = None
+     ls = None if a.no_spectrum else load_curve_tools()
+-    out = root / "promennost"
++    out = a.out.expanduser().resolve() if a.out else root / "promennost"
+     out.mkdir(parents=True, exist_ok=True)
+     mode_rows, group_rows = [], []
+     found = list(groups(root))
++    wanted = None
++    if a.tic_list:
++        wanted = {"TIC_" + str(int(x.strip().upper().removeprefix("TIC_").removeprefix("TIC ")))
++                  for x in a.tic_list.read_text(encoding="utf-8-sig").splitlines() if x.strip()}
++        found = [g for g in found if g[0].upper() in wanted]
++        # Řádky ostatních hvězd z dřívějška zůstanou v tabulkách.
++        for name, rows in (("charakteristiky_modu.csv", mode_rows), ("charakteristiky_skupin.csv", group_rows)):
++            try:
++                with (out / name).open(encoding="utf-8", newline="") as stream:
++                    rows.extend(r for r in csv.DictReader(stream) if r.get("tic", "").upper() not in wanted)
++            except OSError:
++                pass
+     if not found:
+         raise SystemExit(f"V {root} nejsou výsledky PM analýzy (TIC_…/kadence/pm.csv).")
+     for index, (tic, cadence, pm_path, ref_path) in enumerate(found, 1):
+@@ -327,12 +341,19 @@ def main(argv=None):
+                                                seg=r.get("segment")))
+         metrics = {m: mode_metrics(rows, freqs.get(m, float(rows[0].get("f", 0) or 0))) for m, rows in by_mode.items()}
+         curve = None
+-        if ls is not None and data is None and pm_path.parent.parent.name == "tess_ls_results":
++        if pm_path.parent.parent.name == "analyza":           # knihovna: TIC_…/data/<kadence>
++            data_dir = pm_path.parent.parent.parent.parent
++            stitched_override = pm_path.parent.parent.parent / "data" / cadence / "stitched.txt"
++        else:
++            stitched_override = None
++        if stitched_override is not None:
++            pass
++        elif ls is not None and data is None and pm_path.parent.parent.name == "tess_ls_results":
+             data_dir = pm_path.parent.parent.parent.parent   # výsledky ležely přímo u stažených dat
+         else:
+             data_dir = data
+         if ls is not None and data_dir is not None:
+-            stitched = Path(data_dir) / tic / cadence / "stitched.txt"
++            stitched = stitched_override or Path(data_dir) / tic / cadence / "stitched.txt"
+             try:
+                 cad_s = ls.cadence_from_name(cadence)
+                 curve = ls.read_curve(stitched, cad_s) if stitched.is_file() else None
+diff --git a/engines/fittovani_orbit_kompaktni.py b/engines/fittovani_orbit_kompaktni.py
+index 59702e7..11e73fb 100644
+--- a/engines/fittovani_orbit_kompaktni.py
++++ b/engines/fittovani_orbit_kompaktni.py
+@@ -90,7 +90,7 @@ BAD_FLAGS = {"weak_amplitude_formal_significance", "phase_poorly_constrained",
+     "close_modes_below_segment_rayleigh", "ill_conditioned_model",
+     "phase_wrap_near_boundary", "reference_phase_prediction_uncertain",
+     "large_gap_within_segment", "frequency_at_refinement_bound"}
+-SKIP_DIRS = {"jobs", "history", "graphs", "s_chybami", "__pycache__", "PM_grafy",
++SKIP_DIRS = {"archiv", "orbita", "jobs", "history", "graphs", "s_chybami", "__pycache__", "PM_grafy",
+              "orbitalni_fity", "trideni_vysledku", "period04", "period04_vahy"}
+ 
+ 
+@@ -1153,7 +1153,7 @@ def discover(root, output, args):
+         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith('.')
+                          and not (folder/d).resolve().is_relative_to(output))
+         if 'pm.csv' not in files: continue
+-        if folder.parent.name == 'tess_ls_results': star = folder.parent.parent.name; preferred = True
++        if folder.parent.name in ('tess_ls_results', 'analyza'): star = folder.parent.parent.name; preferred = True
+         else: star = folder.parent.name; preferred = False
+         if not re.fullmatch(r'TIC_\d+', star, re.I): continue
+         tic = tic_name(star); seconds = cadence_seconds(folder.name)
+diff --git a/engines/knihovna.py b/engines/knihovna.py
+new file mode 100644
+index 0000000..f51c8e4
+--- /dev/null
++++ b/engines/knihovna.py
+@@ -0,0 +1,629 @@
++#!/usr/bin/env python3
++"""Knihovna hvězd TauFitu: všechno o jedné hvězdě na jednom místě.
++
++    PROJEKT/
++      hvezdy/TIC_…/data/<kadence>/      stažené světelné křivky a segmenty
++      hvezdy/TIC_…/analyza/<kadence>/   analýza pulsací (pm.csv, reference.json, grafy)
++      hvezdy/TIC_…/orbita/              orbitální fity hvězdy (+ souhrn_orbit.csv)
++      hvezdy/TIC_…/archiv/<datum>/      starší výsledky nahrazené novým výpočtem
++      prehled/                          souhrnné tabulky celého projektu
++        hvezdy.csv, promennost/, revize/, revize_automaticka/, orbity/, stahovani/
++      .taufit/                          vnitřní záznamy běhů (není potřeba otevírat)
++
++Příkazy (spouští je TauFit sám):
++  analyza  – před novým výpočtem přesune neshodné výsledky do archivu a spustí analýzu
++  fit      – orbitální fit po hvězdách do hvezdy/TIC_…/orbita
++  prehled  – obnoví prehled/hvezdy.csv a prehled/orbity/souhrn_orbit.csv
++  import   – zkopíruje starší výsledky (jakákoli starší verze TauFitu / TESS Studia)
++"""
++from __future__ import annotations
++
++import argparse
++import csv
++from collections import defaultdict
++from datetime import datetime
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import shutil
++import sqlite3
++import subprocess
++import sys
++
++HERE = Path(__file__).resolve().parent
++if str(HERE) not in sys.path:
++    sys.path.insert(0, str(HERE))
++
++TIC_RE = re.compile(r"TIC_(\d+)", re.I)
++CADENCE_RE = re.compile(r"(\d+(?:\.\d+)?)(s|sec|min)", re.I)
++ANALYSIS_FILES = ("pm.csv", "track.csv", "fm.csv")
++SKIP_WALK = {"jobs", "graphs", "s_chybami", "period04", "period04_vahy", "__pycache__", ".git", "archiv",
++             "cache", ".fits_cache", "kandidati", "history"}
++ORBIT_FIELDS_FALLBACK = ["tic", "cadence", "status", "P_orb_days", "sigma_P_orb_days", "e", "sigma_e",
++                         "a1_sini_c_s", "sigma_a1_sini_c_s", "reduced_chi2", "result_folder"]
++
++
++# ------------------------------------------------------------------ pomocné
++
++def stars_dir(project):
++    return Path(project) / "hvezdy"
++
++
++def overview_dir(project):
++    return Path(project) / "prehled"
++
++
++def tic_name(value):
++    match = re.fullmatch(r"(?:TIC[_\s]*)?(\d+)", str(value).strip(), re.I)
++    if not match:
++        raise ValueError(f"Neplatné TIC: {value}")
++    return "TIC_" + str(int(match[1]))
++
++
++def cadence_seconds(name):
++    match = CADENCE_RE.fullmatch(str(name))
++    if not match:
++        return None
++    return float(match[1]) * (60 if match[2].lower() == "min" else 1)
++
++
++def read_tics(path):
++    if not path:
++        return None
++    return [tic_name(x) for x in Path(path).read_text(encoding="utf-8-sig").splitlines() if x.split("#")[0].strip()]
++
++
++def stamp():
++    return datetime.now().strftime("%Y-%m-%d_%H%M%S")
++
++
++def file_sig(path):
++    try:
++        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
++    except OSError:
++        return None
++
++
++def read_csv(path):
++    try:
++        with Path(path).open(encoding="utf-8-sig", newline="") as stream:
++            return list(csv.DictReader(stream))
++    except OSError:
++        return []
++
++
++def write_csv(path, rows, fields=None):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    fields = fields or list(dict.fromkeys(k for r in rows for k in r))
++    tmp = path.with_name(path.name + ".tmp")
++    with tmp.open("w", encoding="utf-8", newline="") as stream:
++        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
++        writer.writeheader()
++        writer.writerows(rows)
++    os.replace(tmp, path)
++
++
++def run_engine(script, args):
++    """Spustí výpočetní skript (stejně jako ruční krok) a předává jeho výpis."""
++    cmd = [sys.executable, "-u", "-X", "utf8", str(HERE / "run_engine.py"), script, *args]
++    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
++                               encoding="utf-8", errors="replace")
++    try:
++        for line in process.stdout:
++            print(line.rstrip("\n"), flush=True)
++        return process.wait()
++    except KeyboardInterrupt:
++        process.wait()
++        raise
++
++
++# ------------------------------------------------------------------ stav hvězd
++
++def star_status(project, variability=None, reviews=None):
++    """Co je u každé hvězdy hotové (pro seznam hvězd v aplikaci a prehled/hvezdy.csv)."""
++    root = stars_dir(project)
++    variability = variability if variability is not None else load_variability(project)
++    reviews = reviews if reviews is not None else load_reviews(project)
++    rows = []
++    for star in sorted((d for d in root.glob("TIC_*") if d.is_dir() and TIC_RE.fullmatch(d.name)),
++                       key=lambda d: int(d.name[4:])):
++        data = sorted({d.parent.name for d in star.glob("data/*/metadata.json")}, key=_cad_key)
++        analysis = sorted({d.parent.name for name in ANALYSIS_FILES for d in star.glob(f"analyza/*/{name}")},
++                          key=_cad_key)
++        imported = sorted({d.parent.name for d in star.glob("analyza/*/taufit.json")
++                           if "imported_from" in _json(d)})
++        orbits = [r for r in read_csv(star / "orbita" / "souhrn_orbit.csv") if r.get("status") != "not_fitted"]
++        rows.append(dict(
++            tic=star.name, data=" ".join(data), analysis=" ".join(analysis), imported=" ".join(imported),
++            variability="; ".join(variability.get(star.name.upper(), [])),
++            review="; ".join(f"{cad}: {state}" for cad, state in sorted(reviews.get(star.name.upper(), {}).items(),
++                                                                        key=lambda x: _cad_key(x[0]))),
++            orbits=len(orbits),
++            P_orb_days=_first(orbits, "P_orb_days"), e=_first(orbits, "e"), a1_sini_c_s=_first(orbits, "a1_sini_c_s"),
++            archived=len([d for d in star.glob("archiv/*") if d.is_dir()])))
++    return rows
++
++
++def _cad_key(name):
++    return cadence_seconds(name) or 1e9
++
++
++def _first(rows, key):
++    for r in rows:
++        if r.get(key) not in (None, ""):
++            return r[key]
++    return ""
++
++
++def _json(path):
++    try:
++        return json.loads(Path(path).read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        return {}
++
++
++def load_variability(project):
++    labels = defaultdict(list)
++    for r in read_csv(overview_dir(project) / "promennost" / "charakteristiky_skupin.csv"):
++        text = (r.get("labels") or "").strip()
++        if text:
++            labels[r.get("tic", "").upper()].append(f"{r.get('cadence')}: {text}")
++    return labels
++
++
++REVIEW_LABELS = {"candidate": "kandidát", "none": "bez změny", "check": "ke kontrole", "new": "neposouzeno"}
++
++
++def load_reviews(project):
++    path = overview_dir(project) / "revize" / "revize.sqlite3"
++    result = defaultdict(dict)
++    if not path.is_file():
++        return result
++    try:
++        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
++            for tic, cad, status in db.execute("SELECT tic, cad, status FROM reviews"):
++                result[str(tic).upper()][cad] = REVIEW_LABELS.get(status, status)
++    except sqlite3.Error:
++        pass
++    return result
++
++
++def rebuild_overview(project):
++    """prehled/hvezdy.csv a společný souhrn orbit z orbit jednotlivých hvězd."""
++    write_csv(overview_dir(project) / "hvezdy.csv", star_status(project))
++    rows, errors, fields = [], [], []
++    for star in sorted(stars_dir(project).glob("TIC_*/orbita")):
++        part = read_csv(star / "souhrn_orbit.csv")
++        rows.extend(part)
++        fields.extend(k for r in part for k in r if k not in fields)
++        errors.extend(read_csv(star / "chyby.csv"))
++    write_csv(overview_dir(project) / "orbity" / "souhrn_orbit.csv", rows, fields or ORBIT_FIELDS_FALLBACK)
++    if errors:
++        write_csv(overview_dir(project) / "orbity" / "chyby.csv", errors)
++    else:
++        (overview_dir(project) / "orbity" / "chyby.csv").unlink(missing_ok=True)
++    return len(rows)
++
++
++# ------------------------------------------------------------------ analýza s archivací
++
++def planned_groups(project, tics, cadences):
++    """(hvězda, kadence), které analýza spočítá: stažená data, případně jen vybrané kadence."""
++    out = []
++    for star in sorted(stars_dir(project).glob("TIC_*")):
++        if tics is not None and star.name.upper() not in {t.upper() for t in tics}:
++            continue
++        for meta in sorted(star.glob("data/*/metadata.json")):
++            seconds = cadence_seconds(meta.parent.name)
++            if cadences and (seconds is None or not any(abs(seconds - c) < 1e-6 for c in cadences)):
++                continue
++            out.append((star, meta.parent.name, meta))
++    return out
++
++
++def archive_folder(star, folder, label):
++    dest = star / "archiv" / stamp() / label
++    dest.parent.mkdir(parents=True, exist_ok=True)
++    shutil.move(str(folder), str(dest))
++    return dest
++
++
++def analysis_plan(project, tics, cadences, science):
++    """Skupiny k výpočtu, otisk nastavení a složka běhu (stejné nastavení i data → stejný běh)."""
++    project = Path(project)
++    groups = planned_groups(project, tics, cadences)
++    digest = hashlib.sha256(json.dumps(science).encode()).hexdigest()[:16]
++    data_sig = hashlib.sha256("|".join(f"{s.name}/{c}:{file_sig(m)}" for s, c, m in groups).encode()).hexdigest()
++    ids = ",".join(sorted(t.upper() for t in tics)) if tics else "*"
++    run_dir = project / ".taufit" / "behy" / ("analyza_" + hashlib.sha256(
++        f"{ids}|{digest}|{data_sig}|{cadences}".encode()).hexdigest()[:14])
++    return groups, digest, run_dir, (run_dir / "run.json").is_file()
++
++
++def cmd_analyza(a):
++    project = Path(a.project).resolve()
++    tics = read_tics(a.tic_list)
++    science, extra = json.loads(a.science), json.loads(a.extra or "[]")
++    groups, digest, run_dir, resume = analysis_plan(project, tics, a.cadences, science)
++    if not groups:
++        print("[KNIHOVNA] Pro vybrané hvězdy nejsou stažená data, není co analyzovat.", flush=True)
++        return 2
++    if resume:
++        print("[KNIHOVNA] Navazuji na rozpracovanou analýzu se stejným nastavením.", flush=True)
++        ls_args = ["--resume", str(run_dir)]
++    archived = {}
++    if not resume:
++        for star, cad, meta in groups:
++            folder = star / "analyza" / cad
++            marker = _json(folder / "taufit.json")
++            data_sig = file_sig(meta)
++            same = marker.get("digest") == digest and marker.get("data") == data_sig
++            if folder.exists() and not same:
++                dest = archive_folder(star, folder, "analyza_" + cad)
++                archived[folder] = dest
++                print(f"[KNIHOVNA] {star.name}/{cad}: dřívější analýza přesunuta do {dest.relative_to(star)}", flush=True)
++            folder.mkdir(parents=True, exist_ok=True)
++            (folder / "taufit.json").write_text(json.dumps(
++                dict(digest=digest, data=data_sig, run=str(run_dir), created=datetime.now().isoformat()),
++                ensure_ascii=False, indent=2), encoding="utf-8")
++        if archived:
++            print(f"[KNIHOVNA] Archivováno {len(archived)} dřívějších analýz (nic se nesmazalo).", flush=True)
++        ls_args = ["--root", str(stars_dir(project)), "--out", str(run_dir), *science, *extra, "--results-in-tic"]
++        if tics:
++            ls_args += ["--tic-list", str(a.tic_list)]
++        if a.cadences:
++            ls_args += ["--cadences", *map(str, a.cadences)]
++    print(f"[KNIHOVNA] Analyzuji {len(groups)} dvojic hvězda/kadence.", flush=True)
++    code = run_engine("tess_lombscargle_kompaktni.py", ls_args)
++    if code != 130:   # přerušený běh zůstane, aby šlo navázat
++        restore_failed(archived, run_dir)
++    rebuild_overview(project)
++    return code
++
++
++def has_results(folder):
++    return any((folder / name).is_file() for name in ANALYSIS_FILES)
++
++
++def restore_failed(archived, run_dir):
++    """Nový výpočet hvězdy nedal žádný výsledek → vrátit předchozí výsledek, nepovedený pokus do archivu."""
++    restored = 0
++    for folder, dest in archived.items():
++        if has_results(folder) or not dest.is_dir():
++            continue
++        star = folder.parent.parent
++        if folder.exists():
++            failed = dest.parent / (dest.name + "_nepovedeny_pokus")
++            shutil.move(str(folder), str(failed))
++        shutil.move(str(dest), str(folder))
++        try:
++            dest.parent.rmdir()
++        except OSError:
++            pass
++        restored += 1
++        print(f"[KNIHOVNA] {star.name}/{folder.name}: nový výpočet nedal výsledek, ponechán předchozí výsledek "
++              f"(nepovedený pokus je v archivu).", flush=True)
++    if restored and (run_dir / "run.json").is_file():
++        # stejné nastavení příště spočítat znovu, ne převzít nepovedený běh
++        run_dir.rename(run_dir.with_name(run_dir.name + "_nepovedeno_" + stamp()))
++
++
++# ------------------------------------------------------------------ fit po hvězdách
++
++def cmd_fit(a, fit_args):
++    project = Path(a.project).resolve()
++    jobs = defaultdict(list)
++    if a.candidates:
++        rows = read_csv(a.candidates)
++        fields = list(rows[0].keys()) if rows else ["tic", "cadence", "cadence_s", "pm_support_modes"]
++        for r in rows:
++            try:
++                jobs[tic_name(r.get("tic", ""))].append(r)
++            except ValueError:
++                continue
++    else:
++        fields = None
++        for tic in a.tic or []:
++            jobs[tic_name(tic)] = []
++    if not jobs:
++        print("[KNIHOVNA] Žádná hvězda k orbitálnímu fitu.", flush=True)
++        return 2
++    temp = project / ".taufit" / "fit"
++    temp.mkdir(parents=True, exist_ok=True)
++    codes = {}
++    for index, (tic, rows) in enumerate(sorted(jobs.items(), key=lambda x: int(x[0][4:])), 1):
++        star = stars_dir(project) / tic
++        print(f"\n[KNIHOVNA] Orbita {index}/{len(jobs)}: {tic}", flush=True)
++        if not star.is_dir():
++            print(f"[KNIHOVNA] {tic}: hvězda v projektu není.", flush=True)
++            codes[tic] = 2
++            continue
++        args = ["--root", str(star), "--out", str(star / "orbita")]
++        if rows:
++            path = temp / f"{tic}.csv"
++            write_csv(path, rows, fields)
++            args += ["--candidates", str(path)]
++        else:
++            args += ["--tic", tic[4:]]
++            if a.modes:
++                args += ["--modes", *a.modes]
++        codes[tic] = run_engine("fittovani_orbit_kompaktni.py", args + fit_args)
++    count = rebuild_overview(project)
++    failed = [t for t, c in codes.items() if c not in (0, 1)]
++    print(f"\n[KNIHOVNA] Orbity hotové u {len(codes) - len(failed)} z {len(codes)} hvězd; "
++          f"souhrn: {overview_dir(project) / 'orbity' / 'souhrn_orbit.csv'} ({count} řádků).", flush=True)
++    if failed:
++        print("[KNIHOVNA] Fit selhal u: " + ", ".join(failed), flush=True)
++    if len(failed) == len(codes):
++        return 2
++    return 1 if failed or any(c == 1 for c in codes.values()) else 0
++
++
++# ------------------------------------------------------------------ import starších výsledků
++
++def owner_tic(folder, levels=("data", "tess_ls_results", "analyza")):
++    """TIC složka, ke které patří složka kadence (přeskočí mezistupeň data/tess_ls_results/analyza)."""
++    parent = folder.parent
++    if parent.name in levels:
++        parent = parent.parent
++    match = TIC_RE.fullmatch(parent.name)
++    return "TIC_" + str(int(match[1])) if match else None
++
++
++def classify(source, project):
++    """Projde starou složku a najde data, analýzy, orbity a revize."""
++    data, analyses, orbits, reviews, issues = defaultdict(list), defaultdict(list), [], [], []
++    project = Path(project).resolve()
++    for current, dirs, files in os.walk(source, onerror=lambda e: issues.append(str(e))):
++        folder = Path(current)
++        if folder.resolve() == project or project in folder.resolve().parents:
++            dirs[:] = []
++            continue
++        names = set(files)
++        dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK and not d.startswith((".", "docasne_fits_", "priprava_")))
++        cad = cadence_seconds(folder.name)
++        tic = owner_tic(folder) if cad else None
++        if tic and "metadata.json" in names and ("stitched.txt" in names or (folder / "s_chybami").is_dir()):
++            data[(tic, folder.name)].append(folder)
++            dirs[:] = []
++            continue
++        if tic and "reference.json" in names and names & set(ANALYSIS_FILES):
++            analyses[(tic, folder.name)].append(folder)
++            dirs[:] = []
++            continue
++        if "souhrn_orbit.csv" in names:
++            orbits.append(folder)
++            dirs[:] = [d for d in dirs if not TIC_RE.fullmatch(d) and d != "DEMO"]
++        if "revize.sqlite3" in names:
++            reviews.append(folder)
++    return data, analyses, orbits, reviews, issues
++
++
++def newest(folders, marker):
++    """Ze stejných dvojic hvězda/kadence vybere nejnovější (u analýz preferuje výsledky u hvězdy)."""
++    def key(folder):
++        try:
++            mtime = max((folder / m).stat().st_mtime for m in marker if (folder / m).exists())
++        except ValueError:
++            mtime = 0
++        return (folder.parent.name in ("tess_ls_results", "analyza"), mtime)
++    return max(folders, key=key)
++
++
++def copy_dir(src, dest):
++    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.tmp", "*.lock", "run.lock", "docasne_fits_*",
++                                                              "__pycache__"))
++
++
++def import_reviews(sources, project, report):
++    """Sloučí rozhodnutí ruční revize; aktuální rozhodnutí zůstanou aktuální i po přesunu souborů."""
++    import revize_pm_kompaktni as review
++    target_dir = overview_dir(project) / "revize"
++    target_dir.mkdir(parents=True, exist_ok=True)
++    target = target_dir / "revize.sqlite3"
++    root = stars_dir(project)
++    # pořadí: sjednocená revize, pak nejnovější
++    sources = sorted(sources, key=lambda d: (d.name != "revize_sjednocena",
++                                             -(d / "revize.sqlite3").stat().st_mtime))
++    with sqlite3.connect(target) as db:
++        db.execute('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY,v TEXT NOT NULL)')
++        db.execute('CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY,tic TEXT,cad TEXT,sec REAL,status TEXT,'
++                   'modes TEXT,reason TEXT,note TEXT,stamp TEXT,fit_problem TEXT,updated TEXT,rev INTEGER,snapshot TEXT)')
++        db.execute('CREATE TABLE IF NOT EXISTS cleanup (name TEXT PRIMARY KEY)')
++        existing = {r[0] for r in db.execute("SELECT id FROM reviews")}
++    new_catalog, _ = review.scan(root, target_dir)
++    for source in sources:
++        try:
++            with sqlite3.connect((source / "revize.sqlite3").as_uri() + "?mode=ro", uri=True) as old:
++                old.row_factory = sqlite3.Row
++                rows = [dict(r) for r in old.execute("SELECT * FROM reviews")]
++                meta = dict(old.execute("SELECT k, v FROM meta").fetchall())
++        except sqlite3.Error as exc:
++            report["problems"].append(f"Revize {source}: nelze přečíst ({exc})")
++            continue
++        old_root = Path(meta.get("root", "")) if meta.get("root") else None
++        old_catalog = {}
++        if old_root and old_root.is_dir():
++            try:
++                old_catalog, _ = review.scan(old_root, source)
++            except Exception as exc:  # starý kořen se mohl změnit; rozhodnutí se pak jen označí k potvrzení
++                report["problems"].append(f"Revize {source}: původní podklady nelze ověřit ({exc})")
++        added = refreshed = 0
++        with sqlite3.connect(target) as db:
++            for r in rows:
++                if r["id"] in existing:
++                    continue
++                old_entry, new_entry = old_catalog.get(r["id"]), new_catalog.get(r["id"])
++                if old_entry is not None and new_entry is not None and old_entry.stamp == r["stamp"]:
++                    r["stamp"] = new_entry.stamp          # rozhodnutí bylo aktuální → zůstane aktuální
++                    refreshed += 1
++                db.execute("INSERT INTO reviews VALUES (:id,:tic,:cad,:sec,:status,:modes,:reason,:note,:stamp,"
++                           ":fit_problem,:updated,:rev,:snapshot)", {k: r.get(k) for k in (
++                               "id", "tic", "cad", "sec", "status", "modes", "reason", "note", "stamp", "fit_problem",
++                               "updated", "rev", "snapshot")})
++                existing.add(r["id"])
++                added += 1
++        snaps = source / "kandidati"
++        if snaps.is_dir():
++            shutil.copytree(snaps, target_dir / "kandidati", dirs_exist_ok=True)
++        report["reviews"].append(f"{source}: převzato {added} rozhodnutí ({refreshed} ověřeno jako aktuální)")
++    with sqlite3.connect(target) as db:
++        db.execute("INSERT OR REPLACE INTO meta VALUES ('root', ?)", (str(root),))
++        db.execute("INSERT OR REPLACE INTO meta VALUES ('scope', 'all')")
++    # seznam schválených kandidátů pro fit v novém umístění
++    catalog, _ = review.scan(root, target_dir)
++    app = review.Review(root, target_dir, catalog)
++    app.db.close()
++
++
++def import_orbits(roots, project, report):
++    for root in roots:
++        summary = read_csv(root / "souhrn_orbit.csv")
++        errors = read_csv(root / "chyby.csv")
++        named = set()
++        for r in summary + errors:
++            try:
++                named.add(tic_name(r.get("tic", "")))
++            except ValueError:
++                pass
++        stars = sorted({d.name for d in root.glob("TIC_*") if d.is_dir() and TIC_RE.fullmatch(d.name)} | named)
++        for tic in stars:
++            dest_root = stars_dir(project) / tic / "orbita"
++            source = root / tic
++            if source.is_dir():
++                shutil.copytree(source, dest_root / tic, dirs_exist_ok=True,
++                                ignore=shutil.ignore_patterns("*.tmp", "*.lock"))
++            mine = []
++            for r in summary:
++                if tic_name(r.get("tic", "0")) != tic:
++                    continue
++                folder = Path(r.get("result_folder") or "")
++                try:
++                    rel = folder.relative_to(root)
++                except ValueError:
++                    rel = Path(tic) / folder.parent.name / folder.name if folder.name else None
++                if rel is not None:
++                    r = dict(r, result_folder=str(dest_root / rel))
++                mine.append(r)
++            if mine:
++                current = read_csv(dest_root / "souhrn_orbit.csv")
++                known = {(r.get("cadence"), Path(r.get("result_folder") or "").name) for r in current}
++                merged = current + [r for r in mine if (r.get("cadence"), Path(r.get("result_folder") or "").name) not in known]
++                write_csv(dest_root / "souhrn_orbit.csv", merged)
++            mine_errors = [r for r in errors if r.get("tic") and tic_name(r["tic"]) == tic]
++            if mine_errors:
++                write_csv(dest_root / "chyby.csv", read_csv(dest_root / "chyby.csv") + mine_errors)
++            report["orbits"].append(f"{tic}: {len(mine)} orbit ze složky {root}")
++
++
++def cmd_import(a):
++    project = Path(a.project).resolve()
++    source = Path(a.source).expanduser().resolve()
++    if not source.is_dir():
++        print(f"[IMPORT] Složka neexistuje: {source}", flush=True)
++        return 2
++    if source == project:
++        print("[IMPORT] Nelze importovat projekt sám do sebe.", flush=True)
++        return 2
++    print(f"[IMPORT] Prohledávám {source} …", flush=True)
++    data, analyses, orbits, reviews, issues = classify(source, project)
++    report = defaultdict(list)
++    report["problems"].extend(issues)
++    copied = defaultdict(int)
++    for kind, groups, marker in (("data", data, ("metadata.json",)), ("analyza", analyses, ANALYSIS_FILES)):
++        for (tic, cad), folders in sorted(groups.items(), key=lambda x: (int(x[0][0][4:]), _cad_key(x[0][1]))):
++            chosen = newest(folders, marker)
++            if len(folders) > 1:
++                report["duplicates"].append(f"{tic}/{cad} ({kind}): {len(folders)} kopií, použita {chosen}")
++            dest = stars_dir(project) / tic / kind / cad
++            if dest.exists():
++                report["skipped"].append(f"{tic}/{cad} ({kind}): v projektu už je, ponecháno")
++                continue
++            dest.parent.mkdir(parents=True, exist_ok=True)
++            print(f"[IMPORT] {tic}/{cad}: {kind}", flush=True)
++            copy_dir(chosen, dest)
++            if kind == "analyza":
++                (dest / "taufit.json").write_text(json.dumps(
++                    dict(imported_from=str(chosen), imported=datetime.now().isoformat()), ensure_ascii=False, indent=2),
++                    encoding="utf-8")
++            else:
++                for extra in ("vyber.json", "vyber_kepler.json"):
++                    src = chosen.parent / extra
++                    if src.is_file() and not (dest.parent / extra).exists():
++                        shutil.copy2(src, dest.parent / extra)
++            copied[kind] += 1
++    if orbits:
++        import_orbits(orbits, project, report)
++    if reviews:
++        try:
++            import_reviews(reviews, project, report)
++        except Exception as exc:
++            report["problems"].append(f"Revize se nepodařilo převzít: {exc}")
++    rebuild_overview(project)
++    lines = [f"Import z {source} ({datetime.now():%Y-%m-%d %H:%M})",
++             f"Data: {copied['data']} dvojic hvězda/kadence, analýzy: {copied['analyza']}, "
++             f"orbity: {len(report['orbits'])} hvězd, revize: {len(report['reviews'])}"]
++    titles = dict(orbits="Orbity", reviews="Revize", skipped="Přeskočeno (už v projektu)",
++                  duplicates="Více kopií téhož", problems="Problémy")
++    for key, title in titles.items():
++        if report[key]:
++            lines.append(f"\n{title}:")
++            lines.extend("  " + x for x in report[key])
++    text = "\n".join(lines)
++    print("\n[IMPORT] " + text.replace("\n", "\n[IMPORT] "), flush=True)
++    path = overview_dir(project) / f"import_{stamp()}.txt"
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(text + "\n", encoding="utf-8")
++    print(f"[IMPORT] Protokol: {path}", flush=True)
++    if not (copied["data"] or copied["analyza"] or report["orbits"] or report["reviews"]):
++        print("[IMPORT] Ve složce nebylo nic k převzetí (nebo už všechno v projektu je).", flush=True)
++        return 1
++    return 0
++
++
++# ------------------------------------------------------------------
++
++def main(argv=None):
++    argv = list(sys.argv[1:] if argv is None else argv)
++    passthrough = []
++    if "--" in argv:
++        index = argv.index("--")
++        argv, passthrough = argv[:index], argv[index + 1:]
++    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    sub = p.add_subparsers(dest="command", required=True)
++    an = sub.add_parser("analyza")
++    an.add_argument("--project", required=True)
++    an.add_argument("--tic-list")
++    an.add_argument("--cadences", nargs="*", type=float)
++    an.add_argument("--science", required=True, help="JSON: nastavení, která mění výsledek")
++    an.add_argument("--extra", default="[]", help="JSON: ostatní volby analýzy (grafy, počet úloh)")
++    fi = sub.add_parser("fit")
++    fi.add_argument("--project", required=True)
++    fi.add_argument("--candidates")
++    fi.add_argument("--tic", nargs="*")
++    fi.add_argument("--modes", nargs="*")
++    pr = sub.add_parser("prehled")
++    pr.add_argument("--project", required=True)
++    im = sub.add_parser("import")
++    im.add_argument("--project", required=True)
++    im.add_argument("--source", required=True)
++    a = p.parse_args(argv)
++    if a.command == "analyza":
++        return cmd_analyza(a)
++    if a.command == "fit":
++        return cmd_fit(a, passthrough)
++    if a.command == "prehled":
++        print(f"[KNIHOVNA] Souhrn orbit: {rebuild_overview(a.project)} řádků.", flush=True)
++        return 0
++    return cmd_import(a)
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main())
++    except KeyboardInterrupt:
++        print("\n[KNIHOVNA] Přerušeno; hotové části zůstávají uložené.", flush=True)
++        sys.exit(130)
+diff --git a/engines/pipeline_kompaktni.py b/engines/pipeline_kompaktni.py
+index ac90655..e19c0f0 100644
+--- a/engines/pipeline_kompaktni.py
++++ b/engines/pipeline_kompaktni.py
+@@ -67,6 +67,9 @@ GROUPS = {"2min": ("SPOC", 120), "200s": ("TESS-SPOC", 200),
+ # i společný orbitální fit fungují beze změny. Čas zůstává BTJD = BJD_TDB - 2457000;
+ # pro Kepler je proto záporný (přibližně -2300 až -800).
+ MISSION = "tess"             # "tess", "kepler", "both"
++# Knihovna hvězd TauFitu: data hvězdy do TIC_…/<STAR_SUBDIR>/<kadence>, přehledy do SUMMARY_DIR.
++STAR_SUBDIR = ""             # "" = původní TIC_…/<kadence>; "data" = knihovna hvězd
++SUMMARY_DIR = None           # None = BASE_OUTDIR
+ KEPLER_CADENCE = "lc"        # "lc" = 29,4 min, "sc" = 58,8 s, "both"
+ # složka: (autor v MAST, exptime v archivu [s], uložená celočíselná kadence [s], skutečná kadence [s])
+ KEPLER_GROUPS = {"1765s": ("Kepler", 1800, 1765, 1765.4636), "59s": ("Kepler", 60, 59, 58.8488)}
+@@ -762,7 +765,9 @@ def process_group(search, products, tic, label, outdir, cached=None):
+ 
+ def process_target(tic, run_dir):
+     outdir = run_dir / f"TIC_{tic}"
+-    outdir.mkdir(exist_ok=True)
++    if STAR_SUBDIR:
++        outdir = outdir / STAR_SUBDIR
++    outdir.mkdir(exist_ok=True, parents=True)
+     rows = []
+     if MISSION in ("tess", "both"):
+         rows.append(process_tess(tic, outdir))
+@@ -963,11 +968,13 @@ def main():
+                segmentation_version=SEGMENTATION_VERSION,
+                settings=settings, numpy_version=np.__version__, lightkurve_version=lk.__version__,
+                tics=tics, n_input_unique=len(all_tics))
+-    settings_path = run_dir / "nastaveni.json"
++    summary_dir = Path(SUMMARY_DIR).expanduser().resolve() if SUMMARY_DIR else run_dir
++    summary_dir.mkdir(parents=True, exist_ok=True)
++    settings_path = summary_dir / "nastaveni.json"
+     save_json(settings_path, run)
+     print(f"Načteno {len(all_tics)} unikátních TIC, ke zpracování {len(tics)}. Výstup: {run_dir}", flush=True)
+     needs_review = 0
+-    prehled_path = run_dir / "prehled.csv"
++    prehled_path = summary_dir / "prehled.csv"
+     rows, fieldnames = {}, list(SUMMARY_FIELDS)
+     if prehled_path.is_file() and prehled_path.stat().st_size:
+         with prehled_path.open(encoding="utf-8-sig", newline="") as stream:
+diff --git a/engines/preparation_cli.py b/engines/preparation_cli.py
+index 10fd246..6d1f297 100644
+--- a/engines/preparation_cli.py
++++ b/engines/preparation_cli.py
+@@ -25,6 +25,8 @@ def main():
+                    help="Délka segmentů ve dnech pro Kepler short cadence (jinak jako TESS)")
+     p.add_argument("--segment-points", nargs=3, type=int, metavar=("CIL", "MIN", "MAX"),
+                    help="Délka segmentů podle počtu bodů; pro každou kadenci se převede na dny")
++    p.add_argument("--star-subdir", default="", help="Podsložka hvězdy pro data (knihovna hvězd: data)")
++    p.add_argument("--summary-dir", type=Path, help="Kam uložit prehled.csv a nastaveni.json (jinak --out)")
+     p.add_argument("--mission", choices=("tess", "kepler", "both"), default="tess",
+                    help="Zdroj dat; Kepler a TESS téže hvězdy se ukládají do stejné složky TIC_…")
+     p.add_argument("--kepler-cadence", choices=("lc", "sc", "both"), default="lc",
+@@ -36,6 +38,8 @@ def main():
+             import pipeline_kompaktni as pipeline
+             pipeline.PONECHAT_FITS_CACHE = a.keep_fits
+             pipeline.MISSION, pipeline.KEPLER_CADENCE = a.mission, a.kepler_cadence
++            pipeline.STAR_SUBDIR = a.star_subdir
++            pipeline.SUMMARY_DIR = str(a.summary_dir) if a.summary_dir else None
+             pipeline.SEGMENT_DAYS_BY_GROUP = {"1765s": a.segment_lc and tuple(a.segment_lc),
+                                               "59s": a.segment_sc and tuple(a.segment_sc)}
+             pipeline.SEGMENT_POINTS = a.segment_points and tuple(a.segment_points)
+@@ -53,7 +57,9 @@ def main():
+     pipeline.MIN_COVERAGE, pipeline.MAX_GAP_DAYS = a.coverage, a.gap_days
+     a.out.mkdir(parents=True, exist_ok=True)
+     try:
+-        lock = exclusive_lock(a.out / ".tess_studio_prep.lock")
++        lock_dir = a.summary_dir or a.out          # knihovna: zámek u přehledů, ne mezi hvězdami
++        lock_dir.mkdir(parents=True, exist_ok=True)
++        lock = exclusive_lock(lock_dir / ".tess_studio_prep.lock")
+         lock.__enter__()
+     except BlockingIOError:
+         p.error("V této složce už běží příprava dat.")
+diff --git a/engines/revize_pm_kompaktni.py b/engines/revize_pm_kompaktni.py
+index 22908d9..e9883a2 100644
+--- a/engines/revize_pm_kompaktni.py
++++ b/engines/revize_pm_kompaktni.py
+@@ -48,7 +48,7 @@ FLAGS = {'': 'Bez zvláštní poznámky', 'one':'Pouze jeden přesvědčivý mó
+          'beating':'Možné zázněje / proměnná fáze', 'pb2':'Dvě skupiny v protifázi',
+          'wrap':'Možný fázový skok', 'other':'Jiný důvod'}
+ LABEL = {'new':'Neposouzeno', 'candidate':'Kandidát', 'check':'K prověření', 'none':'Bez průkazu'}
+-SKIP = {'jobs','history','graphs','s_chybami','__pycache__','PM_grafy','period04','period04_vahy','cache'}
++SKIP = {'archiv','orbita','jobs','history','graphs','s_chybami','__pycache__','PM_grafy','period04','period04_vahy','cache'}
+ PNG = b'\x89PNG\r\n\x1a\n'
+ MODE = re.compile(r'F[1-9]\d*\Z')
+ SNAP = re.compile(r'TIC_\d+__[\d.e+-]+s__[a-f0-9]{64}\.png\Z')
+@@ -276,7 +276,7 @@ def scan(root,out,oldfile=None,union=None,*,retained=None,add_for=(),add_all=Fal
+                  and d/x!=out and not (d/x).is_symlink()]
+         cad=d.name;s=seconds(cad)
+         if not s or s<=0: continue
+-        preferred=d.parent.name=='tess_ls_results'
++        preferred=d.parent.name in ('tess_ls_results','analyza')
+         star=d.parent.parent.name if preferred else d.parent.name
+         if not re.fullmatch(r'TIC_\d+',star,re.I): continue
+         png=d/'graphs'/'pm_evolution.png'
+diff --git a/engines/tess_lombscargle_kompaktni.py b/engines/tess_lombscargle_kompaktni.py
+index c4e09df..9990ed6 100644
+--- a/engines/tess_lombscargle_kompaktni.py
++++ b/engines/tess_lombscargle_kompaktni.py
+@@ -1175,7 +1175,8 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
+     if root.name!="s_chybami":
+         for meta in (m for base in search for m in base.rglob("metadata.json")):
+             folder=meta.parent
+-            if (not re.fullmatch(r"TIC_\d+",folder.parent.name,re.I) or cadence_from_name(folder.name) is None
++            owner=folder.parent.parent if folder.parent.name=="data" else folder.parent   # knihovna: TIC_…/data/<kadence>
++            if (not re.fullmatch(r"TIC_\d+",owner.name,re.I) or cadence_from_name(folder.name) is None
+                     or folder.is_relative_to(out)): continue
+             try: md=read_json(meta)
+             except (OSError,ValueError): continue
+@@ -1187,7 +1188,9 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
+     for folder in sorted(set(directories)):
+         index=indexes.get(folder)
+         if folder.is_relative_to(out) or (index is None and not folder.is_dir()): continue
+-        star=folder.parent.parent.name; cadence_name=folder.parent.name
++        library=folder.parent.parent.name=="data"
++        star_dir=folder.parent.parent.parent if library else folder.parent.parent
++        star=star_dir.name; cadence_name=folder.parent.name
+         if not re.fullmatch(r"TIC_\d+",star,re.I) or (selected is not None and star.upper() not in selected): continue
+         cadence=cadence_from_name(cadence_name)
+         if cadences and (cadence is None or not any(np.isclose(cadence,c) for c in cadences)): continue
+@@ -1200,7 +1203,8 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
+         # Keep the raw data tree readable.  With --results-in-tic each group
+         # writes to TIC_.../tess_ls_results/<cadence>/, while the global run
+         # manifest and lock remain in --out.  The default layout is unchanged.
+-        group_output=(folder.parent.parent/"tess_ls_results"/cadence_name
++        # Knihovna hvězd: výsledky vždy u hvězdy v TIC_…/analyza/<kadence>.
++        group_output=(star_dir/("analyza" if library else "tess_ls_results")/cadence_name
+                       if results_in_tic else out/star/cadence_name)
+         groups.append(dict(group=key,star=star,cadence_folder=cadence_name,cadence_s=cadence,
+             stitched=str(folder.parent/"stitched.txt"),segments=list(map(str,paths)),
+diff --git a/taufit.py b/taufit.py
+index 97953a7..09f9860 100644
+--- a/taufit.py
++++ b/taufit.py
+@@ -34,6 +34,7 @@ ENGINES = BASE / "engines"
+ WEB = BASE / "web"
+ sys.path.insert(0, str(ENGINES))
+ import prohlizet_orbity as orbit_gallery
++import knihovna
+ import portable
+ import okno
+ 
+@@ -48,7 +49,8 @@ ACTIONS = {
+     "analysis_list": "Kontrola vstupů analýzy", "analysis_new": "Analýza pulsací",
+     "analysis_resume": "Pokračování analýzy", "reference_plots": "Referenční grafy",
+     "fit_list": "Kontrola seznamu pro fit", "fit": "Orbitální fit",
+-    "demo": "Syntetická orbita", "auto": "Automatický režim", "variability": "Charakterizace proměnnosti", "gallery_export": "Export HTML galerie",
++    "demo": "Syntetická orbita", "auto": "Automatický režim", "variability": "Charakterizace proměnnosti",
++    "import": "Import starších výsledků", "gallery_export": "Export HTML galerie",
+     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
+     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
+ }
+@@ -284,6 +286,13 @@ class Projects:
+             profile[field] = "" if field == "candidates" and not p else str(path_value(p, field))
+         profile["ls_engine"] = enum(payload, "ls_engine", {"auto", "compact", "legacy"}, "auto")
+         profile["orbit_engine"] = enum(payload, "orbit_engine", {"compact", "legacy"}, "compact")
++        previous = self.get(pid) if payload.get("id") else {}
++        if previous.get("layout") == "knihovna" or payload.get("layout") == "knihovna":
++            profile["layout"] = "knihovna"
++            root = Path(profile["data"])
++            profile.update(analysis=str(root / "hvezdy"), pm=str(root / "hvezdy"), candidates="",
++                           review=str(root / "prehled" / "revize"), orbits=str(root / "prehled" / "orbity"),
++                           ls_engine="compact", orbit_engine="compact")
+         main = {k: Path(profile[k]) for k in ("data", "analysis", "pm", "review", "orbits")}
+         if main["data"] == main["analysis"] or main["review"] in (main["data"], main["analysis"], main["pm"]) or main["orbits"] in (main["data"], main["analysis"], main["pm"], main["review"]):
+             raise Problem("Analýza, revize a orbitální výstupy musí mít vlastní složky.")
+@@ -305,11 +314,11 @@ class Projects:
+             raise Problem(f"Složku nelze vytvořit: {exc}") from exc
+         if not os.access(folder, os.W_OK):
+             raise Problem(f"Do složky nelze zapisovat: {folder}")
+-        pm = folder / "analyza_usporna"
+         name = str(payload.get("name") or "").strip() or folder.name or "Projekt"
+-        return self.save(dict(name=name[:70], data=str(folder), analysis=str(pm), pm=str(pm),
+-                              review=str(pm / "PM_grafy" / "revize"), candidates="",
+-                              orbits=str(pm / "orbitalni_fity_spolecne"), ls_engine="compact", orbit_engine="compact"))
++        # Knihovna hvězd: všechno o jedné hvězdě v hvezdy/TIC_…, souhrny v prehled/.
++        return self.save(dict(name=name[:70], data=str(folder), analysis=str(folder / "hvezdy"),
++                              pm=str(folder / "hvezdy"), review=str(folder / "prehled" / "revize"), candidates="",
++                              orbits=str(folder / "prehled" / "orbity"), layout="knihovna"))
+ 
+     def select(self, pid, mode, text):
+         targets = [] if mode == "all" else parse_targets(text, single=(mode == "single"),
+@@ -342,6 +351,26 @@ def selection_name(ids):
+     return f"seznam_{len(ids)}_hvezd_" + hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:8]
+ 
+ 
++def is_library(p):
++    return p.get("layout") == "knihovna"
++
++
++def lib_root(p):
++    return Path(p["data"])
++
++
++def lib_stars(p):
++    return lib_root(p) / "hvezdy"
++
++
++def lib_overview(p):
++    return lib_root(p) / "prehled"
++
++
++def lib_internal(p):
++    return lib_root(p) / ".taufit"
++
++
+ def effective_analysis(p):
+     """Složka výsledků aktuálního výběru hvězd (bez výběru: analýza celého projektu).
+ 
+@@ -350,7 +379,7 @@ def effective_analysis(p):
+     """
+     original = Path(p["analysis"])
+     ids = p.get("targets") or []
+-    if not ids:
++    if not ids or is_library(p):           # knihovna: výsledky jsou vždy u hvězd, výběr je jen filtr
+         return original
+     digest = hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:14]
+     legacy = original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
+@@ -376,6 +405,18 @@ def selection_label(folder):
+ 
+ def list_runs(p):
+     """Všechny složky s orbitálními výsledky v projektu, s lidskými názvy."""
++    if is_library(p):
++        runs = []
++        for summary in lib_stars(p).glob("TIC_*/orbita/souhrn_orbit.csv"):
++            rows = [r for r in knihovna.read_csv(summary)]
++            runs.append(dict(path=str(summary.parent), label="Orbity – TIC " + summary.parent.parent.name[4:],
++                             fits=len(rows), modified=summary.stat().st_mtime, automatic=False))
++        demo = lib_overview(p) / "ukazka_orbity"
++        if (demo / "souhrn_orbit.csv").is_file():
++            runs.append(dict(path=str(demo), label="Syntetická ukázka", fits=1,
++                             modified=(demo / "souhrn_orbit.csv").stat().st_mtime, automatic=False))
++        runs.sort(key=lambda r: r["modified"], reverse=True)
++        return runs
+     analysis = Path(p["analysis"])
+     places = [(analysis, "celý projekt"), (Path(p["pm"]), "celý projekt"), (Path(p["orbits"]).parent, "celý projekt")]
+     for base in (analysis.parent / SELECTIONS_DIR, analysis.parent / ".tess_studio_vybery" / analysis.name):
+@@ -471,6 +512,20 @@ def read_csv(path, query="", limit=100, targets=()):
+ 
+ 
+ def tables(p):
++    if is_library(p):
++        over = lib_overview(p)
++        return {
++            "data": over / "stahovani" / "prehled.csv",
++            "inventory": lib_internal(p) / "inventar" / "prehled.csv",
++            "candidates": over / "revize" / "kandidati_pro_fit.csv",
++            "orbits": over / "orbity" / "souhrn_orbit.csv",
++            "errors": over / "orbity" / "chyby.csv",
++            "catalog": over / "orbity" / "vlastnosti_kandidatu.csv",
++            "variability": over / "promennost" / "charakteristiky_modu.csv",
++            "variability_groups": over / "promennost" / "charakteristiky_skupin.csv",
++            "stars": over / "hvezdy.csv",
++            "auto_candidates": over / "revize_automaticka" / "kandidati_automaticky.csv",
++        }
+     raw, pm, orbit = (Path(p[k]) for k in ("data", "pm", "orbits"))
+     ls = effective_analysis(p)
+     return {
+@@ -519,7 +574,7 @@ def state_for(p):
+         except Problem:
+             pass
+     storage = {key: portable.storage_status(Path(p[key])) for key in ("data", "pm", "orbits")}
+-    return dict(paths=p, tables=tab, data_exists=raw.is_dir(), pm_exists=pm.is_dir(), storage=storage, sep=os.sep,
++    return dict(library=is_library(p), paths=p, tables=tab, data_exists=raw.is_dir(), pm_exists=pm.is_dir(), storage=storage, sep=os.sep,
+                 candidate_path=str(candidate_path(p)), manifest=saved, manifest_error=manifests_error, disk=disk_info(raw),
+                 analysis_used=str(effective), scoped_analysis_exists=scoped, format_hint=format_hint,
+                 scoped_pm_exists=scoped and "pm" in ((saved.get("execution") or {}).get("mode") or []),
+@@ -641,8 +696,186 @@ def variability_command(p, analysis=None):
+                    analysis / "promennost")
+ 
+ 
++def library_download(p, kind, o, url, target_file):
++    """Stažení do hvezdy/TIC_…/data/<kadence>; přehled do prehled/stahovani (inventář do .taufit)."""
++    plain = {k: v for k, v in p.items() if k != "layout"}
++    plain["data"] = str(lib_stars(p))
++    lib_stars(p).mkdir(parents=True, exist_ok=True)
++    cmd = build(plain, kind, o, url, target_file)
++    args = list(cmd.args)
++    if kind == "inventory":
++        index = args.index("--out") + 1
++        args[index] = str(lib_internal(p) / "inventar")
++        return Command(cmd.script, args, Path(args[index]))
++    args += ["--star-subdir", "data", "--summary-dir", str(lib_overview(p) / "stahovani")]
++    return Command(cmd.script, args, lib_overview(p) / "stahovani")
++
++
++def library_analysis_options(o):
++    modes = sequence(o, "modes", {"pm", "fm", "track"})
++    if not modes:
++        raise Problem("Zaškrtni alespoň jeden režim analýzy.")
++    science = ["--mode", *modes, "--nfreq", str(int_value(o, "nfreq", 1, 40, 5)),
++               "--nyquist", enum(o, "nyquist", {"off", "check", "resolve"}, "check")]
++    fmax = float_value(o, "nyquist_fmax", 1, 5000)
++    if fmax is not None:
++        science += ["--nyquist-fmax", str(fmax)]
++    limit = int_value(o, "limit", 0, 100000)
++    if limit:
++        science += ["--limit", str(limit)]
++    extra = ["--plot-level", enum(o, "plot_level", {"summary", "all"}, "summary"),
++             "--workers", str(int_value(o, "workers", 1, 32, 1)), "--no-spectrum-cache"]
++    cadences = [float(c) for c in sequence(o, "cadences", CADENCES)]
++    return science, extra, cadences
++
++
++def library_analysis_args(p, o, target_file):
++    science, extra, cadences = library_analysis_options(o)
++    args = ["analyza", "--project", str(lib_root(p)), "--science", json.dumps(science), "--extra", json.dumps(extra)]
++    if p.get("targets"):
++        args += ["--tic-list", str(target_file)]
++    if cadences:
++        args += ["--cadences", *map(str, cadences)]
++    return args, science, extra, cadences
++
++
++def library_analysis(p, o, target_file, list_only=False):
++    """Analýza do hvezdy/TIC_…/analyza. Nový výpočet s jiným nastavením nebo daty přesune
++    předchozí výsledek do archivu; stejné nastavení jen naváže na hotovou práci."""
++    args, science, extra, cadences = library_analysis_args(p, o, target_file)
++    ids = p.get("targets") or []
++    tics = ["TIC_" + t for t in ids] if ids else None
++    groups, _, run_dir, _ = knihovna.analysis_plan(lib_root(p), tics, cadences, science)
++    if not groups:
++        raise Problem("Pro vybrané hvězdy nejsou stažená data. Nejdřív je stáhni.")
++    if list_only:
++        ls = ["--root", str(lib_stars(p)), "--out", str(lib_internal(p) / "behy" / "kontrola"), *science, *extra,
++              "--results-in-tic", "--list-only"] + (["--tic-list", str(target_file)] if ids else [])
++        if cadences:
++            ls += ["--cadences", *map(str, cadences)]
++        return Command("tess_lombscargle_kompaktni.py", ls, lib_stars(p))
++    return Command("knihovna.py", args, run_dir, ("PRUBEH.txt",))
++
++
++def library_fit_args(o):
++    args = []
++    if flag(o, "joint"):
++        args.append("--joint-cadences")
++    if flag(o, "no_drift"):
++        args.append("--no-drift")
++    if flag(o, "diagonal"):
++        args += ["--covariance", "diagonal"]
++    nums = {k: float_value(o, k, .0001, 1e6) for k in ("period_min", "period_max", "period_guess", "primary_mass")}
++    if nums["period_min"] is not None and nums["period_max"] is not None and nums["period_min"] >= nums["period_max"]:
++        raise Problem("Minimum periody musí být menší než maximum.")
++    for k, v in nums.items():
++        if v is not None:
++            args += ["--" + k.replace("_", "-"), str(v)]
++    return args
++
++
++def library_variability(p, target_file):
++    args = ["--root", str(lib_stars(p)), "--out", str(lib_overview(p) / "promennost")]
++    if p.get("targets"):
++        args += ["--tic-list", str(target_file)]
++    return Command("charakterizace_pm.py", args, lib_overview(p) / "promennost")
++
++
++def build_library(p, kind, o, url, target_file):
++    stars, over = lib_stars(p), lib_overview(p)
++    selected = p.get("targets") or []
++    if kind in {"inventory", "download"}:
++        return library_download(p, kind, o, url, target_file)
++    if kind in {"analysis_new", "analysis_resume", "analysis_list"}:
++        return library_analysis(p, o, target_file, list_only=kind == "analysis_list")
++    if kind == "reference_plots":
++        runs = sorted((d for d in (lib_internal(p) / "behy").glob("analyza_*") if (d / "run.json").is_file()),
++                      key=lambda d: (d / "run.json").stat().st_mtime, reverse=True)
++        if not runs:
++            raise Problem("Zatím neproběhla žádná analýza.")
++        return Command("tess_lombscargle_kompaktni.py", ["--resume", str(runs[0]), "--reference-plots-only"],
++                       runs[0], ("PRUBEH_GRAFU.txt",))
++    if kind == "variability":
++        return library_variability(p, target_file)
++    if kind == "review":
++        style = enum(o, "style", {"manual", "auto"}, "manual")
++        (over / "revize").mkdir(parents=True, exist_ok=True)
++        cmd = [url, style, str(target_file or "-"), "--root", str(stars), "--out", str(over / "revize"),
++               "--port", "0", "--no-open"]
++        return Command("review_worker.py", cmd, over / "revize", role="review")
++    if kind == "demo":
++        out = over / "ukazka_orbity"
++        return Command("fittovani_orbit_kompaktni.py", ["--root", str(stars), "--out", str(out), "--demo"], out,
++                       ("PRUBEH_ORBITY.txt",))
++    if kind in {"fit", "fit_list"}:
++        args = ["fit", "--project", str(lib_root(p))]
++        if enum(o, "source", {"selection", "single"}, "selection") == "single":
++            tic = str(o.get("tic", "")).strip().upper().removeprefix("TIC_").removeprefix("TIC ")
++            if not re.fullmatch(r"\d{1,15}", tic) or int(tic) <= 0:
++                raise Problem("Zadej číselné TIC pro fit jedné hvězdy.")
++            args += ["--tic", str(int(tic))]
++            modes = [x for x in re.split(r"[\s,;]+", str(o.get("fit_modes") or "").upper().strip()) if x]
++            if any(not re.fullmatch(r"F[1-9]\d*", x) for x in modes):
++                raise Problem("Uveď módy ve tvaru F1 F3 F4.")
++            if modes:
++                args += ["--modes", *modes]
++        else:
++            path = over / "revize" / "kandidati_pro_fit.csv"
++            existing(path, "file", "Seznam schválených kandidátů (nejdřív je schval v ruční revizi)")
++            if selected:
++                path = filter_candidates(path, set(selected), target_file.parent)
++            args += ["--candidates", str(path)]
++        fit = library_fit_args(o) + (["--list"] if kind == "fit_list" else [])
++        return Command("knihovna.py", args + ["--", *fit], over / "orbity")
++    if kind == "import":
++        source = existing(path_value(o.get("source"), "složka se staršími výsledky"), "dir", "Složka se staršími výsledky")
++        root = lib_root(p).resolve()
++        if source == root or source.is_relative_to(root):
++            raise Problem("Vyber složku mimo tento projekt.")
++        steps = [dict(title="Import starších výsledků", script="knihovna.py",
++                      args=["import", "--project", str(root), "--source", str(source)], attention_ok=True)]
++        if o.get("variability", True) is not False:
++            var = Command("charakterizace_pm.py", ["--root", str(stars), "--out", str(over / "promennost")])
++            steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
++                              attention_ok=True, optional=True))
++        steps.append(dict(title="Přehled projektu", script="knihovna.py", args=["prehled", "--project", str(root)],
++                          attention_ok=True, optional=True))
++        plan = dict(steps=steps, results={"Přehled hvězd": str(over / "hvezdy.csv")})
++        return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], over)
++    if kind == "auto":
++        if not target_file:
++            raise Problem("Automatický režim potřebuje vybrané hvězdy.")
++        download = o.get("download") if isinstance(o.get("download"), dict) else {}
++        analysis_o = o.get("analysis") if isinstance(o.get("analysis"), dict) else {}
++        dl = library_download(p, "download", download, url, target_file)
++        steps = [dict(title="Stažení a segmentace", script=dl.script, args=list(dl.args), attention_ok=True)]
++        analysis_args = library_analysis_args(p, analysis_o, target_file)[0]
++        steps.append(dict(title="Analýza pulsací", script="knihovna.py", args=analysis_args, attention_ok=True,
++                          needs_data=dict(root=str(stars), tics=list(selected))))
++        var = library_variability(p, target_file)
++        steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
++                          attention_ok=True, optional=True))
++        auto_dir = over / "revize_automaticka"
++        candidates = auto_dir / "kandidati_automaticky.csv"
++        steps.append(dict(title="Automatické třídění (místo ruční revize)", script="trideni_pm_kompaktni.py",
++                          args=["--root", str(stars), "--out", str(auto_dir), "--jen-trideni", "--no-open",
++                                "--port", "0", "--automaticky-seznam", str(candidates)]))
++        fit = library_fit_args(dict(o, joint=o.get("joint", True) is not False))
++        steps.append(dict(title="Orbitální fit", script="knihovna.py",
++                          args=["fit", "--project", str(lib_root(p)), "--candidates", str(candidates), "--", *fit],
++                          needs_candidates=True, attention_ok=True))
++        plan = dict(steps=steps, candidates=str(candidates),
++                    results={"Přehled hvězd": str(over / "hvezdy.csv"),
++                     "Charakteristiky proměnnosti": str(over / "promennost" / "charakteristiky_modu.csv"),
++                     "Orbity": str(over / "orbity" / "souhrn_orbit.csv")})
++        return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], over / "orbity")
++    raise Problem("V knihovně hvězd tento krok není potřeba.")
++
++
+ def build(p, kind, o, url, target_file=None):
+     ensure_drives(p)
++    if is_library(p) and kind not in {"catalog", "gallery_export"}:   # ty pracují s libovolnou složkou orbit
++        return build_library(p, kind, o, url, target_file)
+     if kind == "auto":
+         return build_auto(p, o, url, target_file)
+     if kind == "variability":
+@@ -971,7 +1204,7 @@ class Job:
+             status = (("stopping" if self.stopping else "running") if code is None
+                       else "stopped" if self.stopping or code in (-2, 130)
+                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
+-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability"}
++                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import"}
+                       else "error")
+             logs = list(self.lines)
+             if after is not None:
+@@ -1060,7 +1293,7 @@ def analysis_index(root, selected):
+     for star in stars:
+         if not re.fullmatch(r"TIC_[0-9]+", star.name) or not star.is_dir():
+             continue
+-        for parent in (star, star / "tess_ls_results"):
++        for parent in (star / "analyza", star, star / "tess_ls_results"):
+             if not parent.is_dir():
+                 continue
+             for cad in sorted(parent.iterdir()):
+@@ -1291,9 +1524,10 @@ class Handler(BaseHTTPRequestHandler):
+             return self.obj(read_csv(path, q.get("q", ""), targets=p.get("targets") or ()))
+         if route in {"/api/analysis-index", "/api/analysis-file"}:
+             scoped = q.get("source") == "scoped"
+-            root = effective_analysis(p) if scoped else Path(p["pm"])
++            root = lib_stars(p) if is_library(p) else effective_analysis(p) if scoped else Path(p["pm"])
+             existing(root, "dir", "Složka výsledků analýzy")
+-            ids = set(p.get("targets") or ())
++            # detail hvězdy v knihovně ukazuje kteroukoli hvězdu, ne jen aktuální výběr
++            ids = set() if is_library(p) and q.get("source") == "star" else set(p.get("targets") or ())
+             if route == "/api/analysis-index":
+                 return self.obj(analysis_index(root, ids))
+             pair = q.get("group", "")
+@@ -1302,7 +1536,7 @@ class Handler(BaseHTTPRequestHandler):
+             if not match or name not in ANALYSIS_FILES or (ids and not chosen_tic(match[1], ids)):
+                 raise Problem("Neplatný výsledek analýzy.")
+             star, cad = match.groups()
+-            possibles = [root / star / loc / cad for loc in ("tess_ls_results", "")]
++            possibles = [root / star / loc / cad for loc in ("analyza", "tess_ls_results", "")]
+             folder = next((f for f in possibles if (f / ANALYSIS_FILES[name]).is_file()), None)
+             if folder is None:
+                 raise Problem("Soubor výsledků nebyl nalezen.", 404)
+@@ -1311,11 +1545,32 @@ class Handler(BaseHTTPRequestHandler):
+                 raise Problem("Soubor je mimo složku výsledků.", 403)
+             mime = {".png": "image/png", ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/csv; charset=utf-8")
+             return self.send(200, limited(path, 32 * 1024 * 1024), mime, None if path.suffix in {".png", ".json"} else path.name)
++        if route == "/api/stars":
++            if not is_library(p):
++                return self.obj({"library": False, "stars": []})
++            return self.obj({"library": True, "stars": knihovna.star_status(lib_root(p)),
++                             "selected": p.get("targets") or [], "root": str(lib_root(p))})
++        if route == "/api/star":
++            if not is_library(p):
++                raise Problem("Detail hvězdy je jen v knihovně hvězd.")
++            tic = knihovna.tic_name(q.get("tic", ""))
++            star = lib_stars(p) / tic
++            existing(star, "dir", "Hvězda")
++            variability = [r for r in knihovna.read_csv(lib_overview(p) / "promennost" / "charakteristiky_modu.csv")
++                           if r.get("tic", "").upper() == tic.upper()]
++            orbit = star / "orbita"
++            archive = sorted((d.parent.name + "/" + d.name for d in star.glob("archiv/*/*") if d.is_dir()), reverse=True)
++            return self.obj(dict(
++                tic=tic, folder=str(star), groups=analysis_index(lib_stars(p), {tic[4:]}),
++                data=sorted({m.parent.name for m in star.glob("data/*/metadata.json")}, key=knihovna._cad_key),
++                variability=[{k: r.get(k, "") for k in ("cadence", "mode", "frequency_d_inv", "amp_modulation_index",
++                                                         "delay_rms_s", "labels")} for r in variability],
++                orbit=str(orbit) if (orbit / "souhrn_orbit.csv").is_file() else "", archive=archive))
+         if route == "/api/runs":
+             return self.obj({"runs": list_runs(p)})
+         if route == "/api/gallery":
+             root = normalized_fit_dir(p, q)
+-            return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
++            return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
+         if route == "/api/artifact":
+             path = artifact(normalized_fit_dir(p, q), q)
+             suffix = path.suffix
+diff --git a/tests/check_auto.py b/tests/check_auto.py
+index 910836c..0a1d174 100644
+--- a/tests/check_auto.py
++++ b/tests/check_auto.py
+@@ -92,24 +92,28 @@ def main():
+             got = {k: par[k]["value"] for k in ("P_orb_days", "a1_sini_c_s", "e")}
+             print("Automatic mode fit:", {k: round(v, 3) for k, v in got.items()}, "| modes:", rows[0]["pm_support_modes"])
+             assert abs(got["P_orb_days"] - ck.P_ORB) < .03 * ck.P_ORB and abs(got["a1_sini_c_s"] - ck.A1SINI_C) < .08 * ck.A1SINI_C, got
+-            assert list((base / "disk").rglob("prehled_orbit*.html")), "gallery missing"
+-            # Visible, named results (no hidden folders) offered on the Results page.
++            # Knihovna hvězd: everything about the star in its own folder, summaries in prehled/.
++            project = base / "disk" / "data"
++            star = project / "hvezdy" / f"TIC_{ck.TIC}"
++            assert (star / "orbita" / "souhrn_orbit.csv").is_file() and results[-1].is_relative_to(star / "orbita"), results
++            assert Path(view["output"]) == project / "prehled" / "orbity", view["output"]
++            assert (project / "prehled" / "orbity" / "souhrn_orbit.csv").is_file()
++            stars = call(f"/api/stars?id={pid}")["stars"]
++            assert len(stars) == 1 and stars[0]["orbits"] and stars[0]["analysis"] == "1765s", stars
+             runs = call(f"/api/runs?id={pid}")["runs"]
+-            auto_runs = [r for r in runs if r["automatic"]]
+-            assert auto_runs and auto_runs[0]["label"] == f"Automatické fity – TIC {ck.TIC}", runs
+-            assert "vysledky_vyberu" in auto_runs[0]["path"] and ".tess_studio_vybery" not in auto_runs[0]["path"], runs
+-            assert Path(auto_runs[0]["path"]) == Path(view["output"]), (auto_runs, view["output"])
+-            print("Results page offers:", auto_runs[0]["label"], f"({auto_runs[0]['fits']} fit)")
++            assert runs and runs[0]["label"] == f"Orbity – TIC {ck.TIC}" and Path(runs[0]["path"]) == star / "orbita", runs
++            print("Star page:", stars[0]["tic"], "| data", stars[0]["data"], "| P =", stars[0]["P_orb_days"])
+             # Second run: must continue/reuse the finished analysis instead of failing.
+             again = call("/api/start", {"id": pid, "kind": "auto", "options": {
+                 "download": {"mission": "kepler", "kepler_cadence": "lc"},
+                 "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2", "nyquist": "resolve"}, "joint": True}})
+-            assert "--resume" in again["command"], again["command"][:300]
+             while time.time() < deadline:
+                 view = call(f"/api/job?job={again['id']}")
+                 if view["code"] is not None: break
+                 time.sleep(3)
+-            assert view["code"] in (0, 1) and "[AUTO] Hotovo" in "\n".join(view["log"]), "\n".join(view["log"][-30:])
++            text = "\n".join(view["log"])
++            assert view["code"] in (0, 1) and "[AUTO] Hotovo" in text, "\n".join(view["log"][-30:])
++            assert "Navazuji na rozpracovanou analýzu" in text and "přesunuta do" not in text, text[-3000:]
+             print("Second automatic run reused finished work.")
+         finally:
+             server.kill(); log.close()
+diff --git a/tests/check_frontend.cjs b/tests/check_frontend.cjs
+index 2869bed..b936154 100644
+--- a/tests/check_frontend.cjs
++++ b/tests/check_frontend.cjs
+@@ -33,10 +33,11 @@ class Node {
+ for (const [,tag,id] of html.matchAll(/<([a-z]+)[^>]*\sid="([^"]+)"/g)) inputs.set(id,new Node(tag));
+ const selected={pm:[],fit:[]};
+ const reqs=[], running=[];
++let library=false;
+ const proj={name:'Zkušební SEVER',targets:[],ls_engine:'auto',orbit_engine:'compact',
+   data:'/mnt/TESS data',analysis:'/mnt/TESS data/analyza_usporna',pm:'/mnt/TESS data/analyza_usporna',
+   review:'/mnt/TESS data/analyza_usporna/PM_grafy/revize',orbits:'/mnt/TESS data/analyza_usporna/orbitalni_fity_spolecne',candidates:''};
+-const nav=Object.fromEntries(['targets','analysis','review','fit','results'].map(k=>[k,new Node('button')]));
++const nav=Object.fromEntries(['stars','targets','analysis','review','fit','results'].map(k=>[k,new Node('button')]));
+ for(const k of ['modePm','modeFm','modeTrack']) inputs.get(k).checked=true;
+ for(const [k,v] of Object.entries({plotLevel:'summary',downloadCadence:'all',reviewScope:'regular',reviewStyle:'manual',
+   fitPmSource:'project',analysisOutputSource:'project',reviewSource:'project',fitSource:'selection',fitCombine:'joint'})) inputs.get(k).value=v;
+@@ -47,7 +48,10 @@ const req=async (url,opt)=>{
+   reqs.push({route:u.pathname,body,headers:opt?.headers});
+   if(u.pathname==='/api/projects')return result({sever:proj});
+   if(u.pathname==='/api/state')return result({paths:proj,tables:{},analysis_used:proj.analysis+'/vyber',candidate_path:proj.review+'/kandidati_pro_fit.csv',
+-    data_exists:true,scoped_pm_exists:false,review_is_union:false,orbit_dirs:[proj.orbits]});
++    data_exists:true,scoped_pm_exists:false,review_is_union:false,orbit_dirs:[proj.orbits],library});
++  if(u.pathname==='/api/stars')return result({library:true,stars:[
++    {tic:'TIC_1',data:'1765s',analysis:'1765s',imported:'',variability:'',review:'',orbits:0,archived:0},
++    {tic:'TIC_22',data:'120s',analysis:'',imported:'',variability:'',review:'',orbits:0,archived:0}]});
+   if(u.pathname==='/api/jobs')return result(running);
+   if(u.pathname==='/api/job')return result(running[0]);
+   if(u.pathname==='/api/targets'){
+@@ -65,6 +69,7 @@ const globals={console,URL,URLSearchParams,TextDecoder,fetch:req,setTimeout,clea
+   localStorage:{getItem:()=>null,setItem(){}},
+   window:{scrollTo(){},confirm(){throw new Error('Filtered run unexpectedly requests confirmation.');},addEventListener(){}},
+   document:{
++    body:new Node('body'),
+     getElementById(id){assert(inputs.has(id),id);return inputs.get(id);},
+     createElement(tag){return new Node(tag);},
+     querySelector(q) {
+@@ -103,5 +108,26 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(step.body.options.modes,['pm','fm','track']);
+   assert(reqs.every(r=>r.headers['X-Tess-Session']==='test-session'));
+   await delay();
++  // Knihovna hvězd: akce nad zaškrtnutými hvězdami
++  library=true;
++  await vm.runInContext("switchProject('sever')",ctx);
++  assert.equal(vm.runInContext('view',ctx),'stars');
++  await delay();
++  assert.equal(vm.runInContext('starRows.length',ctx),2);
++  vm.runInContext("starChecked.add('TIC_22')",ctx);
++  await vm.runInContext("starAction('analysis_new')",ctx);
++  assert.deepEqual(proj.targets,['22']);
++  assert.equal(reqs.findLast(x=>x.route==='/api/start').body.kind,'analysis_new');
++  x('starInput').value='';
++  vm.runInContext("starChecked.clear()",ctx);
++  await assert.rejects(vm.runInContext("starAction('download')",ctx),/Napiš do pole/);
++  x('starInput').value='260353074\nKIC 9651065';
++  await vm.runInContext("starAction('auto')",ctx);
++  assert.equal(reqs.findLast(x=>x.route==='/api/targets').body.text,'260353074\nKIC 9651065');
++  x('importSource').value='/media/disk/JIH';x('importVariability').checked=true;
++  await x('importStart').onclick();
++  const imp=reqs.findLast(x=>x.route==='/api/start').body;
++  assert.equal(imp.kind,'import');assert.deepEqual(imp.options,{source:'/media/disk/JIH',variability:true});
++  console.log('Frontend: knihovna hvězd – seznam, akce nad zaškrtnutými i napsanými hvězdami a import ověřeny.');
+   console.log('Frontend: jedno TIC, automatické načtení TXT a volby analýzy ověřeny.');
+ })().catch(err=>{console.error(err);process.exitCode=1;});
+diff --git a/tests/check_knihovna.py b/tests/check_knihovna.py
+new file mode 100644
+index 0000000..5476c64
+--- /dev/null
++++ b/tests/check_knihovna.py
+@@ -0,0 +1,142 @@
++"""Knihovna hvězd end to end (engines only, synthetic Kepler binary on a surrogate archive).
++
++1. new project: download → analysis → variability → automatic triage → per-star orbit fit;
++   everything lands in hvezdy/TIC_…/{data,analyza,orbita} and prehled/;
++2. re-analysis with other settings archives the previous analysis (nothing deleted);
++3. an OLD-layout project (data/, analyza_usporna/, orbitalni_fity/, PM_grafy/revize with a
++   manual decision) is imported by copying: data, analysis, orbits and the review decision
++   (still current, still in the fit list), and a fit runs on the imported results.
++"""
++import csv, json, os, shutil, sqlite3, subprocess, sys, tempfile
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++BASE = HERE.parent
++sys.path.insert(0, str(HERE)); sys.path.insert(0, str(BASE / "engines"))
++import check_kepler as ck
++
++TIC = f"TIC_{ck.TIC}"
++
++
++def run(args, env, timeout=1500, ok=(0, 1)):
++    r = subprocess.run([sys.executable, "-X", "utf8", str(BASE / "engines" / "run_engine.py"), *args], env=env,
++                       capture_output=True, text=True, encoding="utf-8", timeout=timeout)
++    assert r.returncode in ok, (args[0], r.returncode, r.stdout[-3000:], r.stderr[-2000:])
++    return r.stdout
++
++
++def analyza(project, nfreq, tics_file):
++    science = ["--mode", "pm", "--nfreq", str(nfreq), "--nyquist", "resolve"]
++    extra = ["--plot-level", "summary", "--workers", "2", "--no-spectrum-cache"]
++    return ["knihovna.py", "analyza", "--project", str(project), "--tic-list", str(tics_file),
++            "--science", json.dumps(science), "--extra", json.dumps(extra)]
++
++
++def fitted_period(project):
++    rows = list(csv.DictReader((project / "prehled" / "orbity" / "souhrn_orbit.csv").open(encoding="utf-8")))
++    rows = [r for r in rows if r.get("P_orb_days")]
++    assert rows, "no orbit in the project summary"
++    return float(rows[0]["P_orb_days"])
++
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="taufit_knihovna_") as name:
++        work = Path(name).resolve(); fake = work / "fake"
++        (fake / "astroquery").mkdir(parents=True)
++        (fake / "lightkurve.py").write_text(ck.SURROGATE_LK, encoding="utf-8")
++        (fake / "astroquery" / "__init__.py").write_text("", encoding="utf-8")
++        (fake / "astroquery" / "mast.py").write_text(ck.SURROGATE_ASTROQUERY, encoding="utf-8")
++        (fake / "synthetic_star.py").write_text(ck.STAR.format(engines=str(BASE / "engines"), tic=ck.TIC, kic=ck.KIC,
++            p=ck.P_ORB, x=ck.A1SINI_C, e=ck.ECC, w=ck.OMEGA, t0=ck.T0), encoding="utf-8")
++        env = {**os.environ, "PYTHONPATH": str(fake) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1"}
++        tics = work / "cile.txt"; tics.write_text(f"{ck.TIC}\n", encoding="utf-8")
++        P = work / "Nový projekt"
++
++        # 1) new project
++        run(["preparation_cli.py", "--list", str(tics), "--out", str(P / "hvezdy"), "--format", "compact",
++             "--cadence", "2min", "--mission", "kepler", "--kepler-cadence", "lc", "--star-subdir", "data",
++             "--summary-dir", str(P / "prehled" / "stahovani")], env, 300)
++        star = P / "hvezdy" / TIC
++        assert (star / "data" / "1765s" / "stitched.txt").is_file()
++        assert (P / "prehled" / "stahovani" / "prehled.csv").is_file()
++        assert sorted(x.name for x in (P / "hvezdy").iterdir()) == [TIC], list((P / "hvezdy").iterdir())
++        run(analyza(P, 3, tics), env)
++        assert (star / "analyza" / "1765s" / "pm.csv").is_file()
++        run(["charakterizace_pm.py", "--root", str(P / "hvezdy"), "--out", str(P / "prehled" / "promennost")], env, 600)
++        labels = [r["labels"] for r in csv.DictReader((P / "prehled/promennost/charakteristiky_modu.csv").open(encoding="utf-8"))]
++        assert labels and all("dvojhvězda" in l for l in labels), labels
++        assert (star / "analyza" / "1765s" / "graphs" / "promennost.png").is_file()
++        auto = P / "prehled" / "revize_automaticka"
++        run(["trideni_pm_kompaktni.py", "--root", str(P / "hvezdy"), "--out", str(auto), "--jen-trideni", "--no-open",
++             "--port", "0", "--automaticky-seznam", str(auto / "kandidati_automaticky.csv")], env, 600)
++        out = run(["knihovna.py", "fit", "--project", str(P), "--candidates", str(auto / "kandidati_automaticky.csv"),
++                   "--", "--joint-cadences", "--quiet"], env, 900)
++        assert (star / "orbita" / "souhrn_orbit.csv").is_file(), out[-2000:]
++        period = fitted_period(P)
++        assert abs(period - ck.P_ORB) < .03 * ck.P_ORB, period
++        import prohlizet_orbity
++        gallery = prohlizet_orbity.collect(star / "orbita", star / "orbita" / "x.html")
++        assert any(i["current"] and i["kind"] == "fit" for i in gallery["items"]), gallery["items"]
++        print(f"[1] new project: data → analyza → proměnnost → třídění → orbita (P = {period:.1f} d)")
++
++        # 2) re-analysis with other settings → archive
++        run(analyza(P, 2, tics), env)
++        archived = sorted(star.glob("archiv/*/analyza_1765s/pm.csv"))
++        assert archived and (star / "analyza" / "1765s" / "pm.csv").is_file(), list(star.rglob("pm.csv"))
++        # same settings again → nothing archived, finished work reused
++        out = run(analyza(P, 2, tics), env)
++        assert "přesunuta do" not in out and len(list(star.glob("archiv/*"))) == 1, out[-1500:]
++        # a new computation that gives no result keeps the previous result in place
++        before = (star / "analyza" / "1765s" / "pm.csv").read_bytes()
++        out = run(analyza(P, 5, tics), env, ok=(0, 1, 2))
++        if "nový výpočet nedal výsledek" in out:
++            assert (star / "analyza" / "1765s" / "pm.csv").read_bytes() == before
++            assert list(star.glob("archiv/*/analyza_1765s_nepovedeny_pokus")), list(star.rglob("archiv/*/*"))
++            restored = "failed run → previous result kept"
++        else:
++            restored = "(5 modes succeeded here; failure path not exercised)"
++        print("[2] re-analysis: old result archived; same settings reuse without archiving;", restored)
++
++        # 3) old-layout project → import by copying
++        old = work / "STARÝ JIH"
++        shutil.copytree(star / "data" / "1765s", old / TIC / "1765s")
++        shutil.copytree(archived[0].parent, old / "analyza_usporna" / TIC / "1765s")
++        run(["fittovani_orbit_kompaktni.py", "--root", str(old / "analyza_usporna"), "--out", str(old / "orbitalni_fity"),
++             "--tic", str(ck.TIC), "--quiet"], env, 900)
++        import revize_pm_kompaktni as review
++        rev = old / "analyza_usporna" / "PM_grafy" / "revize"; rev.mkdir(parents=True)
++        catalog, _ = review.scan(old / "analyza_usporna", rev)
++        key = f"{TIC}@1765"
++        app = review.Review(old / "analyza_usporna", rev, catalog)
++        with app.db:
++            app.db.execute("INSERT INTO reviews VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
++                           (key, TIC, "1765s", 1765.0, "candidate", json.dumps(["F1", "F2"]), "", "ruční poznámka", catalog[key].stamp,
++                            "", "2026-01-01", 1, None))
++        app.db.close()
++        Q = work / "Importovaný projekt"
++        out = run(["knihovna.py", "import", "--project", str(Q), "--source", str(old)], env, 600)
++        qs = Q / "hvezdy" / TIC
++        assert (qs / "data" / "1765s" / "stitched.txt").is_file(), out
++        assert (qs / "analyza" / "1765s" / "pm.csv").is_file() and "imported_from" in json.loads((qs / "analyza/1765s/taufit.json").read_text())
++        assert (qs / "orbita" / "souhrn_orbit.csv").is_file(), out
++        gallery = prohlizet_orbity.collect(qs / "orbita", qs / "orbita" / "x.html")
++        assert any(i["current"] and i["kind"] == "fit" for i in gallery["items"]), gallery["items"]
++        with sqlite3.connect(Q / "prehled/revize/revize.sqlite3") as db:
++            row = db.execute("SELECT status, note, stamp FROM reviews WHERE id=?", (key,)).fetchone()
++        new_catalog, _ = review.scan(Q / "hvezdy", Q / "prehled/revize")
++        assert row[0] == "candidate" and row[1] == "ruční poznámka" and row[2] == new_catalog[key].stamp, (row, out)
++        fit_list = list(csv.DictReader((Q / "prehled/revize/kandidati_pro_fit.csv").open(encoding="utf-8-sig")))
++        assert fit_list and fit_list[0]["pm_support_modes"] == "F1;F2", fit_list
++        assert list(Q.glob("prehled/import_*.txt"))
++        run(["knihovna.py", "fit", "--project", str(Q), "--candidates", str(Q / "prehled/revize/kandidati_pro_fit.csv"),
++             "--", "--quiet", "--no-cache"], env, 900)
++        assert abs(fitted_period(Q) - ck.P_ORB) < .03 * ck.P_ORB
++        # importing again: nothing duplicated
++        again = run(["knihovna.py", "import", "--project", str(Q), "--source", str(old)], env, 600)
++        assert "v projektu už je" in again
++        print("[3] import: data, analysis, orbit and the manual decision copied; decision stays current; fit works")
++    print("Knihovna hvězd: nový projekt, archivace a import starého projektu ověřeny.")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/check_server.py b/tests/check_server.py
+index a9849be..cda9a56 100644
+--- a/tests/check_server.py
++++ b/tests/check_server.py
+@@ -39,7 +39,7 @@ def main():
+             folder = base / "Externí disk" / "TESS data"
+             created = post("/api/projects/quick", {"name": "Moje hvězdy", "folder": str(folder)})
+             pid = created["id"]; prof = created["projects"][pid]
+-            assert folder.is_dir() and prof["pm"] == str(folder / "analyza_usporna"), prof
++            assert folder.is_dir() and prof["layout"] == "knihovna" and prof["pm"] == str(folder / "hvezdy"), prof
+             st = get(f"/api/state?id={pid}")
+             assert st["storage"]["data"] == "ok" and st["sep"] == os.sep
+             from urllib.parse import urlencode
+@@ -47,8 +47,19 @@ def main():
+             assert "drives" in picker and any(e["name"] == "Externí disk" for e in picker["entries"])
+             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
+             st = get(f"/api/state?id={pid}")
+-            assert "vysledky_vyberu" in st["analysis_used"] and "seznam_2_hvezd_" in st["analysis_used"], st["analysis_used"]
++            assert st["library"] is True, st
++            stars = get(f"/api/stars?id={pid}")
++            assert stars["library"] and stars["stars"] == [] and stars["selected"] == ["260353074", "279613634"], stars
+             assert get(f"/api/runs?id={pid}") == {"runs": []}
++            # an older project (explicit paths, e.g. JIH/SEVER) keeps the original layout
++            old = base / "Starý projekt"; pm = old / "analyza_usporna"
++            made = post("/api/projects", {"name": "Starý", "data": str(old), "analysis": str(pm), "pm": str(pm),
++                                          "review": str(pm / "PM_grafy" / "revize"), "orbits": str(pm / "orbitalni_fity_spolecne")})
++            oid = made["id"]; assert made["projects"][oid].get("layout") != "knihovna", made
++            post("/api/targets", {"id": oid, "mode": "txt", "text": "260353074\nTIC 279613634"})
++            ost = get(f"/api/state?id={oid}")
++            assert not ost["library"] and "vysledky_vyberu" in ost["analysis_used"] and "seznam_2_hvezd_" in ost["analysis_used"], ost
++            assert get(f"/api/stars?id={oid}") == {"library": False, "stars": []}
+             outside = http(url + "/api/open", "POST", hj, {"id": pid, "path": str(base)})
+             assert outside[0] == 403, outside
+             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {
+diff --git a/web/index.html b/web/index.html
+index 9f9bb84..75589d9 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -15,6 +15,7 @@
+       <div class="brand"><img src="/favicon.svg" alt=""><div><strong>TauFit</strong><small>Pulsace a binární pohyb</small></div></div>
+       <label class="project-control">Datový projekt<select id="project" aria-label="Datový projekt"></select></label>
+       <nav aria-label="Kroky zpracování">
++        <button data-view="stars" class="lib-only"><span>★</span> Hvězdy</button>
+         <button data-view="targets" aria-current="page"><span>01</span> Cíle a data</button>
+         <button data-view="analysis"><span>02</span> Analýza pulsací</button>
+         <button data-view="review"><span>03</span> Ruční revize</button>
+@@ -28,6 +29,36 @@
+       <header class="topbar"><div id="breadcrumbs">Pracovní prostor / Cíle a data</div><div class="row"><span id="scope" class="pill">Vyber cíle</span><button id="activityToggle" class="tiny outline" aria-expanded="false">Průběh úloh</button></div></header>
+       <div id="alert" role="status" hidden></div>
+ 
++      <section id="view-stars" class="view" hidden>
++        <div class="intro"><span class="eyebrow">Knihovna hvězd</span><h1>Hvězdy</h1><p>Všechno o každé hvězdě je na jednom místě. Zaškrtni hvězdy v seznamu (nebo je napiš) a zvol akci. Výsledky najdeš kliknutím na hvězdu.</p></div>
++        <section class="card">
++          <div class="fields">
++            <label>Nové hvězdy (TIC nebo KIC, jedna na řádek)<textarea id="starInput" rows="3" placeholder="260353074&#10;KIC 9651065"></textarea></label>
++            <label class="filecontrol">Načíst seznam z TXT<input id="starFile" type="file" accept=".txt,text/plain"></label>
++          </div>
++          <div class="row actions"><button data-staraction="download" class="outline">Stáhnout</button><button data-staraction="analysis_new" class="outline">Analyzovat</button><button data-staraction="variability" class="outline">Charakterizovat proměnnost</button><button data-staraction="auto" class="primary">Udělat vše automaticky</button></div>
++          <p id="starTarget" class="muted fine"></p>
++          <p class="muted fine">Akce se týká zaškrtnutých hvězd; když žádnou nezaškrtneš, hvězd napsaných v poli. Podrobné nastavení stahování je na kartě <b>Cíle a data</b>, analýzy na kartě <b>Analýza pulsací</b>. Nový výpočet hvězdy nic nesmaže: předchozí výsledek se přesune do jejího archivu.</p>
++        </section>
++        <section class="card">
++          <div class="line"><h2>Hvězdy v projektu <span id="starCount" class="muted fine"></span></h2>
++            <div class="row wrap"><input id="starFilter" type="search" placeholder="Najít TIC" aria-label="Najít TIC"><button id="starsReload" class="outline tiny">Obnovit</button><button id="importOpen" class="outline tiny">Importovat starší výsledky</button><button data-open="project" class="text-btn">Otevřít složku projektu</button></div></div>
++          <div id="starTable" class="table-wrap"><p class="muted">Načítám…</p></div>
++        </section>
++        <section id="starDetail" class="card" hidden>
++          <div class="line"><h2 id="starTitle"></h2><div class="row"><button id="starOpen" class="outline tiny">Otevřít složku hvězdy</button><button id="starClose" class="text-btn">Zavřít</button></div></div>
++          <p id="starSummary" class="muted fine"></p>
++          <h3>Analýza pulsací</h3>
++          <div class="row wrap gap"><label>Kadence<select id="starCadence"></select></label><div id="starFiles" class="row wrap"></div></div>
++          <p id="starHint" class="muted fine"></p>
++          <img id="starPlot" class="science-plot" alt="Graf analýzy hvězdy" hidden>
++          <div id="starVariability"></div>
++          <h3>Orbita</h3>
++          <div id="starOrbit"><p class="muted">—</p></div>
++          <details id="starArchive" class="advanced" hidden><summary>Archiv starších výsledků</summary><ul id="starArchiveList"></ul></details>
++        </section>
++      </section>
++
+       <section id="view-targets" class="view">
+         <div class="intro"><span class="eyebrow">01 / Vstup</span><h1>Cíle a data</h1><p>Zadej jednu hvězdu nebo načti seznam. Výběr se použije v analýze, revizi i orbitálním fitu.</p></div>
+         <div class="layout">
+@@ -42,12 +73,12 @@
+               <label>Obsah seznamu <textarea id="txtText" rows="6" placeholder="260353074&#10;TIC 279613634&#10;KIC 9651065"></textarea></label>
+               <p class="muted fine">Jedna hvězda na řádek. Hvězdy z Kepleru zadej jako „KIC 1234567“ – převedou se na TIC, aby data z TESS i Kepleru byla ve stejné složce. Prázdné řádky, komentáře za # a duplicity se přeskočí.</p>
+             </div>
+-            <div class="row"><button id="applyTargets" class="primary">Použít tento výběr</button><button id="allTargets" class="text-btn">Celý existující projekt</button></div>
++            <div class="row"><button id="applyTargets" class="primary">Použít tento výběr</button><button id="allTargets" class="text-btn"><span class="nolib">Celý existující projekt</span><span class="lib-only">Všechny hvězdy projektu</span></button></div>
+             <div id="selectionInfo" class="notice"></div>
+           </section>
+           <section class="card overview">
+             <h2>Aktuální projekt</h2>
+-            <div class="group"><div><span class="eyebrow">Stažená data</span><div id="dataPath" class="path">—</div><button class="text-btn" data-open="data">Otevřít složku</button></div><div><span class="eyebrow">Výsledky tohoto výběru</span><div id="analysisPath" class="path">—</div><button class="text-btn" data-open="analysis">Otevřít složku</button></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
++            <div class="group"><div><span class="eyebrow"><span class="nolib">Stažená data</span><span class="lib-only">Složka projektu</span></span><div id="dataPath" class="path">—</div><button class="text-btn" data-open="data">Otevřít složku</button></div><div><span class="eyebrow"><span class="nolib">Výsledky tohoto výběru</span><span class="lib-only">Hvězdy projektu</span></span><div id="analysisPath" class="path">—</div><button class="text-btn" data-open="analysis">Otevřít složku</button></div><div><span class="eyebrow">Volné místo</span><div id="diskSpace">—</div></div></div>
+             <button id="editProject" class="outline tiny">Změnit cesty</button>
+           </section>
+         </div>
+@@ -141,7 +172,7 @@
+         </section>
+         <section id="analysisOutputs" class="card" hidden>
+           <div class="line"><h2>Grafy a tabulky módů</h2><button id="reloadAnalysisOutputs" class="outline tiny">Obnovit</button></div>
+-          <div class="row wrap gap"><label>Zdroj výsledků<select id="analysisOutputSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label><label>Najít TIC<input id="scanQuery" type="search" placeholder="číslo TIC"></label><label>TIC a kadence<select id="analysisGroup"></select></label><div id="analysisFileActions" class="row wrap"></div></div>
++          <div class="row wrap gap"><label class="nolib">Zdroj výsledků<select id="analysisOutputSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label><label>Najít TIC<input id="scanQuery" type="search" placeholder="číslo TIC"></label><label>TIC a kadence<select id="analysisGroup"></select></label><div id="analysisFileActions" class="row wrap"></div></div>
+           <p id="analysisHint" class="muted"></p><img id="analysisPlot" class="science-plot" alt="Graf analýzy pulsací" hidden>
+         </section>
+       </section>
+@@ -150,15 +181,15 @@
+         <div class="intro"><span class="eyebrow">03 / Posouzení</span><h1>Ruční revize PM</h1><p>Prohlédni společné zpoždění. U každé kadence rozhodni, jestli je kandidát, a které módy použiješ.</p></div>
+         <section class="card">
+           <div class="fields">
+-            <label>Zdroj PM výsledků<select id="reviewSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label>
++            <label class="nolib">Zdroj PM výsledků<select id="reviewSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label>
+             <label>Režim<select id="reviewStyle"><option value="manual">Ruční revize</option><option value="auto">Ruční revize s automatickými návrhy</option></select></label>
+-            <label>Seznam k revizi<select id="reviewScope"><option value="regular">Běžná revize</option><option value="extend">Navázat na sjednocení a doplnit TIC</option><option value="cadences">Doplnit kadence schválených TIC</option><option value="union">Sjednotit starší CSV</option></select></label>
++            <label class="nolib">Seznam k revizi<select id="reviewScope"><option value="regular">Běžná revize</option><option value="extend">Navázat na sjednocení a doplnit TIC</option><option value="cadences">Doplnit kadence schválených TIC</option><option value="union">Sjednotit starší CSV</option></select></label>
+           </div>
+           <label id="unionBox" hidden>Absolutní cesty k CSV nebo složkám (jedna na řádek)<textarea id="unionLists" rows="3"></textarea></label>
+           <div id="reviewPath" class="path muted fine"></div>
+           <div class="row actions"><button data-run="review" class="primary">Otevřít ruční revizi</button><button id="reviewStop" class="outline" hidden>Zavřít revizi</button><a id="openReviewTab" target="_blank" rel="noopener" hidden>Otevřít v samostatné kartě</a><button data-table="candidates" class="text-btn">Schválené kadence a módy</button></div>
+           <p class="muted fine">Automatické návrhy jsou pomůcka. Do seznamu pro fit vstupují ručně schválené kadence s použitelnými podklady.</p>
+-          <details class="advanced"><summary>Starší nástroje</summary><div class="row actions"><button data-run="legacy_triage" class="outline">Původní třídění</button><button data-run="legacy_gallery" class="outline">Export PM grafů (kopie PNG)</button></div></details>
++          <details class="advanced nolib"><summary>Starší nástroje</summary><div class="row actions"><button data-run="legacy_triage" class="outline">Původní třídění</button><button data-run="legacy_gallery" class="outline">Export PM grafů (kopie PNG)</button></div></details>
+         </section>
+         <iframe id="reviewFrame" title="Ruční revize kandidátů" hidden></iframe>
+       </section>
+@@ -167,14 +198,14 @@
+         <div class="intro"><span class="eyebrow">04 / Keplerův model</span><h1>Orbitální fit</h1><p>Fituj schválené kombinace TIC, kadence a módu. Pro opakovaný fit si můžeš vybrat i jeden objekt.</p></div>
+         <section class="card">
+           <div class="fields">
+-            <label>Zdroj PM výsledků<select id="fitPmSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label>
++            <label class="nolib">Zdroj PM výsledků<select id="fitPmSource"><option value="project">Uložené výsledky projektu</option><option value="scoped">Analýza aktuálního výběru</option></select></label>
+             <label>Vstup pro fit<select id="fitSource"><option value="selection">Seznam schválených kandidátů</option><option value="single">Kontrolní fit jednoho TIC</option></select></label>
+             <label>Práce s kadencemi<select id="fitCombine"><option value="separate">Fitovat zvlášť</option><option value="joint">Společný fit kadencí jednoho TIC</option></select></label>
+           </div>
+           <p class="muted fine" id="fitHint"></p>
+           <div class="fields" id="fitSingle" hidden><label>TIC pro fit<input id="fitTic" type="text" inputmode="numeric" placeholder="např. 260353074"></label><label>Módy (volitelné)<input id="fitModes" type="text" placeholder="např. F1 F3 F4"></label></div>
+           <div class="row cadence" data-cadences="fit"><label class="check"><input type="checkbox" value="120"> 2 min</label><label class="check"><input type="checkbox" value="200"> 200 s</label><label class="check"><input type="checkbox" value="600"> 10 min</label><label class="check"><input type="checkbox" value="1765"> Kepler LC</label><label class="check"><input type="checkbox" value="59"> Kepler SC</label><span class="muted fine">Bez zaškrtnutí: všechny dostupné podle vstupu.</span></div>
+-          <label>Výstupní složka orbit<div class="field-pick"><input id="fitOut" type="text" placeholder="/absolutní/cesta"><button data-pick="fitOut" class="tiny outline">Vybrat</button></div></label>
++          <label class="nolib">Výstupní složka orbit<div class="field-pick"><input id="fitOut" type="text" placeholder="/absolutní/cesta"><button data-pick="fitOut" class="tiny outline">Vybrat</button></div></label>
+           <details class="advanced"><summary>Parametry orbitálního fitu</summary>
+             <div class="fields">
+               <label>Dolní mez periody [d]<input id="periodMin" type="number" step="any" placeholder="podle segmentů"></label>
+@@ -243,13 +274,23 @@
+       <div class="line"><h2 id="settingsHeading">Nastavení projektu</h2><button class="icon" data-close="settings" aria-label="Zavřít">×</button></div>
+       <p class="muted">Na JIHu a SEVERu můžeš použít složky, ve kterých už máš výsledky. Pro jiný vzorek založ další projekt.</p>
+       <label>Název projektu<input id="projectName" maxlength="70"></label>
+-      <div class="group" id="settingsPaths"></div>
++      <div class="group nolib" id="settingsPaths"></div>
++      <p class="muted fine lib-only">Knihovna hvězd: všechno je ve složce projektu <span id="settingsRoot" class="path"></span>. Data, analýzy a orbity jsou ve složkách jednotlivých hvězd (hvezdy/TIC_…), souhrny v prehled/.</p>
+       <details class="advanced"><summary>Verze výpočtů</summary><div class="fields">
+         <label hidden>Verze analýzy<select id="lsEngine"><option value="auto">Automaticky z run.json</option><option value="compact">Úsporná</option><option value="legacy">Původní</option></select></label>
+         <label hidden>Verze orbitálního fitu<select id="orbitEngine"><option value="compact">Úsporná</option><option value="legacy">Původní · s podrobnými exporty</option></select></label>
+       </div></details>
+       <p id="settingsError" class="error" hidden></p>
+-      <div class="row actions"><button id="saveProject" class="primary">Uložit projekt</button><button id="newProject" class="outline">Vytvořit nový projekt</button><button id="fillPaths" class="text-btn">Odvodit cesty ze složky dat</button><button id="quickProject" class="text-btn">Nový projekt z jedné složky</button></div>
++      <div class="row actions"><button id="saveProject" class="primary">Uložit projekt</button><button id="newProject" class="outline">Vytvořit nový projekt</button><button id="fillPaths" class="text-btn nolib">Odvodit cesty ze složky dat</button><button id="quickProject" class="text-btn">Nový projekt z jedné složky</button></div>
++    </div>
++  </dialog>
++  <dialog id="importDialog">
++    <div class="dialog-body"><div class="line"><h2>Importovat starší výsledky</h2><button class="icon" data-close="importDialog" aria-label="Zavřít">×</button></div>
++      <p class="muted">Vyber složku se staršími výsledky (např. JIH nebo SEVER na externím disku, nebo projekt ze starší verze). TauFit ji celou prohledá a <b>zkopíruje</b> do tohoto projektu stažená data, analýzy pulsací, ruční revizi i orbitální fity, roztříděné podle hvězd. Původní složka zůstane beze změny; po kontrole ji můžeš smazat. Hvězdy, které už v projektu jsou, se nepřepíšou.</p>
++      <label>Složka se staršími výsledky<div class="field-pick"><input id="importSource" placeholder="např. /media/disk/diplomka/tess_batch_spoc_jih"><button data-pick="importSource" class="tiny outline">Vybrat</button></div></label>
++      <label class="check"><input id="importVariability" type="checkbox" checked> Po importu spočítat charakteristiky proměnnosti (u velkých vzorků může trvat delší dobu)</label>
++      <p id="importError" class="error" hidden></p>
++      <div class="row actions"><button id="importStart" class="primary">Importovat</button></div>
+     </div>
+   </dialog>
+   <dialog id="welcome">
+diff --git a/web/studio.css b/web/studio.css
+index 57766d0..35d0aae 100644
+--- a/web/studio.css
++++ b/web/studio.css
+@@ -125,3 +125,13 @@ td {max-width:300px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+ }
+ .navfoot button{margin-left:auto;background:transparent;color:#dcebe7;border:1px solid #4f6e6b}
+ .navfoot button:hover{background:#25463f;color:#fff}
++
++body:not(.library) .lib-only{display:none!important}
++body.library .nolib{display:none!important}
++#starTable table td:first-child,#starTable table th:first-child{width:2.2rem}
++#starTable tbody tr{cursor:pointer}
++#starTable tbody tr:hover{background:#eef5f3}
++#starTable tbody tr.active{background:#dcefea}
++.status-ok{color:#106252;font-weight:600}
++.status-none{color:#9aa5a2}
++.orbit-card{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border-top:1px solid #dbe5e4;padding-top:10px;margin-top:8px}
+diff --git a/web/studio.js b/web/studio.js
+index 2489377..1607eb7 100644
+--- a/web/studio.js
++++ b/web/studio.js
+@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
+ const fieldValue = id => $(id).value.trim();
+ const checked = id => $(id).checked;
+ const token = document.querySelector('meta[name=tess-session]').content;
+-const names = {targets:'Cíle a data', analysis:'Analýza pulsací', review:'Ruční revize', fit:'Orbitální fit', results:'Výsledky'};
++const names = {stars:'Hvězdy', targets:'Cíle a data', analysis:'Analýza pulsací', review:'Ruční revize', fit:'Orbitální fit', results:'Výsledky'};
+ const labels = {
+   data:'Přehled stažených dat', inventory:'Dostupnost v archivu', analysis:'Přehled analýzy',
+   candidates:'Schválené kadence a módy', orbits:'Souhrn orbit', errors:'Odložené fity',
+@@ -35,6 +35,7 @@ let picker=null, currentGallery=null, galleryRows=[], orbitIndex=0, statsGenerat
+ let analysisRows=[], analysisImageGeneration=0, stateGeneration=0, galleryGeneration=0, analysisGeneration=0;
+ let galleryUrl='', analysisUrl='', activeReview='', currentTableOptions={};
+ let desiredFitOut='', previousTargets='', outputPreferences={};
++let starRows=[], starChecked=new Set(), starShown='', starGeneration=0, starPlotUrl='', starGroups=[];
+ const fileHeaders = {'X-Tess-Session':token};
+ const urlFor = (path, params={}) => path + '?' + new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined && v!==null));
+ const endpoint = (path, params={}) => urlFor(path, {id:pid, ...params});
+@@ -117,6 +118,7 @@ function tabs(which) {
+     else nav.removeAttribute('aria-current');
+   }
+   $('breadcrumbs').textContent=(projects[pid]?.name||'Pracovní prostor')+' / '+names[which];
++  if(which==='stars') loadStars().catch(error);
+   if(which==='results') loadRuns().then(()=>{ if(!currentGallery && fieldValue('resultDir')) loadGallery(false).catch(error); }).catch(error);
+   window.scrollTo({top:0});
+ }
+@@ -195,6 +197,8 @@ async function refreshState(reset=false) {
+   projectState=d;
+   const p=d.paths;
+   projects[pid]=p;
++  document.body.classList.toggle('library',!!d.library);
++  $('settingsRoot').textContent=p.data;
+   $('dataPath').textContent=p.data+(d.storage?.data==='missing_drive'?' (disk není připojený)':d.data_exists?'':' (složka zatím chybí)');
+   const offline=Object.entries(d.storage||{}).filter(([,v])=>v==='missing_drive').map(([k])=>k);
+   if(offline.length) say('Disk s daty projektu není připojený ('+offline.map(k=>p[k]).join(', ')+'). Připoj ho, nebo změň cesty v Nastavení projektu.',true);
+@@ -237,7 +241,10 @@ async function switchProject(id) {
+   $('galleryPanel').hidden=true;$('analysisOutputs').hidden=true;
+   $('jobLog').textContent='Zatím neběží žádná úloha.';
+   renderReview();
++  starRows=[];starChecked=new Set();starShown='';$('starDetail').hidden=true;
+   await refreshState(true);
++  if(projectState?.library && view==='targets') view='stars';
++  if(!projectState?.library && view==='stars') view='targets';
+   tabs(view);
+   await poll();
+ }
+@@ -256,6 +263,7 @@ const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] inp
+ 
+ function actionOptions(kind) {
+   if(kind==='variability') return {};
++  if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability')};
+   if(kind==='auto') {
+     return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
+             joint:checked('autoJoint'), no_drift:checked('autoNoDrift')};
+@@ -368,6 +376,16 @@ async function poll() {
+       if(j.role==='review' && j.status==='error') {
+         say('Ruční revize se neotevřela. Podrobnost je v průběhu úloh.',true);showActivity(true);
+       } else if(j.status==='error') say(j.title+': úloha skončila chybou. Podrobnost je v průběhu.',true);
++      else if(projectState?.library && ['done','attention','stopped'].includes(j.status) && j.role!=='review') {
++        const messages={auto:'Automatický režim je hotový. Výsledky najdeš u jednotlivých hvězd (klikni na hvězdu).',
++          import:'Import je hotový. Starší výsledky jsou zkopírované k jednotlivým hvězdám.',
++          fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.'};
++        say(j.status==='stopped'?j.title+': přerušeno.':(messages[j.kind]||j.title+': '+states[j.status]+'.')+
++            (j.status==='attention'?' Některé kroky skončily s upozorněním, projdi průběh.':''),j.status==='attention');
++        if(['auto','import'].includes(j.kind) && j.status!=='stopped') tabs('stars');
++        else if(view==='stars') loadStars().catch(error);
++        if(starShown) showStar(starShown).catch(()=>{});
++      }
+       else if(j.kind==='auto' && ['done','attention'].includes(j.status) && j.output) {
+         lastJobOut=j.output; outputPreferences[pid]=j.output; $('resultDir').value=j.output;
+         const runs=await loadRuns(j.output).catch(()=>[]);
+@@ -597,7 +615,7 @@ async function loadRuns(prefer) {
+ }
+ async function openFolder(which) {
+   const st=projectState||{};
+-  const path={data:st.paths?.data, analysis:st.analysis_used, results:fieldValue('resultDir')}[which];
++  const path={data:st.paths?.data, project:st.paths?.data, analysis:st.analysis_used, results:fieldValue('resultDir')}[which];
+   if(!path) throw new Error('Složka zatím neexistuje.');
+   await api('/api/open',{id:pid,path});
+ }
+@@ -799,6 +817,179 @@ window.addEventListener('keydown',e=>{
+   if(e.key==='ArrowLeft'||e.key==='ArrowRight') {e.preventDefault();moveOrbit(e.key==='ArrowLeft'?-1:1);}
+ });
+ 
++// ---------- Knihovna hvězd ----------
++const cadText=list=>list?list.split(' ').filter(Boolean).join(', '):'';
++function starStatus(text, empty='—') {
++  return el('span', text||empty, text?'status-ok':'status-none');
++}
++async function loadStars() {
++  if(!projectState?.library) return;
++  const gen=++starGeneration, rpid=pid;
++  const d=await api(endpoint('/api/stars'));
++  if(gen!==starGeneration || rpid!==pid) return;
++  starRows=d.stars||[];
++  const known=new Set(starRows.map(r=>r.tic));
++  starChecked=new Set([...starChecked].filter(t=>known.has(t)));
++  renderStars();
++}
++function renderStars() {
++  const q=fieldValue('starFilter').replace(/^TIC[_ ]*/i,'');
++  const rows=starRows.filter(r=>!q||r.tic.includes(q));
++  const box=$('starTable');
++  $('starCount').textContent=starRows.length?'('+human(starRows.length)+')':'';
++  if(!starRows.length) {
++    box.replaceChildren(el('p','Projekt zatím nemá žádné hvězdy. Napiš TIC nahoře a zvol Stáhnout nebo Udělat vše automaticky, nebo importuj starší výsledky.','muted'));
++    updateStarTarget();return;
++  }
++  const table=document.createElement('table'), head=document.createElement('tr');
++  const all=document.createElement('input');all.type='checkbox';all.setAttribute('aria-label','Vybrat všechny zobrazené');
++  all.checked=rows.length>0&&rows.every(r=>starChecked.has(r.tic));
++  all.onchange=()=>{for(const r of rows) all.checked?starChecked.add(r.tic):starChecked.delete(r.tic);renderStars();};
++  const th0=document.createElement('th');th0.append(all);head.append(th0);
++  for(const h of ['Hvězda','Data','Analýza','Proměnnost','Revize','Orbita','Archiv']) head.append(el('th',h));
++  const thead=document.createElement('thead');thead.append(head);
++  const body=document.createElement('tbody');
++  for(const r of rows) {
++    const tr=document.createElement('tr');
++    if(r.tic===starShown) tr.className='active';
++    const box1=document.createElement('input');box1.type='checkbox';box1.checked=starChecked.has(r.tic);
++    box1.setAttribute('aria-label','Vybrat '+r.tic);
++    box1.onclick=e=>e.stopPropagation();
++    box1.onchange=()=>{box1.checked?starChecked.add(r.tic):starChecked.delete(r.tic);updateStarTarget();};
++    const c0=document.createElement('td');c0.append(box1);tr.append(c0);
++    const cells=[el('strong','TIC '+r.tic.slice(4)), starStatus(cadText(r.data)),
++      starStatus(cadText(r.analysis)+(r.imported?' (import)':'')),
++      el('span',r.variability||'—',r.variability?'':'status-none'),
++      el('span',r.review||'—',r.review?'':'status-none'),
++      starStatus(r.orbits?(r.P_orb_days?'P = '+human(r.P_orb_days,4)+' d':r.orbits+' výsledek'):''),
++      el('span',r.archived?String(r.archived):'—',r.archived?'':'status-none')];
++    for(const c of cells) {const td=document.createElement('td');td.append(c);tr.append(td);}
++    tr.onclick=()=>showStar(r.tic).catch(error);
++    body.append(tr);
++  }
++  table.append(thead,body);
++  box.replaceChildren(table);
++  updateStarTarget();
++}
++function typedStars() {
++  return $('starInput').value.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
++}
++function updateStarTarget() {
++  const n=starChecked.size, typed=typedStars().length;
++  $('starTarget').textContent=n?'Akce proběhne pro '+human(n)+' zaškrtnut'+(n===1?'ou hvězdu':n<5?'é hvězdy':'ých hvězd')+'.'
++    : typed?'Akce proběhne pro '+human(typed)+' napsan'+(typed===1?'ou hvězdu':typed<5?'é hvězdy':'ých hvězd')+'.'
++    : 'Není nic zaškrtnuto ani napsáno: analýza a proměnnost proběhnou pro všechny hvězdy projektu.';
++}
++async function starAction(kind) {
++  if(!pid) throw new Error('Nejdřív vyber projekt.');
++  const ids=starChecked.size?[...starChecked].map(t=>t.slice(4)):typedStars();
++  if(!ids.length && ['download','auto'].includes(kind))
++    throw new Error('Napiš do pole TIC nebo KIC hvězd, které se mají stáhnout, nebo hvězdy zaškrtni v seznamu.');
++  const r=await api('/api/targets',{id:pid,mode:ids.length?'txt':'all',text:ids.join('\n')});
++  projects[pid].targets=r.targets;targetDirty=false;
++  hydrateSelection();
++  await refreshState(false);
++  await start(kind);
++  if(!starChecked.size) $('starInput').value='';
++  updateStarTarget();
++}
++async function showStar(tic) {
++  const gen=++starGeneration;
++  const d=await api(endpoint('/api/star',{tic}));
++  if(gen!==starGeneration) return;
++  starShown=d.tic;
++  for(const tr of $('starTable').querySelectorAll('tbody tr')) tr.classList.toggle('active',tr.querySelector('strong')?.textContent==='TIC '+d.tic.slice(4));
++  $('starDetail').hidden=false;
++  $('starTitle').textContent='TIC '+d.tic.slice(4);
++  $('starSummary').textContent=(d.data.length?'Stažená data: '+d.data.join(', ')+'.':'Data zatím nejsou stažená.')+' Složka: '+d.folder;
++  $('starOpen').onclick=guard(()=>api('/api/open',{id:pid,path:d.folder}));
++  starGroups=d.groups||[];
++  const sel=$('starCadence');sel.replaceChildren();
++  for(const g of starGroups) option(sel,g.id,g.cadence);
++  $('starHint').textContent=starGroups.length?'':'Analýza pulsací zatím není hotová. Zaškrtni hvězdu a zvol Analyzovat.';
++  showStarGroup();
++  // proměnnost
++  const v=$('starVariability');v.replaceChildren();
++  if(d.variability.length) {
++    v.append(el('h3','Proměnnost'));
++    v.append(makeTable(['Kadence','Mód','Frekvence [d⁻¹]','Modulace amplitudy','Rozptyl zpoždění [s]','Popis'],
++      d.variability.map(r=>({'Kadence':r.cadence,'Mód':r.mode,'Frekvence [d⁻¹]':human(r.frequency_d_inv,7),
++        'Modulace amplitudy':human(r.amp_modulation_index,3),'Rozptyl zpoždění [s]':human(r.delay_rms_s,4),'Popis':r.labels||'—'}))));
++  }
++  // orbita
++  const o=$('starOrbit');o.replaceChildren();
++  if(!d.orbit) o.append(el('p','Orbitální fit zatím neproběhl. Pro kandidáty ho spustí Udělat vše automaticky, nebo ruční revize a karta Orbitální fit.','muted'));
++  else {
++    const gal=await api(endpoint('/api/gallery',{directory:d.orbit}));
++    if(gen!==starGeneration) return;
++    const items=gal.items.filter(x=>x.current).length?gal.items.filter(x=>x.current):gal.items;
++    for(const row of items.slice(0,4)) {
++      const card=el('div',undefined,'orbit-card'), facts=el('div',undefined,'facts'), p=row.parameters||{};
++      card.append(el('strong',row.cadence+' · '+(orbitKinds[row.kind]||row.kind)));
++      fact(facts,'Oběžná perioda [d]',param(p.P_orb_days));fact(facts,'Excentricita',param(p.e));
++      fact(facts,'a₁ sin i / c [s]',param(p.a1_sini_c_s));fact(facts,'Redukované χ²',human(row.chi));
++      card.append(facts);
++      if(row.error) card.append(el('p',row.error,'error'));
++      if(row.image) {
++        const img=document.createElement('img');img.className='science-plot';img.alt='Orbita '+d.tic;
++        request(endpoint('/api/artifact',{directory:gal.directory,fit:row.id,file:'orbita.png'})).then(r=>r.blob())
++          .then(b=>{if(gen===starGeneration) img.src=URL.createObjectURL(b);}).catch(()=>img.remove());
++        card.append(img);
++      }
++      o.append(card);
++    }
++    o.append(button('Otevřít ve Výsledcích',guard(async ()=>{
++      $('resultDir').value=gal.directory;tabs('results');await loadRuns(gal.directory);await loadGallery(false);
++    }),'outline'));
++  }
++  $('starArchive').hidden=!d.archive.length;
++  $('starArchiveList').replaceChildren(...d.archive.map(a=>el('li',a.replace('/',' · '))));
++  $('starDetail').scrollIntoView({behavior:'smooth',block:'start'});
++}
++function showStarGroup() {
++  const g=starGroups.find(x=>x.id===fieldValue('starCadence'));
++  const bar=$('starFiles');bar.replaceChildren();
++  $('starPlot').hidden=true;
++  if(!g) return;
++  const url=key=>endpoint('/api/analysis-file',{source:'star',group:g.id,file:key});
++  const order=['variability_plot','pm_plot','track_plot','fm_plot','reference_plot'];
++  const plots=order.filter(k=>g.files.includes(k));
++  const showPlot=async key=>{
++    const gen=++analysisImageGeneration;
++    const blob=await (await request(url(key))).blob();
++    if(gen!==analysisImageGeneration) return;
++    if(starPlotUrl) URL.revokeObjectURL(starPlotUrl);
++    starPlotUrl=URL.createObjectURL(blob);$('starPlot').src=starPlotUrl;$('starPlot').hidden=false;
++  };
++  for(const key of g.files) {
++    if(key==='nyquist') continue;
++    bar.append(button(analysisNames[key]||key,guard(()=>key.endsWith('_plot')?showPlot(key):download(url(key),g.tic+'_'+g.cadence+'_'+key+'.csv'))));
++  }
++  if(plots.length) showPlot(plots.includes('pm_plot')?'pm_plot':plots[0]).catch(error);
++}
++for(const b of document.querySelectorAll('[data-staraction]')) b.addEventListener('click',guard(()=>starAction(b.dataset.staraction)));
++$('starsReload').onclick=guard(loadStars);
++$('starFilter').oninput=renderStars;
++$('starInput').oninput=updateStarTarget;
++$('starCadence').onchange=showStarGroup;
++$('starClose').onclick=()=>{$('starDetail').hidden=true;starShown='';renderStars();};
++$('starFile').onchange=guard(async ()=>{
++  const file=$('starFile').files[0];
++  if(!file) return;
++  if(file.size>1024*1024) throw new Error('TXT soubor musí být menší než 1 MiB.');
++  $('starInput').value=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
++  $('starFile').value='';starChecked.clear();renderStars();
++});
++$('importOpen').onclick=()=>{smallError('importError',null);$('importDialog').showModal();};
++$('importStart').onclick=async ()=>{
++  smallError('importError',null);
++  try {
++    if(!fieldValue('importSource')) throw new Error('Vyber složku se staršími výsledky.');
++    await start('import');
++    $('importDialog').close();
++  } catch(e) {smallError('importError',e);}
++};
++
+ function refreshSegmentation() {
+   const points=fieldValue('segmentBy')==='points';
+   $('segDays').hidden=points;$('segPoints').hidden=!points;

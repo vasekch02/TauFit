@@ -92,24 +92,28 @@ def main():
             got = {k: par[k]["value"] for k in ("P_orb_days", "a1_sini_c_s", "e")}
             print("Automatic mode fit:", {k: round(v, 3) for k, v in got.items()}, "| modes:", rows[0]["pm_support_modes"])
             assert abs(got["P_orb_days"] - ck.P_ORB) < .03 * ck.P_ORB and abs(got["a1_sini_c_s"] - ck.A1SINI_C) < .08 * ck.A1SINI_C, got
-            assert list((base / "disk").rglob("prehled_orbit*.html")), "gallery missing"
-            # Visible, named results (no hidden folders) offered on the Results page.
+            # Knihovna hvězd: everything about the star in its own folder, summaries in prehled/.
+            project = base / "disk" / "data"
+            star = project / "hvezdy" / f"TIC_{ck.TIC}"
+            assert (star / "orbita" / "souhrn_orbit.csv").is_file() and results[-1].is_relative_to(star / "orbita"), results
+            assert Path(view["output"]) == project / "prehled" / "orbity", view["output"]
+            assert (project / "prehled" / "orbity" / "souhrn_orbit.csv").is_file()
+            stars = call(f"/api/stars?id={pid}")["stars"]
+            assert len(stars) == 1 and stars[0]["orbits"] and stars[0]["analysis"] == "1765s", stars
             runs = call(f"/api/runs?id={pid}")["runs"]
-            auto_runs = [r for r in runs if r["automatic"]]
-            assert auto_runs and auto_runs[0]["label"] == f"Automatické fity – TIC {ck.TIC}", runs
-            assert "vysledky_vyberu" in auto_runs[0]["path"] and ".tess_studio_vybery" not in auto_runs[0]["path"], runs
-            assert Path(auto_runs[0]["path"]) == Path(view["output"]), (auto_runs, view["output"])
-            print("Results page offers:", auto_runs[0]["label"], f"({auto_runs[0]['fits']} fit)")
+            assert runs and runs[0]["label"] == f"Orbity – TIC {ck.TIC}" and Path(runs[0]["path"]) == star / "orbita", runs
+            print("Star page:", stars[0]["tic"], "| data", stars[0]["data"], "| P =", stars[0]["P_orb_days"])
             # Second run: must continue/reuse the finished analysis instead of failing.
             again = call("/api/start", {"id": pid, "kind": "auto", "options": {
                 "download": {"mission": "kepler", "kepler_cadence": "lc"},
                 "analysis": {"modes": ["pm"], "nfreq": "3", "workers": "2", "nyquist": "resolve"}, "joint": True}})
-            assert "--resume" in again["command"], again["command"][:300]
             while time.time() < deadline:
                 view = call(f"/api/job?job={again['id']}")
                 if view["code"] is not None: break
                 time.sleep(3)
-            assert view["code"] in (0, 1) and "[AUTO] Hotovo" in "\n".join(view["log"]), "\n".join(view["log"][-30:])
+            text = "\n".join(view["log"])
+            assert view["code"] in (0, 1) and "[AUTO] Hotovo" in text, "\n".join(view["log"][-30:])
+            assert "Navazuji na rozpracovanou analýzu" in text and "přesunuta do" not in text, text[-3000:]
             print("Second automatic run reused finished work.")
         finally:
             server.kill(); log.close()

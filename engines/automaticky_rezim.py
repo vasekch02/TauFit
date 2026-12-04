@@ -56,7 +56,8 @@ def downloaded(spec):
     """Hvězdy z výběru, které mají stažená a segmentovaná data (metadata.json v kadenci)."""
     root = Path(spec["root"])
     tics = spec.get("tics") or [d.name[4:] for d in root.glob("TIC_*") if d.is_dir()]
-    return [t for t in tics if any((root / f"TIC_{t}").glob("*/metadata.json"))]
+    return [t for t in tics if any((root / f"TIC_{t}").glob("*/metadata.json"))
+            or any((root / f"TIC_{t}").glob("data/*/metadata.json"))]   # knihovna hvězd
 
 
 def main():

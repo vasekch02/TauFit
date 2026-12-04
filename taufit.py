@@ -34,6 +34,7 @@ ENGINES = BASE / "engines"
 WEB = BASE / "web"
 sys.path.insert(0, str(ENGINES))
 import prohlizet_orbity as orbit_gallery
+import knihovna
 import portable
 import okno
 
@@ -48,7 +49,8 @@ ACTIONS = {
     "analysis_list": "Kontrola vstupů analýzy", "analysis_new": "Analýza pulsací",
     "analysis_resume": "Pokračování analýzy", "reference_plots": "Referenční grafy",
     "fit_list": "Kontrola seznamu pro fit", "fit": "Orbitální fit",
-    "demo": "Syntetická orbita", "auto": "Automatický režim", "variability": "Charakterizace proměnnosti", "gallery_export": "Export HTML galerie",
+    "demo": "Syntetická orbita", "auto": "Automatický režim", "variability": "Charakterizace proměnnosti",
+    "import": "Import starších výsledků", "gallery_export": "Export HTML galerie",
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
 }
@@ -284,6 +286,13 @@ class Projects:
             profile[field] = "" if field == "candidates" and not p else str(path_value(p, field))
         profile["ls_engine"] = enum(payload, "ls_engine", {"auto", "compact", "legacy"}, "auto")
         profile["orbit_engine"] = enum(payload, "orbit_engine", {"compact", "legacy"}, "compact")
+        previous = self.get(pid) if payload.get("id") else {}
+        if previous.get("layout") == "knihovna" or payload.get("layout") == "knihovna":
+            profile["layout"] = "knihovna"
+            root = Path(profile["data"])
+            profile.update(analysis=str(root / "hvezdy"), pm=str(root / "hvezdy"), candidates="",
+                           review=str(root / "prehled" / "revize"), orbits=str(root / "prehled" / "orbity"),
+                           ls_engine="compact", orbit_engine="compact")
         main = {k: Path(profile[k]) for k in ("data", "analysis", "pm", "review", "orbits")}
         if main["data"] == main["analysis"] or main["review"] in (main["data"], main["analysis"], main["pm"]) or main["orbits"] in (main["data"], main["analysis"], main["pm"], main["review"]):
             raise Problem("Analýza, revize a orbitální výstupy musí mít vlastní složky.")
@@ -305,11 +314,11 @@ class Projects:
             raise Problem(f"Složku nelze vytvořit: {exc}") from exc
         if not os.access(folder, os.W_OK):
             raise Problem(f"Do složky nelze zapisovat: {folder}")
-        pm = folder / "analyza_usporna"
         name = str(payload.get("name") or "").strip() or folder.name or "Projekt"
-        return self.save(dict(name=name[:70], data=str(folder), analysis=str(pm), pm=str(pm),
-                              review=str(pm / "PM_grafy" / "revize"), candidates="",
-                              orbits=str(pm / "orbitalni_fity_spolecne"), ls_engine="compact", orbit_engine="compact"))
+        # Knihovna hvězd: všechno o jedné hvězdě v hvezdy/TIC_…, souhrny v prehled/.
+        return self.save(dict(name=name[:70], data=str(folder), analysis=str(folder / "hvezdy"),
+                              pm=str(folder / "hvezdy"), review=str(folder / "prehled" / "revize"), candidates="",
+                              orbits=str(folder / "prehled" / "orbity"), layout="knihovna"))
 
     def select(self, pid, mode, text):
         targets = [] if mode == "all" else parse_targets(text, single=(mode == "single"),
@@ -342,6 +351,26 @@ def selection_name(ids):
     return f"seznam_{len(ids)}_hvezd_" + hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:8]
 
 
+def is_library(p):
+    return p.get("layout") == "knihovna"
+
+
+def lib_root(p):
+    return Path(p["data"])
+
+
+def lib_stars(p):
+    return lib_root(p) / "hvezdy"
+
+
+def lib_overview(p):
+    return lib_root(p) / "prehled"
+
+
+def lib_internal(p):
+    return lib_root(p) / ".taufit"
+
+
 def effective_analysis(p):
     """Složka výsledků aktuálního výběru hvězd (bez výběru: analýza celého projektu).
 
@@ -350,7 +379,7 @@ def effective_analysis(p):
     """
     original = Path(p["analysis"])
     ids = p.get("targets") or []
-    if not ids:
+    if not ids or is_library(p):           # knihovna: výsledky jsou vždy u hvězd, výběr je jen filtr
         return original
     digest = hashlib.sha256("\n".join(ids).encode("ascii")).hexdigest()[:14]
     legacy = original.parent / ".tess_studio_vybery" / original.name / ("TIC_" + ids[0] if len(ids)==1 else "TXT_" + digest)
@@ -376,6 +405,18 @@ def selection_label(folder):
 
 def list_runs(p):
     """Všechny složky s orbitálními výsledky v projektu, s lidskými názvy."""
+    if is_library(p):
+        runs = []
+        for summary in lib_stars(p).glob("TIC_*/orbita/souhrn_orbit.csv"):
+            rows = [r for r in knihovna.read_csv(summary)]
+            runs.append(dict(path=str(summary.parent), label="Orbity – TIC " + summary.parent.parent.name[4:],
+                             fits=len(rows), modified=summary.stat().st_mtime, automatic=False))
+        demo = lib_overview(p) / "ukazka_orbity"
+        if (demo / "souhrn_orbit.csv").is_file():
+            runs.append(dict(path=str(demo), label="Syntetická ukázka", fits=1,
+                             modified=(demo / "souhrn_orbit.csv").stat().st_mtime, automatic=False))
+        runs.sort(key=lambda r: r["modified"], reverse=True)
+        return runs
     analysis = Path(p["analysis"])
     places = [(analysis, "celý projekt"), (Path(p["pm"]), "celý projekt"), (Path(p["orbits"]).parent, "celý projekt")]
     for base in (analysis.parent / SELECTIONS_DIR, analysis.parent / ".tess_studio_vybery" / analysis.name):
@@ -471,6 +512,20 @@ def read_csv(path, query="", limit=100, targets=()):
 
 
 def tables(p):
+    if is_library(p):
+        over = lib_overview(p)
+        return {
+            "data": over / "stahovani" / "prehled.csv",
+            "inventory": lib_internal(p) / "inventar" / "prehled.csv",
+            "candidates": over / "revize" / "kandidati_pro_fit.csv",
+            "orbits": over / "orbity" / "souhrn_orbit.csv",
+            "errors": over / "orbity" / "chyby.csv",
+            "catalog": over / "orbity" / "vlastnosti_kandidatu.csv",
+            "variability": over / "promennost" / "charakteristiky_modu.csv",
+            "variability_groups": over / "promennost" / "charakteristiky_skupin.csv",
+            "stars": over / "hvezdy.csv",
+            "auto_candidates": over / "revize_automaticka" / "kandidati_automaticky.csv",
+        }
     raw, pm, orbit = (Path(p[k]) for k in ("data", "pm", "orbits"))
     ls = effective_analysis(p)
     return {
@@ -519,7 +574,7 @@ def state_for(p):
         except Problem:
             pass
     storage = {key: portable.storage_status(Path(p[key])) for key in ("data", "pm", "orbits")}
-    return dict(paths=p, tables=tab, data_exists=raw.is_dir(), pm_exists=pm.is_dir(), storage=storage, sep=os.sep,
+    return dict(library=is_library(p), paths=p, tables=tab, data_exists=raw.is_dir(), pm_exists=pm.is_dir(), storage=storage, sep=os.sep,
                 candidate_path=str(candidate_path(p)), manifest=saved, manifest_error=manifests_error, disk=disk_info(raw),
                 analysis_used=str(effective), scoped_analysis_exists=scoped, format_hint=format_hint,
                 scoped_pm_exists=scoped and "pm" in ((saved.get("execution") or {}).get("mode") or []),
@@ -641,8 +696,186 @@ def variability_command(p, analysis=None):
                    analysis / "promennost")
 
 
+def library_download(p, kind, o, url, target_file):
+    """Stažení do hvezdy/TIC_…/data/<kadence>; přehled do prehled/stahovani (inventář do .taufit)."""
+    plain = {k: v for k, v in p.items() if k != "layout"}
+    plain["data"] = str(lib_stars(p))
+    lib_stars(p).mkdir(parents=True, exist_ok=True)
+    cmd = build(plain, kind, o, url, target_file)
+    args = list(cmd.args)
+    if kind == "inventory":
+        index = args.index("--out") + 1
+        args[index] = str(lib_internal(p) / "inventar")
+        return Command(cmd.script, args, Path(args[index]))
+    args += ["--star-subdir", "data", "--summary-dir", str(lib_overview(p) / "stahovani")]
+    return Command(cmd.script, args, lib_overview(p) / "stahovani")
+
+
+def library_analysis_options(o):
+    modes = sequence(o, "modes", {"pm", "fm", "track"})
+    if not modes:
+        raise Problem("Zaškrtni alespoň jeden režim analýzy.")
+    science = ["--mode", *modes, "--nfreq", str(int_value(o, "nfreq", 1, 40, 5)),
+               "--nyquist", enum(o, "nyquist", {"off", "check", "resolve"}, "check")]
+    fmax = float_value(o, "nyquist_fmax", 1, 5000)
+    if fmax is not None:
+        science += ["--nyquist-fmax", str(fmax)]
+    limit = int_value(o, "limit", 0, 100000)
+    if limit:
+        science += ["--limit", str(limit)]
+    extra = ["--plot-level", enum(o, "plot_level", {"summary", "all"}, "summary"),
+             "--workers", str(int_value(o, "workers", 1, 32, 1)), "--no-spectrum-cache"]
+    cadences = [float(c) for c in sequence(o, "cadences", CADENCES)]
+    return science, extra, cadences
+
+
+def library_analysis_args(p, o, target_file):
+    science, extra, cadences = library_analysis_options(o)
+    args = ["analyza", "--project", str(lib_root(p)), "--science", json.dumps(science), "--extra", json.dumps(extra)]
+    if p.get("targets"):
+        args += ["--tic-list", str(target_file)]
+    if cadences:
+        args += ["--cadences", *map(str, cadences)]
+    return args, science, extra, cadences
+
+
+def library_analysis(p, o, target_file, list_only=False):
+    """Analýza do hvezdy/TIC_…/analyza. Nový výpočet s jiným nastavením nebo daty přesune
+    předchozí výsledek do archivu; stejné nastavení jen naváže na hotovou práci."""
+    args, science, extra, cadences = library_analysis_args(p, o, target_file)
+    ids = p.get("targets") or []
+    tics = ["TIC_" + t for t in ids] if ids else None
+    groups, _, run_dir, _ = knihovna.analysis_plan(lib_root(p), tics, cadences, science)
+    if not groups:
+        raise Problem("Pro vybrané hvězdy nejsou stažená data. Nejdřív je stáhni.")
+    if list_only:
+        ls = ["--root", str(lib_stars(p)), "--out", str(lib_internal(p) / "behy" / "kontrola"), *science, *extra,
+              "--results-in-tic", "--list-only"] + (["--tic-list", str(target_file)] if ids else [])
+        if cadences:
+            ls += ["--cadences", *map(str, cadences)]
+        return Command("tess_lombscargle_kompaktni.py", ls, lib_stars(p))
+    return Command("knihovna.py", args, run_dir, ("PRUBEH.txt",))
+
+
+def library_fit_args(o):
+    args = []
+    if flag(o, "joint"):
+        args.append("--joint-cadences")
+    if flag(o, "no_drift"):
+        args.append("--no-drift")
+    if flag(o, "diagonal"):
+        args += ["--covariance", "diagonal"]
+    nums = {k: float_value(o, k, .0001, 1e6) for k in ("period_min", "period_max", "period_guess", "primary_mass")}
+    if nums["period_min"] is not None and nums["period_max"] is not None and nums["period_min"] >= nums["period_max"]:
+        raise Problem("Minimum periody musí být menší než maximum.")
+    for k, v in nums.items():
+        if v is not None:
+            args += ["--" + k.replace("_", "-"), str(v)]
+    return args
+
+
+def library_variability(p, target_file):
+    args = ["--root", str(lib_stars(p)), "--out", str(lib_overview(p) / "promennost")]
+    if p.get("targets"):
+        args += ["--tic-list", str(target_file)]
+    return Command("charakterizace_pm.py", args, lib_overview(p) / "promennost")
+
+
+def build_library(p, kind, o, url, target_file):
+    stars, over = lib_stars(p), lib_overview(p)
+    selected = p.get("targets") or []
+    if kind in {"inventory", "download"}:
+        return library_download(p, kind, o, url, target_file)
+    if kind in {"analysis_new", "analysis_resume", "analysis_list"}:
+        return library_analysis(p, o, target_file, list_only=kind == "analysis_list")
+    if kind == "reference_plots":
+        runs = sorted((d for d in (lib_internal(p) / "behy").glob("analyza_*") if (d / "run.json").is_file()),
+                      key=lambda d: (d / "run.json").stat().st_mtime, reverse=True)
+        if not runs:
+            raise Problem("Zatím neproběhla žádná analýza.")
+        return Command("tess_lombscargle_kompaktni.py", ["--resume", str(runs[0]), "--reference-plots-only"],
+                       runs[0], ("PRUBEH_GRAFU.txt",))
+    if kind == "variability":
+        return library_variability(p, target_file)
+    if kind == "review":
+        style = enum(o, "style", {"manual", "auto"}, "manual")
+        (over / "revize").mkdir(parents=True, exist_ok=True)
+        cmd = [url, style, str(target_file or "-"), "--root", str(stars), "--out", str(over / "revize"),
+               "--port", "0", "--no-open"]
+        return Command("review_worker.py", cmd, over / "revize", role="review")
+    if kind == "demo":
+        out = over / "ukazka_orbity"
+        return Command("fittovani_orbit_kompaktni.py", ["--root", str(stars), "--out", str(out), "--demo"], out,
+                       ("PRUBEH_ORBITY.txt",))
+    if kind in {"fit", "fit_list"}:
+        args = ["fit", "--project", str(lib_root(p))]
+        if enum(o, "source", {"selection", "single"}, "selection") == "single":
+            tic = str(o.get("tic", "")).strip().upper().removeprefix("TIC_").removeprefix("TIC ")
+            if not re.fullmatch(r"\d{1,15}", tic) or int(tic) <= 0:
+                raise Problem("Zadej číselné TIC pro fit jedné hvězdy.")
+            args += ["--tic", str(int(tic))]
+            modes = [x for x in re.split(r"[\s,;]+", str(o.get("fit_modes") or "").upper().strip()) if x]
+            if any(not re.fullmatch(r"F[1-9]\d*", x) for x in modes):
+                raise Problem("Uveď módy ve tvaru F1 F3 F4.")
+            if modes:
+                args += ["--modes", *modes]
+        else:
+            path = over / "revize" / "kandidati_pro_fit.csv"
+            existing(path, "file", "Seznam schválených kandidátů (nejdřív je schval v ruční revizi)")
+            if selected:
+                path = filter_candidates(path, set(selected), target_file.parent)
+            args += ["--candidates", str(path)]
+        fit = library_fit_args(o) + (["--list"] if kind == "fit_list" else [])
+        return Command("knihovna.py", args + ["--", *fit], over / "orbity")
+    if kind == "import":
+        source = existing(path_value(o.get("source"), "složka se staršími výsledky"), "dir", "Složka se staršími výsledky")
+        root = lib_root(p).resolve()
+        if source == root or source.is_relative_to(root):
+            raise Problem("Vyber složku mimo tento projekt.")
+        steps = [dict(title="Import starších výsledků", script="knihovna.py",
+                      args=["import", "--project", str(root), "--source", str(source)], attention_ok=True)]
+        if o.get("variability", True) is not False:
+            var = Command("charakterizace_pm.py", ["--root", str(stars), "--out", str(over / "promennost")])
+            steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
+                              attention_ok=True, optional=True))
+        steps.append(dict(title="Přehled projektu", script="knihovna.py", args=["prehled", "--project", str(root)],
+                          attention_ok=True, optional=True))
+        plan = dict(steps=steps, results={"Přehled hvězd": str(over / "hvezdy.csv")})
+        return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], over)
+    if kind == "auto":
+        if not target_file:
+            raise Problem("Automatický režim potřebuje vybrané hvězdy.")
+        download = o.get("download") if isinstance(o.get("download"), dict) else {}
+        analysis_o = o.get("analysis") if isinstance(o.get("analysis"), dict) else {}
+        dl = library_download(p, "download", download, url, target_file)
+        steps = [dict(title="Stažení a segmentace", script=dl.script, args=list(dl.args), attention_ok=True)]
+        analysis_args = library_analysis_args(p, analysis_o, target_file)[0]
+        steps.append(dict(title="Analýza pulsací", script="knihovna.py", args=analysis_args, attention_ok=True,
+                          needs_data=dict(root=str(stars), tics=list(selected))))
+        var = library_variability(p, target_file)
+        steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
+                          attention_ok=True, optional=True))
+        auto_dir = over / "revize_automaticka"
+        candidates = auto_dir / "kandidati_automaticky.csv"
+        steps.append(dict(title="Automatické třídění (místo ruční revize)", script="trideni_pm_kompaktni.py",
+                          args=["--root", str(stars), "--out", str(auto_dir), "--jen-trideni", "--no-open",
+                                "--port", "0", "--automaticky-seznam", str(candidates)]))
+        fit = library_fit_args(dict(o, joint=o.get("joint", True) is not False))
+        steps.append(dict(title="Orbitální fit", script="knihovna.py",
+                          args=["fit", "--project", str(lib_root(p)), "--candidates", str(candidates), "--", *fit],
+                          needs_candidates=True, attention_ok=True))
+        plan = dict(steps=steps, candidates=str(candidates),
+                    results={"Přehled hvězd": str(over / "hvezdy.csv"),
+                     "Charakteristiky proměnnosti": str(over / "promennost" / "charakteristiky_modu.csv"),
+                     "Orbity": str(over / "orbity" / "souhrn_orbit.csv")})
+        return Command("automaticky_rezim.py", ["--plan-json", json.dumps(plan, ensure_ascii=False)], over / "orbity")
+    raise Problem("V knihovně hvězd tento krok není potřeba.")
+
+
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
+    if is_library(p) and kind not in {"catalog", "gallery_export"}:   # ty pracují s libovolnou složkou orbit
+        return build_library(p, kind, o, url, target_file)
     if kind == "auto":
         return build_auto(p, o, url, target_file)
     if kind == "variability":
@@ -971,7 +1204,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1060,7 +1293,7 @@ def analysis_index(root, selected):
     for star in stars:
         if not re.fullmatch(r"TIC_[0-9]+", star.name) or not star.is_dir():
             continue
-        for parent in (star, star / "tess_ls_results"):
+        for parent in (star / "analyza", star, star / "tess_ls_results"):
             if not parent.is_dir():
                 continue
             for cad in sorted(parent.iterdir()):
@@ -1291,9 +1524,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj(read_csv(path, q.get("q", ""), targets=p.get("targets") or ()))
         if route in {"/api/analysis-index", "/api/analysis-file"}:
             scoped = q.get("source") == "scoped"
-            root = effective_analysis(p) if scoped else Path(p["pm"])
+            root = lib_stars(p) if is_library(p) else effective_analysis(p) if scoped else Path(p["pm"])
             existing(root, "dir", "Složka výsledků analýzy")
-            ids = set(p.get("targets") or ())
+            # detail hvězdy v knihovně ukazuje kteroukoli hvězdu, ne jen aktuální výběr
+            ids = set() if is_library(p) and q.get("source") == "star" else set(p.get("targets") or ())
             if route == "/api/analysis-index":
                 return self.obj(analysis_index(root, ids))
             pair = q.get("group", "")
@@ -1302,7 +1536,7 @@ class Handler(BaseHTTPRequestHandler):
             if not match or name not in ANALYSIS_FILES or (ids and not chosen_tic(match[1], ids)):
                 raise Problem("Neplatný výsledek analýzy.")
             star, cad = match.groups()
-            possibles = [root / star / loc / cad for loc in ("tess_ls_results", "")]
+            possibles = [root / star / loc / cad for loc in ("analyza", "tess_ls_results", "")]
             folder = next((f for f in possibles if (f / ANALYSIS_FILES[name]).is_file()), None)
             if folder is None:
                 raise Problem("Soubor výsledků nebyl nalezen.", 404)
@@ -1311,11 +1545,32 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem("Soubor je mimo složku výsledků.", 403)
             mime = {".png": "image/png", ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/csv; charset=utf-8")
             return self.send(200, limited(path, 32 * 1024 * 1024), mime, None if path.suffix in {".png", ".json"} else path.name)
+        if route == "/api/stars":
+            if not is_library(p):
+                return self.obj({"library": False, "stars": []})
+            return self.obj({"library": True, "stars": knihovna.star_status(lib_root(p)),
+                             "selected": p.get("targets") or [], "root": str(lib_root(p))})
+        if route == "/api/star":
+            if not is_library(p):
+                raise Problem("Detail hvězdy je jen v knihovně hvězd.")
+            tic = knihovna.tic_name(q.get("tic", ""))
+            star = lib_stars(p) / tic
+            existing(star, "dir", "Hvězda")
+            variability = [r for r in knihovna.read_csv(lib_overview(p) / "promennost" / "charakteristiky_modu.csv")
+                           if r.get("tic", "").upper() == tic.upper()]
+            orbit = star / "orbita"
+            archive = sorted((d.parent.name + "/" + d.name for d in star.glob("archiv/*/*") if d.is_dir()), reverse=True)
+            return self.obj(dict(
+                tic=tic, folder=str(star), groups=analysis_index(lib_stars(p), {tic[4:]}),
+                data=sorted({m.parent.name for m in star.glob("data/*/metadata.json")}, key=knihovna._cad_key),
+                variability=[{k: r.get(k, "") for k in ("cadence", "mode", "frequency_d_inv", "amp_modulation_index",
+                                                         "delay_rms_s", "labels")} for r in variability],
+                orbit=str(orbit) if (orbit / "souhrn_orbit.csv").is_file() else "", archive=archive))
         if route == "/api/runs":
             return self.obj({"runs": list_runs(p)})
         if route == "/api/gallery":
             root = normalized_fit_dir(p, q)
-            return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
+            return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
         if route == "/api/artifact":
             path = artifact(normalized_fit_dir(p, q), q)
             suffix = path.suffix

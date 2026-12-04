@@ -48,7 +48,7 @@ FLAGS = {'': 'Bez zvláštní poznámky', 'one':'Pouze jeden přesvědčivý mó
          'beating':'Možné zázněje / proměnná fáze', 'pb2':'Dvě skupiny v protifázi',
          'wrap':'Možný fázový skok', 'other':'Jiný důvod'}
 LABEL = {'new':'Neposouzeno', 'candidate':'Kandidát', 'check':'K prověření', 'none':'Bez průkazu'}
-SKIP = {'jobs','history','graphs','s_chybami','__pycache__','PM_grafy','period04','period04_vahy','cache'}
+SKIP = {'archiv','orbita','jobs','history','graphs','s_chybami','__pycache__','PM_grafy','period04','period04_vahy','cache'}
 PNG = b'\x89PNG\r\n\x1a\n'
 MODE = re.compile(r'F[1-9]\d*\Z')
 SNAP = re.compile(r'TIC_\d+__[\d.e+-]+s__[a-f0-9]{64}\.png\Z')
@@ -276,7 +276,7 @@ def scan(root,out,oldfile=None,union=None,*,retained=None,add_for=(),add_all=Fal
                  and d/x!=out and not (d/x).is_symlink()]
         cad=d.name;s=seconds(cad)
         if not s or s<=0: continue
-        preferred=d.parent.name=='tess_ls_results'
+        preferred=d.parent.name in ('tess_ls_results','analyza')
         star=d.parent.parent.name if preferred else d.parent.name
         if not re.fullmatch(r'TIC_\d+',star,re.I): continue
         png=d/'graphs'/'pm_evolution.png'

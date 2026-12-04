@@ -125,3 +125,13 @@ td {max-width:300px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 }
 .navfoot button{margin-left:auto;background:transparent;color:#dcebe7;border:1px solid #4f6e6b}
 .navfoot button:hover{background:#25463f;color:#fff}
+
+body:not(.library) .lib-only{display:none!important}
+body.library .nolib{display:none!important}
+#starTable table td:first-child,#starTable table th:first-child{width:2.2rem}
+#starTable tbody tr{cursor:pointer}
+#starTable tbody tr:hover{background:#eef5f3}
+#starTable tbody tr.active{background:#dcefea}
+.status-ok{color:#106252;font-weight:600}
+.status-none{color:#9aa5a2}
+.orbit-card{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border-top:1px solid #dbe5e4;padding-top:10px;margin-top:8px}

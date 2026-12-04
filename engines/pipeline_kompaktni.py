@@ -67,6 +67,9 @@ GROUPS = {"2min": ("SPOC", 120), "200s": ("TESS-SPOC", 200),
 # i společný orbitální fit fungují beze změny. Čas zůstává BTJD = BJD_TDB - 2457000;
 # pro Kepler je proto záporný (přibližně -2300 až -800).
 MISSION = "tess"             # "tess", "kepler", "both"
+# Knihovna hvězd TauFitu: data hvězdy do TIC_…/<STAR_SUBDIR>/<kadence>, přehledy do SUMMARY_DIR.
+STAR_SUBDIR = ""             # "" = původní TIC_…/<kadence>; "data" = knihovna hvězd
+SUMMARY_DIR = None           # None = BASE_OUTDIR
 KEPLER_CADENCE = "lc"        # "lc" = 29,4 min, "sc" = 58,8 s, "both"
 # složka: (autor v MAST, exptime v archivu [s], uložená celočíselná kadence [s], skutečná kadence [s])
 KEPLER_GROUPS = {"1765s": ("Kepler", 1800, 1765, 1765.4636), "59s": ("Kepler", 60, 59, 58.8488)}
@@ -762,7 +765,9 @@ def process_group(search, products, tic, label, outdir, cached=None):
 
 def process_target(tic, run_dir):
     outdir = run_dir / f"TIC_{tic}"
-    outdir.mkdir(exist_ok=True)
+    if STAR_SUBDIR:
+        outdir = outdir / STAR_SUBDIR
+    outdir.mkdir(exist_ok=True, parents=True)
     rows = []
     if MISSION in ("tess", "both"):
         rows.append(process_tess(tic, outdir))
@@ -963,11 +968,13 @@ def main():
                segmentation_version=SEGMENTATION_VERSION,
                settings=settings, numpy_version=np.__version__, lightkurve_version=lk.__version__,
                tics=tics, n_input_unique=len(all_tics))
-    settings_path = run_dir / "nastaveni.json"
+    summary_dir = Path(SUMMARY_DIR).expanduser().resolve() if SUMMARY_DIR else run_dir
+    summary_dir.mkdir(parents=True, exist_ok=True)
+    settings_path = summary_dir / "nastaveni.json"
     save_json(settings_path, run)
     print(f"Načteno {len(all_tics)} unikátních TIC, ke zpracování {len(tics)}. Výstup: {run_dir}", flush=True)
     needs_review = 0
-    prehled_path = run_dir / "prehled.csv"
+    prehled_path = summary_dir / "prehled.csv"
     rows, fieldnames = {}, list(SUMMARY_FIELDS)
     if prehled_path.is_file() and prehled_path.stat().st_size:
         with prehled_path.open(encoding="utf-8-sig", newline="") as stream:

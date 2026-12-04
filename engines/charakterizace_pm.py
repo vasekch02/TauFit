@@ -281,7 +281,7 @@ def groups(root):
     """Výsledky PM: ROOT/TIC_…/kadence/pm.csv, nebo (starší běhy s výsledky u dat)
     ROOT/TIC_…/tess_ls_results/kadence/pm.csv."""
     seen = set()
-    for pattern in ("TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
+    for pattern in ("TIC_*/analyza/*/pm.csv", "TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
         for pm in sorted(root.glob(pattern)):
             ref = pm.with_name("reference.json")
             star = next(part for part in pm.relative_to(root).parts if part.startswith("TIC_"))
@@ -297,6 +297,8 @@ def main(argv=None):
     p.add_argument("--data", type=Path, help="Stažená data (stitched křivky); výchozí z ROOT/run.json")
     p.add_argument("--no-spectrum", action="store_true", help="Bez spektra reziduí (rychlejší)")
     p.add_argument("--no-plots", action="store_true")
+    p.add_argument("--out", type=Path, help="Kam uložit tabulky (výchozí ROOT/promennost)")
+    p.add_argument("--tic-list", type=Path, help="Jen vybrané hvězdy; ostatní řádky v tabulkách zůstanou")
     a = p.parse_args(argv)
     root = a.root.expanduser().resolve()
     data = a.data
@@ -306,10 +308,22 @@ def main(argv=None):
         except (OSError, ValueError, KeyError):
             data = None
     ls = None if a.no_spectrum else load_curve_tools()
-    out = root / "promennost"
+    out = a.out.expanduser().resolve() if a.out else root / "promennost"
     out.mkdir(parents=True, exist_ok=True)
     mode_rows, group_rows = [], []
     found = list(groups(root))
+    wanted = None
+    if a.tic_list:
+        wanted = {"TIC_" + str(int(x.strip().upper().removeprefix("TIC_").removeprefix("TIC ")))
+                  for x in a.tic_list.read_text(encoding="utf-8-sig").splitlines() if x.strip()}
+        found = [g for g in found if g[0].upper() in wanted]
+        # Řádky ostatních hvězd z dřívějška zůstanou v tabulkách.
+        for name, rows in (("charakteristiky_modu.csv", mode_rows), ("charakteristiky_skupin.csv", group_rows)):
+            try:
+                with (out / name).open(encoding="utf-8", newline="") as stream:
+                    rows.extend(r for r in csv.DictReader(stream) if r.get("tic", "").upper() not in wanted)
+            except OSError:
+                pass
     if not found:
         raise SystemExit(f"V {root} nejsou výsledky PM analýzy (TIC_…/kadence/pm.csv).")
     for index, (tic, cadence, pm_path, ref_path) in enumerate(found, 1):
@@ -327,12 +341,19 @@ def main(argv=None):
                                                seg=r.get("segment")))
         metrics = {m: mode_metrics(rows, freqs.get(m, float(rows[0].get("f", 0) or 0))) for m, rows in by_mode.items()}
         curve = None
-        if ls is not None and data is None and pm_path.parent.parent.name == "tess_ls_results":
+        if pm_path.parent.parent.name == "analyza":           # knihovna: TIC_…/data/<kadence>
+            data_dir = pm_path.parent.parent.parent.parent
+            stitched_override = pm_path.parent.parent.parent / "data" / cadence / "stitched.txt"
+        else:
+            stitched_override = None
+        if stitched_override is not None:
+            pass
+        elif ls is not None and data is None and pm_path.parent.parent.name == "tess_ls_results":
             data_dir = pm_path.parent.parent.parent.parent   # výsledky ležely přímo u stažených dat
         else:
             data_dir = data
         if ls is not None and data_dir is not None:
-            stitched = Path(data_dir) / tic / cadence / "stitched.txt"
+            stitched = stitched_override or Path(data_dir) / tic / cadence / "stitched.txt"
             try:
                 cad_s = ls.cadence_from_name(cadence)
                 curve = ls.read_curve(stitched, cad_s) if stitched.is_file() else None
