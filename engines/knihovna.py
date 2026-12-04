@@ -29,6 +29,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+from contextlib import contextmanager
 import subprocess
 import sys
 
@@ -73,6 +74,17 @@ def read_tics(path):
     if not path:
         return None
     return [tic_name(x) for x in Path(path).read_text(encoding="utf-8-sig").splitlines() if x.split("#")[0].strip()]
+
+
+@contextmanager
+def sql(target, *args, **kwargs):
+    """Spojení se SQLite, které se vždy zavře (ve Windows by otevřený soubor nešel přesunout ani smazat)."""
+    db = sqlite3.connect(target, *args, **kwargs)
+    try:
+        with db:          # commit / rollback
+            yield db
+    finally:
+        db.close()
 
 
 def stamp():
@@ -183,7 +195,7 @@ def load_reviews(project):
     if not path.is_file():
         return result
     try:
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+        with sql(path.as_uri() + "?mode=ro", uri=True) as db:
             for tic, cad, status in db.execute("SELECT tic, cad, status FROM reviews"):
                 result[str(tic).upper()][cad] = REVIEW_LABELS.get(status, status)
     except sqlite3.Error:
@@ -428,7 +440,7 @@ def import_reviews(sources, project, report):
     # pořadí: sjednocená revize, pak nejnovější
     sources = sorted(sources, key=lambda d: (d.name != "revize_sjednocena",
                                              -(d / "revize.sqlite3").stat().st_mtime))
-    with sqlite3.connect(target) as db:
+    with sql(target) as db:
         db.execute('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY,v TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY,tic TEXT,cad TEXT,sec REAL,status TEXT,'
                    'modes TEXT,reason TEXT,note TEXT,stamp TEXT,fit_problem TEXT,updated TEXT,rev INTEGER,snapshot TEXT)')
@@ -437,7 +449,7 @@ def import_reviews(sources, project, report):
     new_catalog, _ = review.scan(root, target_dir)
     for source in sources:
         try:
-            with sqlite3.connect((source / "revize.sqlite3").as_uri() + "?mode=ro", uri=True) as old:
+            with sql((source / "revize.sqlite3").as_uri() + "?mode=ro", uri=True) as old:
                 old.row_factory = sqlite3.Row
                 rows = [dict(r) for r in old.execute("SELECT * FROM reviews")]
                 meta = dict(old.execute("SELECT k, v FROM meta").fetchall())
@@ -452,7 +464,7 @@ def import_reviews(sources, project, report):
             except Exception as exc:  # starý kořen se mohl změnit; rozhodnutí se pak jen označí k potvrzení
                 report["problems"].append(f"Revize {source}: původní podklady nelze ověřit ({exc})")
         added = refreshed = 0
-        with sqlite3.connect(target) as db:
+        with sql(target) as db:
             for r in rows:
                 if r["id"] in existing:
                     continue
@@ -470,7 +482,7 @@ def import_reviews(sources, project, report):
         if snaps.is_dir():
             shutil.copytree(snaps, target_dir / "kandidati", dirs_exist_ok=True)
         report["reviews"].append(f"{source}: převzato {added} rozhodnutí ({refreshed} ověřeno jako aktuální)")
-    with sqlite3.connect(target) as db:
+    with sql(target) as db:
         db.execute("INSERT OR REPLACE INTO meta VALUES ('root', ?)", (str(root),))
         db.execute("INSERT OR REPLACE INTO meta VALUES ('scope', 'all')")
     # seznam schválených kandidátů pro fit v novém umístění

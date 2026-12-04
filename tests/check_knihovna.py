@@ -40,7 +40,7 @@ def fitted_period(project):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="taufit_knihovna_") as name:
+    with tempfile.TemporaryDirectory(prefix="taufit_knihovna_", ignore_cleanup_errors=True) as name:
         work = Path(name).resolve(); fake = work / "fake"
         (fake / "astroquery").mkdir(parents=True)
         (fake / "lightkurve.py").write_text(ck.SURROGATE_LK, encoding="utf-8")
@@ -121,8 +121,11 @@ def main():
         assert (qs / "orbita" / "souhrn_orbit.csv").is_file(), out
         gallery = prohlizet_orbity.collect(qs / "orbita", qs / "orbita" / "x.html")
         assert any(i["current"] and i["kind"] == "fit" for i in gallery["items"]), gallery["items"]
-        with sqlite3.connect(Q / "prehled/revize/revize.sqlite3") as db:
+        db = sqlite3.connect(Q / "prehled/revize/revize.sqlite3")
+        try:
             row = db.execute("SELECT status, note, stamp FROM reviews WHERE id=?", (key,)).fetchone()
+        finally:
+            db.close()   # Windows: an open file would block cleanup
         new_catalog, _ = review.scan(Q / "hvezdy", Q / "prehled/revize")
         assert row[0] == "candidate" and row[1] == "ruční poznámka" and row[2] == new_catalog[key].stamp, (row, out)
         fit_list = list(csv.DictReader((Q / "prehled/revize/kandidati_pro_fit.csv").open(encoding="utf-8-sig")))
