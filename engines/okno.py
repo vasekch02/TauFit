@@ -11,7 +11,7 @@ když se do časového limitu nenačte nebo spadne, ukončí ho, zapamatuje si t
 otevře náhradní okno (Edge/Chrome v režimu aplikace, případně kartu prohlížeče).
 
 Spuštění okna (dělá to TauFit sám):
-    python okno.py --url http://127.0.0.1:PORT/ --key KLÍČ --storage SLOŽKA
+    python okno.py --url=http://127.0.0.1:PORT/ --key=KLÍČ --storage=SLOŽKA
 Okno se se serverem domlouvá přes /api/window (do popředí, ukončit, běží výpočet?).
 """
 from __future__ import annotations
@@ -142,12 +142,25 @@ def load_timeout():
         return 25.
 
 
+def window_args(address, key, storage):
+    """Argumenty procesu okna. Vždy ve tvaru --volba=hodnota: náhodný klíč může začínat „-“
+    (secrets.token_urlsafe) a jako samostatné slovo by ho argparse považoval za další volbu."""
+    return [f"--url={address}", f"--key={key}", f"--storage={storage}"]
+
+
+def window_parser():
+    p = argparse.ArgumentParser(description="Okno TauFitu (spouští ho TauFit sám).")
+    p.add_argument("--url", required=True)
+    p.add_argument("--key", required=True)
+    p.add_argument("--storage", required=True)
+    return p
+
+
 def spawn(address, key, storage):
     """Spustí proces okna. Jeho výstup jde do stejného záznamu jako výstup TauFitu."""
     storage = Path(storage)
     storage.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--url", address, "--key", key,
-           "--storage", str(storage)]
+    cmd = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), *window_args(address, key, storage)]
     out = sys.stdout if hasattr(sys.stdout, "fileno") else None
     try:
         out.fileno()
@@ -289,11 +302,7 @@ def bring_to_front(window):
 
 
 def window_main(argv=None):
-    p = argparse.ArgumentParser(description="Okno TauFitu (spouští ho TauFit sám).")
-    p.add_argument("--url", required=True)
-    p.add_argument("--key", required=True)
-    p.add_argument("--storage", required=True)
-    a = p.parse_args(argv)
+    a = window_parser().parse_args(argv)
     import faulthandler
     try:
         faulthandler.enable()

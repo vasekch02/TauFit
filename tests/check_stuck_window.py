@@ -60,7 +60,17 @@ def run_case(base, mode, browser):
     return out, second.stdout, opened(log), status, took, cmd, env
 
 
+def check_arguments():
+    """The random focus key can start with "-" (about 1 launch in 64): it must still reach the window process."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engines"))
+    import okno
+    for key in ("-abcDEF_123", "--x", "_y-", "plain"):
+        args = okno.window_parser().parse_args(okno.window_args("http://127.0.0.1:1/", key, "/tmp/okno data"))
+        assert (args.key, args.url, args.storage) == (key, "http://127.0.0.1:1/", "/tmp/okno data"), args
+
+
 def main():
+    check_arguments()
     with tempfile.TemporaryDirectory(prefix="taufit_window_") as name:
         base = Path(name).resolve(); browser = setup(base)
 
