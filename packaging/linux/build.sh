@@ -74,10 +74,17 @@ rm -rf "$BUILD/demo_fit"
 # stroj bez grafických knihoven okno neotevře a TauFit pak použije náhradní okno.
 if command -v xvfb-run >/dev/null 2>&1; then
   out="$(LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" TAUFIT_WINDOW_SELFTEST=1 \
-         timeout 180 xvfb-run -a "$PY" -X utf8 "$APPDIR/usr/app/taufit.py" --port 0 --state-dir "$BUILD/okno-test" 2>&1 || true)"
+         timeout -k 10 180 xvfb-run -a "$PY" -X utf8 "$APPDIR/usr/app/taufit.py" --port 0 --state-dir "$BUILD/okno-test" 2>&1 || true)"
   echo "$out" | grep "TAUFIT-SELFTEST" || echo "VAROVÁNÍ: test vlastního okna nic nevrátil"
   echo "$out" | grep -q '"api": true' && echo "Vlastní okno: OK" || echo "::warning::Vlastní okno se v testu neotevřelo (použije se náhradní okno)."
-  rm -rf "$BUILD/okno-test"
+  # Proces okna (Qt WebEngine) může po vypršení času ještě chvíli zapisovat do své složky:
+  # ukončit ho a mazat opakovaně. Úklid testovací složky nesmí shodit sestavení.
+  pkill -f "$BUILD/okno-test" 2>/dev/null || true
+  for attempt in 1 2 3 4 5; do
+    rm -rf "$BUILD/okno-test" 2>/dev/null && break
+    sleep 2
+  done
+  [ -e "$BUILD/okno-test" ] && echo "::warning::Testovací složku okna se nepodařilo smazat (nevadí)." || true
 fi
 find "$APPDIR/usr/app" -name "__pycache__" -path "*tests*" -prune -exec rm -rf {} + 2>/dev/null || true
 
