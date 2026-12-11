@@ -6,6 +6,7 @@ checks: automatic candidate list -> orbital fit recovers the known orbit.
 """
 import csv, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 HERE = Path(__file__).resolve().parent
@@ -101,7 +102,11 @@ def main():
             stars = call(f"/api/stars?id={pid}")["stars"]
             assert len(stars) == 1 and stars[0]["orbits"] and stars[0]["analysis"] == "1765s", stars
             runs = call(f"/api/runs?id={pid}")["runs"]
-            assert runs and runs[0]["label"] == f"Orbity – TIC {ck.TIC}" and Path(runs[0]["path"]) == star / "orbita", runs
+            # first the gallery over all stars, then each star on its own
+            assert len(runs) == 2 and runs[0]["label"] == "Všechny hvězdy (1)" and Path(runs[0]["path"]) == project / "prehled" / "orbity", runs
+            assert runs[1]["label"] == f"Orbity – TIC {ck.TIC}" and Path(runs[1]["path"]) == star / "orbita", runs
+            gallery = call(f"/api/gallery?id={pid}&directory={quote(str(project / 'prehled' / 'orbity'))}")
+            assert [i["kind"] for i in gallery["items"] if i["current"]] == ["fit"], gallery["items"]
             print("Star page:", stars[0]["tic"], "| data", stars[0]["data"], "| P =", stars[0]["P_orb_days"])
             # Second run: must continue/reuse the finished analysis instead of failing.
             again = call("/api/start", {"id": pid, "kind": "auto", "options": {
