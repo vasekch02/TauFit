@@ -824,10 +824,11 @@ const cadText=list=>list?list.split(' ').filter(Boolean).join(', '):'';
 function starStatus(text, empty='—') {
   return el('span', text||empty, text?'status-ok':'status-none');
 }
-async function loadStars() {
+async function loadStars(force=false) {
   if(!projectState?.library) return;
   const gen=++starGeneration, rpid=pid;
-  const d=await api(endpoint('/api/stars'));
+  if(force) $('starCount').textContent='(načítám…)';
+  const d=await api(endpoint('/api/stars',force?{refresh:'1'}:{}));
   if(gen!==starGeneration || rpid!==pid) return;
   starRows=d.stars||[];
   const known=new Set(starRows.map(r=>r.tic));
@@ -972,7 +973,7 @@ function showStarGroup() {
   if(plots.length) showPlot(plots.includes('pm_plot')?'pm_plot':plots[0]).catch(error);
 }
 for(const b of document.querySelectorAll('[data-staraction]')) b.addEventListener('click',guard(()=>starAction(b.dataset.staraction)));
-$('starsReload').onclick=guard(loadStars);
+$('starsReload').onclick=guard(()=>loadStars(true));
 $('starFilter').oninput=renderStars;
 $('starInput').oninput=updateStarTarget;
 $('starCadence').onchange=showStarGroup;

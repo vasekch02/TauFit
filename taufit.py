@@ -1197,6 +1197,7 @@ class Job:
             self.stop_file.unlink(missing_ok=True)
             with self.lock:
                 self.code, self.ended = code, time.time()
+            StarCache.changed()
 
     def active(self):
         return self.process.poll() is None
@@ -1311,6 +1312,23 @@ def analysis_path(folder, name):
     return knihovna.read_folder(folder) / name
 
 
+def _listing(folder):
+    """Názvy souborů ve složce analýzy včetně graphs/… – jedním výpisem (externí disk)."""
+    names = knihovna._names(folder)
+    if "graphs" in names:
+        names |= {"graphs/" + n for n in knihovna._names(Path(folder) / "graphs")}
+    return names
+
+
+def analysis_files(folder):
+    """Které výsledky analýzy složka má (vlastní soubory projektu i soubory staršího projektu přes odkaz.json)."""
+    own = _listing(folder)
+    available = own | (_listing(knihovna.read_folder(folder)) if knihovna.POINTER in own else set())
+    if knihovna.PM_VIEW in own:
+        available.add(ANALYSIS_FILES["pm_plot"])
+    return [key for key, name in ANALYSIS_FILES.items() if name in available]
+
+
 def orbit_source(directory):
     """Orbity hvězdy ze staršího projektu (odkaz.json) se čtou z jeho složky orbit."""
     return knihovna.read_folder(directory) if (Path(directory) / knihovna.POINTER).is_file() else Path(directory)
@@ -1337,11 +1355,67 @@ def analysis_index(root, selected):
             for cad in sorted(parent.iterdir()):
                 if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:min|s|sec)", cad.name, re.I) or not cad.is_dir():
                     continue
-                files = [key for key, name in ANALYSIS_FILES.items() if analysis_path(cad, name).is_file()]
+                files = analysis_files(cad)
                 if files:
                     group = f"{star.name}/{cad.name}"
                     groups[group] = dict(id=group, tic=star.name, cadence=cad.name, files=files)
     return list(groups.values())
+
+
+def _norm(path):
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+class StarCache:
+    """Seznam hvězd knihovny v paměti (a v .taufit/hvezdy_cache.json): u tisíců hvězd na externím disku
+    trvá jeho výpočet desítky sekund. Přepočítá se po každé dokončené úloze, při „Obnovit“, a po startu
+    aplikace na pozadí (do té doby se ukáže uložený seznam)."""
+    lock = threading.Lock()
+    rows, stamp, generation, running = {}, {}, 0, set()
+
+    @classmethod
+    def changed(cls):
+        with cls.lock:
+            cls.generation += 1
+
+    @classmethod
+    def _file(cls, root):
+        return Path(root) / ".taufit" / "hvezdy_cache.json"
+
+    @classmethod
+    def _compute(cls, root, key, generation):
+        rows = knihovna.star_status(root)
+        with cls.lock:
+            cls.rows[key], cls.stamp[key] = rows, generation
+            cls.running.discard(key)
+        try:
+            cls._file(root).parent.mkdir(parents=True, exist_ok=True)
+            atomic_json(cls._file(root), rows)
+        except OSError:
+            pass
+        return rows
+
+    @classmethod
+    def get(cls, root, force=False):
+        key = _norm(root)
+        with cls.lock:
+            generation, rows, fresh = cls.generation, cls.rows.get(key), cls.stamp.get(key) == cls.generation
+        if rows is not None and fresh and not force:
+            return rows
+        if rows is None and not force:   # po startu: uložený seznam hned, čerstvý na pozadí
+            try:
+                saved = json.loads(cls._file(root).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                saved = None
+            if isinstance(saved, list):
+                with cls.lock:
+                    cls.rows[key], cls.stamp[key] = saved, -1
+                    start = key not in cls.running
+                    cls.running.add(key)
+                if start:
+                    threading.Thread(target=cls._compute, args=(root, key, generation), daemon=True).start()
+                return saved
+        return cls._compute(root, key, generation)
 
 
 def same_dir(a, b):
@@ -1354,22 +1428,27 @@ def library_all_orbits(p):
 
 def library_gallery(p):
     """Knihovna: orbity všech hvězd v jedné galerii (každá hvězda ze své složky, i ze staršího projektu)."""
-    items, issues = [], []
+    items, issues, by_source = [], [], {}
     for orbit in sorted(lib_stars(p).glob("TIC_*/orbita"), key=lambda d: int(d.parent.name[4:])):
         source = orbit_source(orbit)
         if not source.is_dir():
             issues.append(f"{orbit.parent.name}: složka orbit není dostupná (nepřipojený disk?)")
             continue
+        by_source.setdefault(_norm(source), (source, []))[1].append(orbit.parent.name)
+    # Každá složka orbit (např. orbitalni_fity_spolecne starého projektu s desítkami hvězd) se projde jen jednou
+    # a jen v podsložkách hvězd projektu.
+    for source, stars in by_source.values():
         try:
-            part = gallery(source, (orbit.parent.name[4:],))
+            part = gallery(source, tuple(s[4:] for s in stars), stars)
         except Problem as exc:
-            issues.append(f"{orbit.parent.name}: {exc}")
+            issues.append(f"{source}: {exc}")
             continue
         for row in part["items"]:
             if not row["id"].startswith("TIC_"):
-                row["id"] = f"{orbit.parent.name}:{row['id']}"   # souhrn:i / chyba:i jsou jedinečné jen v rámci hvězdy
+                row["id"] = f"{source.name}:{row['id']}"   # souhrn:i / chyba:i jsou jedinečné jen v rámci složky
         items += part["items"]
         issues += part.get("issues", [])
+    items.sort(key=lambda row: (int(str(row.get("tic", "0")).lstrip("TIC_ ") or 0) if str(row.get("tic", "")).lstrip("TIC_ ").isdigit() else 0))
     return dict(items=items, issues=issues, summary=bool(items), global_links=[],
                 generated=datetime.now().astimezone().strftime("%d. %m. %Y %H:%M %Z"))
 
@@ -1383,9 +1462,9 @@ def library_orbit_dir(p, directory, fit_id):
     return Path(directory)
 
 
-def gallery(root, targets=()):
+def gallery(root, targets=(), stars=None):
     existing(root, "dir", "Složka orbit")
-    d = orbit_gallery.collect(root, root / "prehled_orbit.html")
+    d = orbit_gallery.collect(root, root / "prehled_orbit.html", stars)
     if targets:
         ids = set(targets)
         d["items"] = [row for row in d["items"] if chosen_tic(row["tic"], ids)]
@@ -1625,7 +1704,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/stars":
             if not is_library(p):
                 return self.obj({"library": False, "stars": []})
-            return self.obj({"library": True, "stars": knihovna.star_status(lib_root(p)),
+            return self.obj({"library": True, "stars": StarCache.get(lib_root(p), q.get("refresh") == "1"),
                              "selected": p.get("targets") or [], "root": str(lib_root(p))})
         if route == "/api/star":
             if not is_library(p):
@@ -1651,8 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
             if is_library(p) and same_dir(root, library_all_orbits(p)):
                 return self.obj(library_gallery(p) | {"directory": str(root), "exported": False})
             source = orbit_source(root)
-            if source != root:   # knihovna: orbity hvězdy ze staršího projektu
-                return self.obj(gallery(source, (root.parent.name[4:],)) | {"directory": str(root), "exported": False})
+            if source != root:   # knihovna: orbity hvězdy ze staršího projektu – jen její podsložka
+                return self.obj(gallery(source, (root.parent.name[4:],), [root.parent.name]) | {"directory": str(root), "exported": False})
             return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
         if route == "/api/artifact":
             directory = library_orbit_dir(p, normalized_fit_dir(p, q), q.get("fit"))

@@ -147,26 +147,65 @@ def star_status(project, variability=None, reviews=None):
     variability = variability if variability is not None else load_variability(project)
     reviews = reviews if reviews is not None else load_reviews(project)
     rows = []
-    for star in sorted((d for d in root.glob("TIC_*") if d.is_dir() and TIC_RE.fullmatch(d.name)),
-                       key=lambda d: int(d.name[4:])):
-        data = sorted({d.name for d in star.glob("data/*") if (read_folder(d) / "metadata.json").is_file()}, key=_cad_key)
-        analysis = sorted({d.name for d in star.glob("analyza/*") if has_results(d)}, key=_cad_key)
-        pointers = [(d, info) for d in [*star.glob("data/*"), *star.glob("analyza/*"), star / "orbita"]
-                    for info in [pointer_info(d)] if info is not None]
-        imported = sorted({d.name for d, _ in pointers if d.parent.name == "analyza"} |
-                          {d.parent.name for d in star.glob("analyza/*/taufit.json")
-                           if "imported_from" in _json(d)})
-        orbits = [r for r in read_csv(star / "orbita" / "souhrn_orbit.csv") if r.get("status") != "not_fitted"]
+    # Úsporně k disku (externí disk): obsah složek jedním výpisem, každý odkaz.json se čte jednou.
+    for star in sorted((d for d in _dirs(root) if TIC_RE.fullmatch(d.name)), key=lambda d: int(d.name[4:])):
+        top = _names(star)
+        data, analysis, imported, pointers = [], [], [], []
+        for sub in ("data", "analyza"):
+            if sub not in top:
+                continue
+            for kid in _dirs(star / sub):
+                info = pointer_info(kid)
+                if info is not None:
+                    pointers.append(info)
+                if info is not None:
+                    # odkaz vytvořil import jen na složku, která data/analýzu obsahovala → stačí, že je dostupná
+                    if info["target"] is not None:
+                        (data if sub == "data" else analysis).append(kid.name)
+                    if sub == "analyza":
+                        imported.append(kid.name)
+                    continue
+                names = _names(kid)
+                if sub == "data":
+                    if "metadata.json" in names:
+                        data.append(kid.name)
+                    continue
+                if any(name in names for name in ANALYSIS_FILES):
+                    analysis.append(kid.name)
+                if "taufit.json" in names and "imported_from" in _json(kid / "taufit.json"):
+                    imported.append(kid.name)
+        orbit_info = pointer_info(star / "orbita") if "orbita" in top else None
+        if orbit_info is not None:
+            pointers.append(orbit_info)
+        orbits = [r for r in read_csv(star / "orbita" / "souhrn_orbit.csv") if r.get("status") != "not_fitted"] \
+            if "orbita" in top else []
         rows.append(dict(
-            tic=star.name, data=" ".join(data), analysis=" ".join(analysis), imported=" ".join(imported),
+            tic=star.name, data=" ".join(sorted(data, key=_cad_key)), analysis=" ".join(sorted(analysis, key=_cad_key)),
+            imported=" ".join(sorted(set(imported), key=_cad_key)),
             variability="; ".join(variability.get(star.name.upper(), [])),
             review="; ".join(f"{cad}: {state}" for cad, state in sorted(reviews.get(star.name.upper(), {}).items(),
                                                                         key=lambda x: _cad_key(x[0]))),
             orbits=len(orbits),
             P_orb_days=_first(orbits, "P_orb_days"), e=_first(orbits, "e"), a1_sini_c_s=_first(orbits, "a1_sini_c_s"),
-            archived=len([d for d in star.glob("archiv/*") if d.is_dir()]),
-            linked=bool(pointers), offline=any(info["target"] is None for _, info in pointers)))
+            archived=len(_dirs(star / "archiv")) if "archiv" in top else 0,
+            linked=bool(pointers), offline=any(info["target"] is None for info in pointers)))
     return rows
+
+
+def _names(folder):
+    try:
+        with os.scandir(folder) as it:
+            return {e.name for e in it}
+    except OSError:
+        return set()
+
+
+def _dirs(folder):
+    try:
+        with os.scandir(folder) as it:
+            return [Path(e.path) for e in it if e.is_dir()]
+    except OSError:
+        return []
 
 
 def _cad_key(name):

@@ -41,10 +41,12 @@ def csv_rows(path, issues):
 def note_list(x):
     return [str(v) for v in x] if isinstance(x, list) else ([str(x)] if x else [])
 
-def collect(root, out):
+def collect(root, out, stars=None):
+    """stars: jen tyto složky hvězd (TIC_…) – rychlé, když je ve složce orbit hodně hvězd (např. na externím disku)."""
     items, issues, by_fit = [], [], {}
+    targets = sorted(set(stars)) if stars else ('TIC_*', 'DEMO')
     folders = sorted({p.parent for name in ('fit_result.json', 'orbita.png', 'hotovo.json')
-                      for target in ('TIC_*', 'DEMO') for p in root.glob(target + '/*/fit_*/' + name)})
+                      for target in targets for p in root.glob(target + '/*/fit_*/' + name)})
     for folder in folders:
         error, d = '', {}
         try:
