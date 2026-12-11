@@ -293,6 +293,10 @@
         <label class="check"><input type="radio" name="importHow" id="importLink" value="link" checked> <span><b>Jen odkazem</b> – nic se nekopíruje, data a výsledky se čtou přímo z původní složky. Ta musí být při práci dostupná (disk připojený). Nové výpočty se ukládají do projektu.</span></label>
         <label class="check"><input type="radio" name="importHow" id="importCopy" value="copy"> <span><b>Zkopírovat</b> – projekt bude samostatný, ale zabere stejně místa jako původní složka.</span></label>
       </fieldset>
+      <details class="advanced"><summary>Složky orbit (pokročilé)</summary>
+        <label>Převzít orbity jen z těchto složek<input id="importOrbits" placeholder="prázdné = orbitalni_fity_spolecne, pokud ve složce je"></label>
+        <p class="muted fine">Názvy složek oddělené čárkou, v pořadí priority, např. <code>orbitalni_fity_spolecne, orbitalni_fity_po_revizi</code>. Opakovaný import se stejnou složkou orbity přepojí; data, analýzy ani revize se nemění.</p>
+      </details>
       <label class="check"><input id="importVariability" type="checkbox" checked> Po importu spočítat charakteristiky proměnnosti (u velkých vzorků může trvat delší dobu)</label>
       <p id="importError" class="error" hidden></p>
       <div class="row actions"><button id="importStart" class="primary">Importovat</button></div>

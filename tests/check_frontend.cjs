@@ -127,7 +127,7 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   x('importSource').value='/media/disk/JIH';x('importVariability').checked=true;x('importLink').checked=true;
   await x('importStart').onclick();
   const imp=reqs.findLast(x=>x.route==='/api/start').body;
-  assert.equal(imp.kind,'import');assert.deepEqual(imp.options,{source:'/media/disk/JIH',variability:true,link:true});
+  assert.equal(imp.kind,'import');assert.deepEqual(imp.options,{source:'/media/disk/JIH',variability:true,link:true,orbits:''});
   console.log('Frontend: knihovna hvězd – seznam, akce nad zaškrtnutými i napsanými hvězdami a import ověřeny.');
   console.log('Frontend: jedno TIC, automatické načtení TXT a volby analýzy ověřeny.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -116,6 +116,11 @@ def main():
         plt.close(fig)
         run(["fittovani_orbit_kompaktni.py", "--root", str(old / "analyza_usporna"), "--out", str(old / "orbitalni_fity"),
              "--tic", str(ck.TIC), "--quiet"], env, 900)
+        # the worked-out result: a joint fit of the cadences (SEVER keeps both folders)
+        joint_dir = old / "analyza_usporna" / "orbitalni_fity_spolecne"
+        run(["fittovani_orbit_kompaktni.py", "--root", str(old / "analyza_usporna"), "--out", str(joint_dir),
+             "--tic", str(ck.TIC), "--quiet", "--joint-cadences"], env, 900)
+        assert list(joint_dir.glob(f"{TIC}/*/fit_*/fit_result.json")), "joint fit missing"
         # the original fitter (as used for JIH): its plot has the periodogram in days → replot in frequency
         import knihovna
         legacy_out = work / "puvodni_orbity"
@@ -166,7 +171,20 @@ def main():
         from portable import pointer_info
         before = snapshot(old)
         R = work / "Projekt s odkazy"
+        # an earlier import linked the per-cadence fits; importing the whole folder again prefers the joint fits
+        run(["knihovna.py", "import", "--project", str(R), "--source", str(old / "orbitalni_fity"), "--odkazem"], env, 600)
+        assert Path(pointer_info(R / "hvezdy" / TIC / "orbita")["zdroj"]).name == "orbitalni_fity"
         out = run(["knihovna.py", "import", "--project", str(R), "--source", str(old), "--odkazem"], env, 600)
+        assert Path(pointer_info(R / "hvezdy" / TIC / "orbita")["zdroj"]).name == "orbitalni_fity_spolecne", out[-2500:]
+        assert "přepojeny" in out and "vynecháno: orbitalni_fity" in out, out[-2500:]
+        orbit_of = lambda: Path(pointer_info(R / "hvezdy" / TIC / "orbita")["zdroj"]).name
+        # the user picks other orbit folders later: re-import with --orbity relinks, data/analysis untouched
+        out = run(["knihovna.py", "import", "--project", str(R), "--source", str(old), "--odkazem", "--orbity", "orbitalni_fity"], env, 600)
+        assert orbit_of() == "orbitalni_fity" and "přepojeny" in out, out[-2500:]
+        out = run(["knihovna.py", "import", "--project", str(R), "--source", str(old), "--odkazem", "--orbity", "zadna_takova"], env, 600)
+        assert pointer_info(R / "hvezdy" / TIC / "orbita") is None and "odebrány" in out, out[-2500:]
+        run(["knihovna.py", "import", "--project", str(R), "--source", str(old), "--odkazem"], env, 600)
+        assert orbit_of() == "orbitalni_fity_spolecne"
         rs = R / "hvezdy" / TIC
         for folder in (rs / "data" / "1765s", rs / "analyza" / "1765s", rs / "orbita"):
             assert pointer_info(folder) and pointer_info(folder)["target"], (folder, out[-2000:])
@@ -181,6 +199,11 @@ def main():
             db.close()
         assert row[:2] == ("candidate", "ruční poznámka") and row[2] == review.scan(R / "hvezdy", R / "prehled/revize")[0][key].stamp, row
         import taufit
+        # one gallery over all stars (Results page), images routed to the star's own orbit folder
+        profile = dict(layout="knihovna", data=str(R))
+        everything = taufit.library_gallery(profile)
+        joint_ids = [i["id"] for i in everything["items"] if i["kind"] == "fit"]
+        assert joint_ids and taufit.library_orbit_dir(profile, taufit.library_all_orbits(profile), joint_ids[0]) == rs / "orbita"
         source = taufit.orbit_source(rs / "orbita")
         gallery = taufit.gallery(source, (str(ck.TIC),))
         fit_id = next(i["id"] for i in gallery["items"] if i["kind"] == "fit")

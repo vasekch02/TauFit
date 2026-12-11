@@ -17,6 +17,7 @@ import math
 import os
 from pathlib import Path
 import re
+from datetime import datetime
 import secrets
 import shlex
 import shutil
@@ -408,7 +409,14 @@ def list_runs(p):
     """Všechny složky s orbitálními výsledky v projektu, s lidskými názvy."""
     if is_library(p):
         runs = []
-        for summary in lib_stars(p).glob("TIC_*/orbita/souhrn_orbit.csv"):
+        summaries = list(lib_stars(p).glob("TIC_*/orbita/souhrn_orbit.csv"))
+        if summaries:   # jedna galerie přes všechny hvězdy – procházení šipkami bez přepínání zdroje
+            all_orbits = library_all_orbits(p)
+            all_orbits.mkdir(parents=True, exist_ok=True)
+            runs.append(dict(path=str(all_orbits), label=f"Všechny hvězdy ({len(summaries)})",
+                             fits=sum(len(knihovna.read_csv(s)) for s in summaries),
+                             modified=max(s.stat().st_mtime for s in summaries) + 1, automatic=False))   # vždy první
+        for summary in summaries:
             rows = [r for r in knihovna.read_csv(summary)]
             runs.append(dict(path=str(summary.parent), label="Orbity – TIC " + summary.parent.parent.name[4:],
                              fits=len(rows), modified=summary.stat().st_mtime, automatic=False))
@@ -838,7 +846,9 @@ def build_library(p, kind, o, url, target_file):
             raise Problem("Vyber složku mimo tento projekt.")
         steps = [dict(title="Import starších výsledků", script="knihovna.py",
                       args=["import", "--project", str(root), "--source", str(source),
-                            *(["--odkazem"] if o.get("link", True) is not False else [])], attention_ok=True)]
+                            *(["--odkazem"] if o.get("link", True) is not False else []),
+                            *(["--orbity", str(o["orbits"]).strip()] if str(o.get("orbits") or "").strip() else [])],
+                      attention_ok=True)]
         if o.get("variability", True) is not False:
             var = Command("charakterizace_pm.py", ["--root", str(stars), "--out", str(over / "promennost")])
             steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
@@ -1334,6 +1344,45 @@ def analysis_index(root, selected):
     return list(groups.values())
 
 
+def same_dir(a, b):
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def library_all_orbits(p):
+    return lib_overview(p) / "orbity"
+
+
+def library_gallery(p):
+    """Knihovna: orbity všech hvězd v jedné galerii (každá hvězda ze své složky, i ze staršího projektu)."""
+    items, issues = [], []
+    for orbit in sorted(lib_stars(p).glob("TIC_*/orbita"), key=lambda d: int(d.parent.name[4:])):
+        source = orbit_source(orbit)
+        if not source.is_dir():
+            issues.append(f"{orbit.parent.name}: složka orbit není dostupná (nepřipojený disk?)")
+            continue
+        try:
+            part = gallery(source, (orbit.parent.name[4:],))
+        except Problem as exc:
+            issues.append(f"{orbit.parent.name}: {exc}")
+            continue
+        for row in part["items"]:
+            if not row["id"].startswith("TIC_"):
+                row["id"] = f"{orbit.parent.name}:{row['id']}"   # souhrn:i / chyba:i jsou jedinečné jen v rámci hvězdy
+        items += part["items"]
+        issues += part.get("issues", [])
+    return dict(items=items, issues=issues, summary=bool(items), global_links=[],
+                generated=datetime.now().astimezone().strftime("%d. %m. %Y %H:%M %Z"))
+
+
+def library_orbit_dir(p, directory, fit_id):
+    """Pro galerii všech hvězd: složka orbit hvězdy, ke které fit patří."""
+    if is_library(p) and same_dir(directory, library_all_orbits(p)) and isinstance(fit_id, str) and fit_id.startswith("TIC_"):
+        star = fit_id.split("/", 1)[0]
+        if re.fullmatch(r"TIC_[0-9]+", star):
+            return lib_stars(p) / star / "orbita"
+    return Path(directory)
+
+
 def gallery(root, targets=()):
     existing(root, "dir", "Složka orbit")
     d = orbit_gallery.collect(root, root / "prehled_orbit.html")
@@ -1599,12 +1648,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj({"runs": list_runs(p)})
         if route == "/api/gallery":
             root = normalized_fit_dir(p, q)
+            if is_library(p) and same_dir(root, library_all_orbits(p)):
+                return self.obj(library_gallery(p) | {"directory": str(root), "exported": False})
             source = orbit_source(root)
             if source != root:   # knihovna: orbity hvězdy ze staršího projektu
                 return self.obj(gallery(source, (root.parent.name[4:],)) | {"directory": str(root), "exported": False})
             return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
         if route == "/api/artifact":
-            directory = normalized_fit_dir(p, q)
+            directory = library_orbit_dir(p, normalized_fit_dir(p, q), q.get("fit"))
             path = artifact(orbit_source(directory), q)
             if q.get("file") == "orbita.png":   # knihovna: překreslený graf (periodogram ve frekvenci) má přednost
                 path = knihovna.replot_override(directory, q.get("fit", "")) or path

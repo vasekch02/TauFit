@@ -509,8 +509,56 @@ def import_reviews(sources, project, report):
     app.db.close()
 
 
-def import_orbits(roots, project, report, link=False):
-    for root in roots:
+def orbit_rank(root):
+    """Které orbity starého projektu jsou „ty vypracované“: společné fity kadencí a ruční kandidáti
+    mají přednost před fity jednotlivých kadencí, automatické fity jsou poslední."""
+    name = Path(root).name.lower()
+    return 0 if "spolec" in name else 1 if "rucni" in name else 3 if "automat" in name else 2
+
+
+def _key(path):
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def choose_orbit_roots(roots, wanted=None):
+    """Které složky orbit starého projektu převzít (v pořadí priority) a které vynechat.
+
+    wanted: názvy složek od uživatele (pořadí = priorita). Jinak: existuje-li orbitalni_fity_spolecne,
+    jen ta (vypracované společné fity); jinak všechny, seřazené podle orbit_rank."""
+    newest = lambda r: -(r / "souhrn_orbit.csv").stat().st_mtime if (r / "souhrn_orbit.csv").exists() else 0
+    if wanted:
+        names = [w.strip().strip("/\\") for w in wanted if w.strip()]
+        chosen = sorted((r for r in roots if r.name in names), key=lambda r: (names.index(r.name), newest(r)))
+    elif any("spolec" in r.name.lower() for r in roots):
+        chosen = sorted((r for r in roots if "spolec" in r.name.lower()), key=newest)
+    else:
+        chosen = sorted(roots, key=lambda r: (orbit_rank(r), newest(r)))
+    return chosen, [r for r in roots if r not in chosen]
+
+
+def release_unchosen(project, source, chosen):
+    """Odpojí orbity hvězd, které dřívější import napojil na jinou složku téhož starého projektu."""
+    chosen_keys, released = {_key(r) for r in chosen}, {}
+    for orbit in stars_dir(project).glob("TIC_*/orbita"):
+        info = pointer_info(orbit)
+        if info is None:
+            continue
+        target = Path(info["zdroj"])
+        if _key(target) in chosen_keys or not _key(target).startswith(_key(source) + os.sep):
+            continue
+        if [f for f in orbit.iterdir() if f.name not in (POINTER, "souhrn_orbit.csv", "chyby.csv", REPLOTS)]:
+            continue   # hvězda má vlastní nové fity – nesahat
+        for name in (POINTER, "souhrn_orbit.csv", "chyby.csv"):
+            (orbit / name).unlink(missing_ok=True)
+        shutil.rmtree(orbit / REPLOTS, ignore_errors=True)   # překreslené grafy patřily k odpojeným fitům
+        released[orbit.parent.name] = target.name
+    return released
+
+
+def import_orbits(roots, project, report, link=False, released=None):
+    released = dict(released or {})
+    priority = {_key(r): i for i, r in enumerate(roots)}
+    for index, root in enumerate(roots):
         summary = read_csv(root / "souhrn_orbit.csv")
         errors = read_csv(root / "chyby.csv")
         named = set()
@@ -524,8 +572,17 @@ def import_orbits(roots, project, report, link=False):
             dest_root = stars_dir(project) / tic / "orbita"
             source = root / tic
             if link and (dest_root.exists() and any(dest_root.iterdir())):
-                report["skipped"].append(f"{tic} (orbity z {root}): v projektu už jsou, ponecháno")
-                continue
+                info = pointer_info(dest_root)
+                own = [f for f in dest_root.iterdir() if f.name not in (POINTER, "souhrn_orbit.csv", "chyby.csv", REPLOTS)]
+                if info is None or own or priority.get(_key(info["zdroj"]), len(roots)) <= index:
+                    report["skipped"].append(f"{tic} (orbity z {root}): v projektu už jsou, ponecháno")
+                    continue
+                for name in ("souhrn_orbit.csv", "chyby.csv"):
+                    (dest_root / name).unlink(missing_ok=True)
+                shutil.rmtree(dest_root / REPLOTS, ignore_errors=True)   # překreslené grafy patřily k předchozím fitům
+                released[tic] = Path(info["zdroj"]).name
+            if tic in released and link:
+                report["relinked"].append(f"{tic}: orbity přepojeny z {released.pop(tic)} na {root.name}")
             if source.is_dir():
                 if link:
                     make_pointer(root, dest_root)    # orbity hvězdy se čtou ze starší složky orbit
@@ -553,6 +610,8 @@ def import_orbits(roots, project, report, link=False):
             if mine_errors:
                 write_csv(dest_root / "chyby.csv", read_csv(dest_root / "chyby.csv") + mine_errors)
             report["orbits"].append(f"{tic}: {len(mine)} orbit ze složky {root}")
+    for tic, name in sorted(released.items()):
+        report["released"].append(f"{tic}: orbity ze složky {name} odebrány (hvězda není ve vybrané složce orbit)")
 
 
 def cmd_import(a):
@@ -596,7 +655,13 @@ def cmd_import(a):
                         shutil.copy2(src, dest.parent / extra)
             copied[kind] += 1
     if orbits:
-        import_orbits(orbits, project, report, link=link)
+        chosen, skipped = choose_orbit_roots(orbits, (a.orbity or "").split(",") if getattr(a, "orbity", None) else None)
+        report["orbit_choice"].append("převzato z: " + (", ".join(str(r.relative_to(source)) for r in chosen) or "nic"))
+        if skipped:
+            report["orbit_choice"].append("vynecháno: " + ", ".join(str(r.relative_to(source)) for r in skipped) +
+                                          " (jiné složky zvolíš v importu → Složky orbit)")
+        released = release_unchosen(project, source, chosen) if link else {}
+        import_orbits(chosen, project, report, link=link, released=released)
     if reviews:
         try:
             import_reviews(reviews, project, report)
@@ -607,7 +672,9 @@ def cmd_import(a):
              (" – odkazem: data a výsledky se čtou z původní složky, ta se nemění a musí být dostupná" if link else ""),
              f"Data: {copied['data']} dvojic hvězda/kadence, analýzy: {copied['analyza']}, "
              f"orbity: {len(report['orbits'])} hvězd, revize: {len(report['reviews'])}"]
-    titles = dict(orbits="Orbity", reviews="Revize", skipped="Přeskočeno (už v projektu)",
+    titles = dict(orbit_choice="Složky orbit", orbits="Orbity", relinked="Orbity přepojené na vybranou složku",
+                  released="Orbity odebrané", reviews="Revize",
+                  skipped="Přeskočeno (už v projektu)",
                   duplicates="Více kopií téhož", problems="Problémy")
     for key, title in titles.items():
         if report[key]:
@@ -619,7 +686,7 @@ def cmd_import(a):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")
     print(f"[IMPORT] Protokol: {path}", flush=True)
-    if not (copied["data"] or copied["analyza"] or report["orbits"] or report["reviews"]):
+    if not (copied["data"] or copied["analyza"] or report["orbits"] or report["reviews"] or report["released"]):
         print("[IMPORT] Ve složce nebylo nic k převzetí (nebo už všechno v projektu je).", flush=True)
         return 1
     return 0
@@ -827,6 +894,8 @@ def main(argv=None):
     im = sub.add_parser("import")
     im.add_argument("--project", required=True)
     im.add_argument("--source", required=True)
+    im.add_argument("--orbity", help="Názvy složek orbit k převzetí, oddělené čárkou, v pořadí priority "
+                                     "(výchozí: jen orbitalni_fity_spolecne, pokud existuje)")
     im.add_argument("--odkazem", dest="link", action="store_true",
                     help="Nic nekopírovat: v projektu jen odkazy na původní složky (ty se nikdy nemění)")
     a = p.parse_args(argv)

@@ -263,7 +263,7 @@ const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] inp
 
 function actionOptions(kind) {
   if(['variability','pm_plots','orbit_plots'].includes(kind)) return {};
-  if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink')};
+  if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink'), orbits:fieldValue('importOrbits')};
   if(kind==='auto') {
     return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
             joint:checked('autoJoint'), no_drift:checked('autoNoDrift')};
