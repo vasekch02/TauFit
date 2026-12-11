@@ -33,6 +33,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from tess_uloziste import STORE_NAME, Store
+from portable import POINTER, read_folder
 
 try:
     import numpy as np
@@ -1048,6 +1049,37 @@ def evolution_plot(rows,mode,output,title,curve=None,reference=None):
     save_figure(fig,output,key); plt.close(fig); return str(output)
 
 
+PM_NUMERIC=("t_start_btjd","t_end_btjd","t_mid_btjd","time_delay_wrapped_s","sigma_time_delay_conditional_s",
+            "amplitude","sigma_amplitude")
+
+
+def replot_pm_neighbourhood(source,stitched,cadence_s,output,title):
+    """Graf PM se třetím sloupcem (okolí frekvence) jen z hotových výsledků: pm.csv + reference.json + data.
+
+    Nic se nepřepočítává a do složky výsledků (source) se nezapisuje; graf jde do output.
+    Funguje i pro výsledky starého jádra (stejné názvy sloupců a reference)."""
+    source=Path(source); output=Path(output)
+    with (source/"pm.csv").open(encoding="utf-8-sig",newline="") as stream:
+        rows=[]
+        for row in csv.DictReader(stream):
+            if not row.get("mode"): continue
+            item=dict(mode=row["mode"],flags=row.get("flags") or "")
+            for key in PM_NUMERIC:
+                try: item[key]=float(row.get(key) or "nan")
+                except ValueError: item[key]=float("nan")
+            if not np.isfinite(item["t_mid_btjd"]): continue
+            for edge in ("t_start_btjd","t_end_btjd"):
+                if not np.isfinite(item[edge]): item[edge]=item["t_mid_btjd"]
+            rows.append(item)
+    if not rows: raise ValueError("pm.csv neobsahuje žádné segmenty")
+    reference=read_json(source/"reference.json")
+    expected=(reference.get("meta") or {}).get("sha256")
+    if expected and file_hash(stitched)!=expected:
+        raise ValueError("data (stitched.txt) se liší od dat, ze kterých analýza vznikla")
+    curve=read_curve(stitched,cadence_s)
+    return evolution_plot(rows,"pm",output,title,curve=curve,reference=reference)
+
+
 def combined_evolution_plot(rows_by_mode,output,title):
     """One compact time plot containing all fitted modes for this cadence.
 
@@ -1163,34 +1195,54 @@ def merge_pdf(images,path):
     os.replace(temp,path); record(path.with_suffix(".json"),key,dict(sha256=file_hash(path),pages=len(images)))
 
 
+IDENTITY={}   # knihovna: složka dat staršího projektu → její místo v projektu (hvězda, kadence, kam výsledky)
+
+
+def walk_dirs(base):
+    """Všechny podsložky. Složka s odkaz.json (knihovna hvězd) se čte ze staršího projektu,
+    ale hvězda, kadence i místo výsledků se berou z projektu – do staršího projektu se nezapisuje."""
+    for current,dirs,files in os.walk(base):
+        here=Path(current); dirs.sort()
+        if POINTER not in files:
+            yield here; continue
+        dirs[:]=[]
+        source=read_folder(here)
+        for inner,subdirs,_ in os.walk(source):
+            subdirs.sort(); inner=Path(inner)
+            IDENTITY[inner]=here/inner.relative_to(source)
+            yield inner
+
+
 def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=False,tics=None):
     selected = None if tics is None else {f"TIC_{int(t)}" for t in tics}
     root=Path(root).expanduser().resolve(); out=Path(out).resolve()
     if not root.is_dir(): raise ValueError(f"Vstupní složka neexistuje: {root}")
     direct = sorted(t for t in (root / s for s in (selected or ())) if t.is_dir())
     search = direct or [root]
-    directories=[root] if root.name=="s_chybami" else sorted(d for base in search for d in base.rglob("s_chybami"))
+    directories=[root] if root.name=="s_chybami" else sorted(d for base in search for d in walk_dirs(base) if d.name=="s_chybami")
     if (root/"s_chybami").is_dir(): directories.append(root/"s_chybami")
     indexes={}
     if root.name!="s_chybami":
-        for meta in (m for base in search for m in base.rglob("metadata.json")):
-            folder=meta.parent
-            owner=folder.parent.parent if folder.parent.name=="data" else folder.parent   # knihovna: TIC_…/data/<kadence>
-            if (not re.fullmatch(r"TIC_\d+",owner.name,re.I) or cadence_from_name(folder.name) is None
+        for meta in (d/"metadata.json" for base in search for d in walk_dirs(base) if (d/"metadata.json").is_file()):
+            folder=meta.parent; ident=IDENTITY.get(folder,folder)
+            owner=ident.parent.parent if ident.parent.name=="data" else ident.parent   # knihovna: TIC_…/data/<kadence>
+            if (not re.fullmatch(r"TIC_\d+",owner.name,re.I) or cadence_from_name(ident.name) is None
                     or folder.is_relative_to(out)): continue
             try: md=read_json(meta)
             except (OSError,ValueError): continue
             if isinstance(md,dict) and md.get("segment_storage")=="stitched-index-v1":
                 names=[x["name"] for x in md.get("segment_files",[]) if re.fullmatch(r"segment_\d+\.txt",x.get("name",""))]
                 indexes[folder/"s_chybami"]=(meta,names)
+                IDENTITY.setdefault(folder/"s_chybami",ident/"s_chybami")
         directories.extend(indexes)
     groups=[]; seen=set()
     for folder in sorted(set(directories)):
         index=indexes.get(folder)
         if folder.is_relative_to(out) or (index is None and not folder.is_dir()): continue
-        library=folder.parent.parent.name=="data"
-        star_dir=folder.parent.parent.parent if library else folder.parent.parent
-        star=star_dir.name; cadence_name=folder.parent.name
+        ident=IDENTITY.get(folder,folder)
+        library=ident.parent.parent.name=="data"
+        star_dir=ident.parent.parent.parent if library else ident.parent.parent
+        star=star_dir.name; cadence_name=ident.parent.name
         if not re.fullmatch(r"TIC_\d+",star,re.I) or (selected is not None and star.upper() not in selected): continue
         cadence=cadence_from_name(cadence_name)
         if cadences and (cadence is None or not any(np.isclose(cadence,c) for c in cadences)): continue
@@ -1206,6 +1258,8 @@ def discover(root,out,cadences=None,group_limit=None,limit=None,results_in_tic=F
         # Knihovna hvězd: výsledky vždy u hvězdy v TIC_…/analyza/<kadence>.
         group_output=(star_dir/("analyza" if library else "tess_ls_results")/cadence_name
                       if results_in_tic else out/star/cadence_name)
+        if results_in_tic and not Path(os.path.abspath(group_output)).is_relative_to(root):
+            raise ValueError(f"Výsledky {key} by se zapsaly mimo zvolenou složku ({group_output}); zastaveno.")
         groups.append(dict(group=key,star=star,cadence_folder=cadence_name,cadence_s=cadence,
             stitched=str(folder.parent/"stitched.txt"),segments=list(map(str,paths)),
             manual_reference=str(folder.parent/"reference_frequencies.txt"),output=str(group_output),

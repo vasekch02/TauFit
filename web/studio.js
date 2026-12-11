@@ -262,8 +262,8 @@ async function saveTargets(mode) {
 const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
 
 function actionOptions(kind) {
-  if(kind==='variability') return {};
-  if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability')};
+  if(['variability','pm_plots','orbit_plots'].includes(kind)) return {};
+  if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink')};
   if(kind==='auto') {
     return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
             joint:checked('autoJoint'), no_drift:checked('autoNoDrift')};
@@ -298,7 +298,7 @@ async function start(kind) {
   const o=actionOptions(kind);
   const ids=projects[pid].targets||[];
   if(!ids.length && ['download','inventory','auto'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
-  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability'].includes(kind)) {
+  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability','pm_plots','orbit_plots'].includes(kind)) {
     if(!window.confirm('Spustit tento krok pro celý projekt '+projects[pid].name+'?')) return;
     o.all_confirmed=true;
   }
@@ -378,8 +378,10 @@ async function poll() {
       } else if(j.status==='error') say(j.title+': úloha skončila chybou. Podrobnost je v průběhu.',true);
       else if(projectState?.library && ['done','attention','stopped'].includes(j.status) && j.role!=='review') {
         const messages={auto:'Automatický režim je hotový. Výsledky najdeš u jednotlivých hvězd (klikni na hvězdu).',
-          import:'Import je hotový. Starší výsledky jsou zkopírované k jednotlivým hvězdám.',
-          fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.'};
+          import:'Import je hotový. Starší výsledky jsou převzaté k jednotlivým hvězdám (klikni na hvězdu).',
+          fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.',
+          pm_plots:'Grafy PM jsou doplněné o okolí frekvencí. Najdeš je v detailu hvězdy (PM graf) i v ruční revizi.',
+          orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.'};
         say(j.status==='stopped'?j.title+': přerušeno.':(messages[j.kind]||j.title+': '+states[j.status]+'.')+
             (j.status==='attention'?' Některé kroky skončily s upozorněním, projdi průběh.':''),j.status==='attention');
         if(['auto','import'].includes(j.kind) && j.status!=='stopped') tabs('stars');
@@ -857,12 +859,14 @@ function renderStars() {
     box1.onclick=e=>e.stopPropagation();
     box1.onchange=()=>{box1.checked?starChecked.add(r.tic):starChecked.delete(r.tic);updateStarTarget();};
     const c0=document.createElement('td');c0.append(box1);tr.append(c0);
-    const cells=[el('strong','TIC '+r.tic.slice(4)), starStatus(cadText(r.data)),
+    const name=el('strong','TIC '+r.tic.slice(4));
+    const cells=[r.offline?el('span',undefined):name, starStatus(cadText(r.data)+(r.linked&&r.data?' (z disku)':'')),
       starStatus(cadText(r.analysis)+(r.imported?' (import)':'')),
       el('span',r.variability||'—',r.variability?'':'status-none'),
       el('span',r.review||'—',r.review?'':'status-none'),
       starStatus(r.orbits?(r.P_orb_days?'P = '+human(r.P_orb_days,4)+' d':r.orbits+' výsledek'):''),
       el('span',r.archived?String(r.archived):'—',r.archived?'':'status-none')];
+    if(r.offline) {cells[0].append(name,el('span',' ⚠ disk nepřipojen','error fine'));cells[0].title='Data této hvězdy se čtou ze staršího projektu, který teď není dostupný. Připoj disk.';}
     for(const c of cells) {const td=document.createElement('td');td.append(c);tr.append(td);}
     tr.onclick=()=>showStar(r.tic).catch(error);
     body.append(tr);

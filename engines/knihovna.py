@@ -36,6 +36,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from portable import POINTER, make_pointer, pointer_info, read_folder
 
 TIC_RE = re.compile(r"TIC_(\d+)", re.I)
 CADENCE_RE = re.compile(r"(\d+(?:\.\d+)?)(s|sec|min)", re.I)
@@ -85,6 +86,12 @@ def sql(target, *args, **kwargs):
             yield db
     finally:
         db.close()
+
+
+def has_pointers(folder):
+    """Je ve složce (orbit hvězdy) odkaz na starší projekt?"""
+    folder = Path(folder)
+    return folder.is_dir() and any(folder.rglob(POINTER))
 
 
 def stamp():
@@ -142,10 +149,12 @@ def star_status(project, variability=None, reviews=None):
     rows = []
     for star in sorted((d for d in root.glob("TIC_*") if d.is_dir() and TIC_RE.fullmatch(d.name)),
                        key=lambda d: int(d.name[4:])):
-        data = sorted({d.parent.name for d in star.glob("data/*/metadata.json")}, key=_cad_key)
-        analysis = sorted({d.parent.name for name in ANALYSIS_FILES for d in star.glob(f"analyza/*/{name}")},
-                          key=_cad_key)
-        imported = sorted({d.parent.name for d in star.glob("analyza/*/taufit.json")
+        data = sorted({d.name for d in star.glob("data/*") if (read_folder(d) / "metadata.json").is_file()}, key=_cad_key)
+        analysis = sorted({d.name for d in star.glob("analyza/*") if has_results(d)}, key=_cad_key)
+        pointers = [(d, info) for d in [*star.glob("data/*"), *star.glob("analyza/*"), star / "orbita"]
+                    for info in [pointer_info(d)] if info is not None]
+        imported = sorted({d.name for d, _ in pointers if d.parent.name == "analyza"} |
+                          {d.parent.name for d in star.glob("analyza/*/taufit.json")
                            if "imported_from" in _json(d)})
         orbits = [r for r in read_csv(star / "orbita" / "souhrn_orbit.csv") if r.get("status") != "not_fitted"]
         rows.append(dict(
@@ -155,7 +164,8 @@ def star_status(project, variability=None, reviews=None):
                                                                         key=lambda x: _cad_key(x[0]))),
             orbits=len(orbits),
             P_orb_days=_first(orbits, "P_orb_days"), e=_first(orbits, "e"), a1_sini_c_s=_first(orbits, "a1_sini_c_s"),
-            archived=len([d for d in star.glob("archiv/*") if d.is_dir()])))
+            archived=len([d for d in star.glob("archiv/*") if d.is_dir()]),
+            linked=bool(pointers), offline=any(info["target"] is None for _, info in pointers)))
     return rows
 
 
@@ -228,11 +238,14 @@ def planned_groups(project, tics, cadences):
     for star in sorted(stars_dir(project).glob("TIC_*")):
         if tics is not None and star.name.upper() not in {t.upper() for t in tics}:
             continue
-        for meta in sorted(star.glob("data/*/metadata.json")):
-            seconds = cadence_seconds(meta.parent.name)
+        for folder in sorted(star.glob("data/*")):
+            meta = read_folder(folder) / "metadata.json"      # i data staršího projektu (odkaz)
+            if not meta.is_file():
+                continue
+            seconds = cadence_seconds(folder.name)
             if cadences and (seconds is None or not any(abs(seconds - c) < 1e-6 for c in cadences)):
                 continue
-            out.append((star, meta.parent.name, meta))
+            out.append((star, folder.name, meta))
     return out
 
 
@@ -273,7 +286,7 @@ def cmd_analyza(a):
             marker = _json(folder / "taufit.json")
             data_sig = file_sig(meta)
             same = marker.get("digest") == digest and marker.get("data") == data_sig
-            if folder.exists() and not same:
+            if pointer_info(folder) is not None or (folder.exists() and not same):   # do staršího projektu se nezapisuje
                 dest = archive_folder(star, folder, "analyza_" + cad)
                 archived[folder] = dest
                 print(f"[KNIHOVNA] {star.name}/{cad}: dřívější analýza přesunuta do {dest.relative_to(star)}", flush=True)
@@ -297,6 +310,7 @@ def cmd_analyza(a):
 
 
 def has_results(folder):
+    folder = read_folder(folder)
     return any((folder / name).is_file() for name in ANALYSIS_FILES)
 
 
@@ -353,6 +367,10 @@ def cmd_fit(a, fit_args):
             print(f"[KNIHOVNA] {tic}: hvězda v projektu není.", flush=True)
             codes[tic] = 2
             continue
+        if has_pointers(star / "orbita"):
+            dest = archive_folder(star, star / "orbita", "orbita")
+            print(f"[KNIHOVNA] {tic}: orbity ze starého projektu (odkaz) přesunuty do {dest.relative_to(star)}; "
+                  "nový fit se uloží do projektu, původní složka se nemění.", flush=True)
         args = ["--root", str(star), "--out", str(star / "orbita")]
         if rows:
             path = temp / f"{tic}.csv"
@@ -491,7 +509,7 @@ def import_reviews(sources, project, report):
     app.db.close()
 
 
-def import_orbits(roots, project, report):
+def import_orbits(roots, project, report, link=False):
     for root in roots:
         summary = read_csv(root / "souhrn_orbit.csv")
         errors = read_csv(root / "chyby.csv")
@@ -505,9 +523,15 @@ def import_orbits(roots, project, report):
         for tic in stars:
             dest_root = stars_dir(project) / tic / "orbita"
             source = root / tic
+            if link and (dest_root.exists() and any(dest_root.iterdir())):
+                report["skipped"].append(f"{tic} (orbity z {root}): v projektu už jsou, ponecháno")
+                continue
             if source.is_dir():
-                shutil.copytree(source, dest_root / tic, dirs_exist_ok=True,
-                                ignore=shutil.ignore_patterns("*.tmp", "*.lock"))
+                if link:
+                    make_pointer(root, dest_root)    # orbity hvězdy se čtou ze starší složky orbit
+                else:
+                    shutil.copytree(source, dest_root / tic, dirs_exist_ok=True,
+                                    ignore=shutil.ignore_patterns("*.tmp", "*.lock"))
             mine = []
             for r in summary:
                 if tic_name(r.get("tic", "0")) != tic:
@@ -517,7 +541,7 @@ def import_orbits(roots, project, report):
                     rel = folder.relative_to(root)
                 except ValueError:
                     rel = Path(tic) / folder.parent.name / folder.name if folder.name else None
-                if rel is not None:
+                if rel is not None and not link:
                     r = dict(r, result_folder=str(dest_root / rel))
                 mine.append(r)
             if mine:
@@ -540,7 +564,8 @@ def cmd_import(a):
     if source == project:
         print("[IMPORT] Nelze importovat projekt sám do sebe.", flush=True)
         return 2
-    print(f"[IMPORT] Prohledávám {source} …", flush=True)
+    link = getattr(a, "link", False)
+    print(f"[IMPORT] Prohledávám {source} …" + (" (odkazem: nic se nekopíruje)" if link else ""), flush=True)
     data, analyses, orbits, reviews, issues = classify(source, project)
     report = defaultdict(list)
     report["problems"].extend(issues)
@@ -555,27 +580,31 @@ def cmd_import(a):
                 report["skipped"].append(f"{tic}/{cad} ({kind}): v projektu už je, ponecháno")
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
-            print(f"[IMPORT] {tic}/{cad}: {kind}", flush=True)
-            copy_dir(chosen, dest)
-            if kind == "analyza":
+            print(f"[IMPORT] {tic}/{cad}: {kind}" + (" (odkaz)" if link else ""), flush=True)
+            if link:
+                make_pointer(chosen, dest)
+            else:
+                copy_dir(chosen, dest)
+            if kind == "analyza" and not link:
                 (dest / "taufit.json").write_text(json.dumps(
                     dict(imported_from=str(chosen), imported=datetime.now().isoformat()), ensure_ascii=False, indent=2),
                     encoding="utf-8")
-            else:
-                for extra in ("vyber.json", "vyber_kepler.json"):
+            elif kind == "data":
+                for extra in ("vyber.json", "vyber_kepler.json"):   # malé soubory s výběrem sektorů
                     src = chosen.parent / extra
                     if src.is_file() and not (dest.parent / extra).exists():
                         shutil.copy2(src, dest.parent / extra)
             copied[kind] += 1
     if orbits:
-        import_orbits(orbits, project, report)
+        import_orbits(orbits, project, report, link=link)
     if reviews:
         try:
             import_reviews(reviews, project, report)
         except Exception as exc:
             report["problems"].append(f"Revize se nepodařilo převzít: {exc}")
     rebuild_overview(project)
-    lines = [f"Import z {source} ({datetime.now():%Y-%m-%d %H:%M})",
+    lines = [f"Import z {source} ({datetime.now():%Y-%m-%d %H:%M})" +
+             (" – odkazem: data a výsledky se čtou z původní složky, ta se nemění a musí být dostupná" if link else ""),
              f"Data: {copied['data']} dvojic hvězda/kadence, analýzy: {copied['analyza']}, "
              f"orbity: {len(report['orbits'])} hvězd, revize: {len(report['reviews'])}"]
     titles = dict(orbits="Orbity", reviews="Revize", skipped="Přeskočeno (už v projektu)",
@@ -594,6 +623,176 @@ def cmd_import(a):
         print("[IMPORT] Ve složce nebylo nic k převzetí (nebo už všechno v projektu je).", flush=True)
         return 1
     return 0
+
+
+# ------------------------------------------------------------------ grafy PM se třetím sloupcem
+
+PM_VIEW = "graphs/pm_okoli.png"
+
+
+def png_width(path):
+    try:
+        with open(path, "rb") as stream:
+            head = stream.read(24)
+        return int.from_bytes(head[16:20], "big") if head.startswith(b"\x89PNG") else 0
+    except OSError:
+        return 0
+
+
+def stitched_for(star, cad, source):
+    data = read_folder(star / "data" / cad) / "stitched.txt"
+    if data.is_file():
+        return data
+    try:   # starší projekty: cesta k datům je uložená u analýzy
+        stitched = Path(_json(source / "inputs.json").get("group", {}).get("stitched", ""))
+        return stitched if stitched.is_file() else None
+    except (TypeError, ValueError):
+        return None
+
+
+def cmd_pm_plots(a):
+    """Doplní ke grafu PM třetí sloupec (spektrum okolí každé frekvence) jen z hotových výsledků.
+
+    Nový graf se uloží vedle jako graphs/pm_okoli.png ve složce projektu; původní pm_evolution.png ani
+    výsledky staršího projektu se nemění, takže rozhodnutí ruční revize zůstávají platná."""
+    import tess_lombscargle_kompaktni as engine
+    project = Path(a.project).resolve()
+    tics = {t.upper() for t in read_tics(a.tic_list)} if a.tic_list else None
+    counts = defaultdict(int)
+    folders = [f for f in sorted(stars_dir(project).glob("TIC_*/analyza/*"), key=lambda f: (int(f.parent.parent.name[4:]), _cad_key(f.name)))
+               if f.is_dir() and (tics is None or f.parent.parent.name.upper() in tics)]
+    for index, folder in enumerate(folders, 1):
+        star, cad = folder.parent.parent, folder.name
+        label = f"{star.name}/{cad}"
+        source = read_folder(folder)
+        output = folder / PM_VIEW
+        if not (source / "pm.csv").is_file():
+            counts["bez PM"] += 1
+            continue
+        if png_width(source / "graphs" / "pm_evolution.png") >= 2400:
+            counts["už má třetí sloupec"] += 1
+            continue
+        if output.is_file() and output.stat().st_mtime >= (source / "pm.csv").stat().st_mtime:
+            counts["už překresleno"] += 1
+            continue
+        stitched = stitched_for(star, cad, source)
+        if stitched is None:
+            print(f"[GRAFY PM] {label}: chybí data (stitched.txt), graf nejde doplnit.", flush=True)
+            counts["chybí data"] += 1
+            continue
+        print(f"[GRAFY PM] {index}/{len(folders)} {label}", flush=True)
+        try:
+            engine.replot_pm_neighbourhood(source, stitched, cadence_seconds(cad), output, label)
+            counts["překresleno"] += 1
+        except Exception as exc:
+            print(f"[GRAFY PM] {label}: {exc}", flush=True)
+            counts["chyba"] += 1
+    summary = ", ".join(f"{k}: {v}" for k, v in counts.items()) or "žádná analýza"
+    print(f"[GRAFY PM] Hotovo – {summary}.", flush=True)
+    if counts["překresleno"]:
+        print("[GRAFY PM] Nové grafy jsou v detailu hvězdy i v ruční revizi; původní grafy zůstaly beze změny.", flush=True)
+    return 1 if counts["chyba"] or counts["chybí data"] else 0
+
+
+# ------------------------------------------------------------------ grafy orbit: periodogram ve frekvenci
+
+REPLOTS = "prekresleno"   # orbita/prekresleno/<TIC>/<kadence>/fit_…/orbita.png – překreslené grafy (zdroj se nemění)
+
+
+def replot_override(orbit_dir, fit_id):
+    path = Path(orbit_dir) / REPLOTS / fit_id / "orbita.png"
+    return path if path.is_file() else None
+
+
+def replot_orbit(fit_dir, output, star=None):
+    """Graf orbity znovu z uloženého fitu: stejné parametry, žádný nový fit; periodogram ve frekvenci.
+
+    Podklady fitu (pm.csv …) se načtou znovu a ověří: jejich otisk i χ² s uloženými parametry musí sedět
+    s fit_result.json, jinak se graf nekreslí. Funguje pro úsporný i původní fitter (JIH)."""
+    import importlib
+    import numpy as np
+    fit_dir = Path(fit_dir)
+    payload = _json(fit_dir / "fit_result.json")
+    if not payload.get("parameters") or not payload.get("arguments"):
+        raise ValueError("fit_result.json neobsahuje parametry fitu")
+    compact = importlib.import_module("fittovani_orbit_kompaktni")
+    mod = importlib.import_module("fittovani_orbit_puvodni") if (fit_dir / "periodogram.csv").is_file() else compact
+    args = argparse.Namespace(**payload["arguments"])
+
+    def locate(folder, cadence):
+        candidates = [Path(folder)] if folder else []
+        if star is not None:
+            candidates.append(read_folder(Path(star) / "analyza" / cadence))   # disk připojený jinde / knihovna
+        for candidate in candidates:
+            if (candidate / "pm.csv").is_file():
+                return candidate
+        raise ValueError(f"podklady fitu ({cadence}) nejsou dostupné")
+
+    snapshot = mod.Snapshot()
+    joint = payload.get("joint_cadences")
+    if joint:
+        members = [dict(tic=payload["target"], cadence=src["cadence"], cadence_s=src["cadence_s"],
+                        folder=locate(src.get("source_folder"), src["cadence"]),
+                        suggested_modes=src["selected_modes"] if isinstance(src.get("selected_modes"), list) else None)
+                   for src in joint["sources"]]
+        data = mod.load_joint_pipeline(dict(members=members), args, snapshot)
+    else:
+        data = mod.load_pipeline(locate(payload.get("source_folder"), payload["cadence"]), args, snapshot,
+                                 payload.get("modes"))
+    if sorted(snapshot.hashes.values()) != sorted((payload.get("source_hashes") or {}).values()):
+        raise ValueError("podklady fitu se od fitování změnily")
+    names = payload["covariance_parameter_order"]
+    drift = any(n.startswith("drift_") for n in names)
+    pmin, pmax = mod.period_bounds(data, args)
+    ls_period, _, frequency, power = mod.estimate_periods(data, data.nuisance_design(drift), pmin, pmax, args)
+    result = mod.FitResult(parameters=np.array([payload["parameters"][n]["value"] for n in names], dtype=float),
+                           covariance=np.asarray(payload["covariance"], dtype=float), parameter_names=names,
+                           chi2=float(payload["chi2"]), dof=int(payload["dof"]), t_ref=float(payload["t_ref_days"]),
+                           drift=drift, ls_period=ls_period, alternatives=[], notes=[], diagnostics={},
+                           frequency=frequency, power=power)
+    chi2 = float(np.sum((data.W @ (result.predict(data) - data.tau)) ** 2))
+    if not np.isclose(chi2, result.chi2, rtol=1e-6, atol=1e-9):
+        raise ValueError(f"uložené parametry neodpovídají podkladům (χ² {chi2:.6g} ≠ {result.chi2:.6g})")
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output.with_name(output.stem + ".tmp.png")
+    compact.plot_fit(data, result, tmp, f"{payload['target']} / {payload['cadence']}")
+    os.replace(tmp, output)
+    return output
+
+
+def cmd_orbit_plots(a):
+    """Překreslí grafy orbit hvězd s periodogramem ve frekvenci (vpravo dole). Do složek fitů se nezapisuje:
+    graf se uloží do orbita/prekresleno/… v projektu a aplikace ho ukazuje místo původního."""
+    project = Path(a.project).resolve()
+    tics = {t.upper() for t in read_tics(a.tic_list)} if a.tic_list else None
+    counts = defaultdict(int)
+    stars = [s for s in sorted(stars_dir(project).glob("TIC_*"), key=lambda s: int(s.name[4:]))
+             if (s / "orbita").is_dir() and (tics is None or s.name.upper() in tics)]
+    for star in stars:
+        orbit = star / "orbita"
+        root = read_folder(orbit)
+        fits = sorted(root.glob(f"{star.name}/*/fit_*/fit_result.json"))
+        for path in fits:
+            fit_dir = path.parent
+            fit_id = fit_dir.relative_to(root).as_posix()
+            output = orbit / REPLOTS / fit_id / "orbita.png"
+            if output.is_file() and output.stat().st_mtime >= path.stat().st_mtime:
+                counts["už překresleno"] += 1
+                continue
+            print(f"[GRAFY ORBIT] {fit_id}", flush=True)
+            try:
+                replot_orbit(fit_dir, output, star)
+                counts["překresleno"] += 1
+            except Exception as exc:
+                print(f"[GRAFY ORBIT] {fit_id}: {exc}", flush=True)
+                counts["nelze překreslit"] += 1
+    summary = ", ".join(f"{k}: {v}" for k, v in counts.items()) or "žádný orbitální fit"
+    print(f"[GRAFY ORBIT] Hotovo – {summary}.", flush=True)
+    if counts["překresleno"]:
+        print("[GRAFY ORBIT] Nové grafy (periodogram ve frekvenci) jsou v detailu hvězdy i na kartě Výsledky; "
+              "původní grafy ani výsledky fitu se nezměnily.", flush=True)
+    return 1 if counts["nelze překreslit"] else 0
 
 
 # ------------------------------------------------------------------
@@ -619,14 +818,26 @@ def main(argv=None):
     fi.add_argument("--modes", nargs="*")
     pr = sub.add_parser("prehled")
     pr.add_argument("--project", required=True)
+    gp = sub.add_parser("grafy-pm", help="Doplnit do grafů PM třetí sloupec (okolí frekvence)")
+    gp.add_argument("--project", required=True)
+    gp.add_argument("--tic-list")
+    go = sub.add_parser("grafy-orbit", help="Překreslit grafy orbit s periodogramem ve frekvenci")
+    go.add_argument("--project", required=True)
+    go.add_argument("--tic-list")
     im = sub.add_parser("import")
     im.add_argument("--project", required=True)
     im.add_argument("--source", required=True)
+    im.add_argument("--odkazem", dest="link", action="store_true",
+                    help="Nic nekopírovat: v projektu jen odkazy na původní složky (ty se nikdy nemění)")
     a = p.parse_args(argv)
     if a.command == "analyza":
         return cmd_analyza(a)
     if a.command == "fit":
         return cmd_fit(a, passthrough)
+    if a.command == "grafy-orbit":
+        return cmd_orbit_plots(a)
+    if a.command == "grafy-pm":
+        return cmd_pm_plots(a)
     if a.command == "prehled":
         print(f"[KNIHOVNA] Souhrn orbit: {rebuild_overview(a.project)} řádků.", flush=True)
         return 0

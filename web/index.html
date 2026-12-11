@@ -37,6 +37,7 @@
             <label class="filecontrol">Načíst seznam z TXT<input id="starFile" type="file" accept=".txt,text/plain"></label>
           </div>
           <div class="row actions"><button data-staraction="download" class="outline">Stáhnout</button><button data-staraction="analysis_new" class="outline">Analyzovat</button><button data-staraction="variability" class="outline">Charakterizovat proměnnost</button><button data-staraction="auto" class="primary">Udělat vše automaticky</button></div>
+          <div class="row wrap secondary-actions"><span class="muted fine">Starší grafy:</span><button data-staraction="pm_plots" class="outline tiny" title="Doplní ke grafům PM starších analýz třetí sloupec se spektrem okolí každé frekvence. Nic se nepřepočítává, původní grafy zůstanou.">Grafy PM: doplnit okolí frekvencí</button><button data-staraction="orbit_plots" class="outline tiny" title="Překreslí grafy starších orbitálních fitů tak, aby periodogram vpravo dole byl ve frekvenci. Nic se nefituje znovu, původní grafy zůstanou.">Grafy orbit: periodogram ve frekvenci</button></div>
           <p id="starTarget" class="muted fine"></p>
           <p class="muted fine">Akce se týká zaškrtnutých hvězd; když žádnou nezaškrtneš, hvězd napsaných v poli. Podrobné nastavení stahování je na kartě <b>Cíle a data</b>, analýzy na kartě <b>Analýza pulsací</b>. Nový výpočet hvězdy nic nesmaže: předchozí výsledek se přesune do jejího archivu.</p>
         </section>
@@ -286,8 +287,12 @@
   </dialog>
   <dialog id="importDialog">
     <div class="dialog-body"><div class="line"><h2>Importovat starší výsledky</h2><button class="icon" data-close="importDialog" aria-label="Zavřít">×</button></div>
-      <p class="muted">Vyber složku se staršími výsledky (např. JIH nebo SEVER na externím disku, nebo projekt ze starší verze). TauFit ji celou prohledá a <b>zkopíruje</b> do tohoto projektu stažená data, analýzy pulsací, ruční revizi i orbitální fity, roztříděné podle hvězd. Původní složka zůstane beze změny; po kontrole ji můžeš smazat. Hvězdy, které už v projektu jsou, se nepřepíšou.</p>
+      <p class="muted">Vyber složku se staršími výsledky (např. JIH nebo SEVER na externím disku, nebo projekt ze starší verze). TauFit ji celou prohledá a převezme stažená data, analýzy pulsací, ruční revizi i orbitální fity, roztříděné podle hvězd. Do původní složky se nikdy nic nezapíše. Hvězdy, které už v projektu jsou, se nepřepíšou.</p>
       <label>Složka se staršími výsledky<div class="field-pick"><input id="importSource" placeholder="např. /media/disk/diplomka/tess_batch_spoc_jih"><button data-pick="importSource" class="tiny outline">Vybrat</button></div></label>
+      <fieldset class="choice"><legend>Jak převzít</legend>
+        <label class="check"><input type="radio" name="importHow" id="importLink" value="link" checked> <span><b>Jen odkazem</b> – nic se nekopíruje, data a výsledky se čtou přímo z původní složky. Ta musí být při práci dostupná (disk připojený). Nové výpočty se ukládají do projektu.</span></label>
+        <label class="check"><input type="radio" name="importHow" id="importCopy" value="copy"> <span><b>Zkopírovat</b> – projekt bude samostatný, ale zabere stejně místa jako původní složka.</span></label>
+      </fieldset>
       <label class="check"><input id="importVariability" type="checkbox" checked> Po importu spočítat charakteristiky proměnnosti (u velkých vzorků může trvat delší dobu)</label>
       <p id="importError" class="error" hidden></p>
       <div class="row actions"><button id="importStart" class="primary">Importovat</button></div>

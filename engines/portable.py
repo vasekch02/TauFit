@@ -6,6 +6,7 @@ stejné chování na všech systémech, aby šlo TauFit spustit i ve Windows.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import string
@@ -14,6 +15,50 @@ import sys
 
 WINDOWS = os.name == "nt"
 STOP_ENV = "TAUFIT_STOP_FILE"
+
+
+POINTER = "odkaz.json"
+
+
+def pointer_info(folder):
+    """Knihovna hvězd: složka s odkaz.json zastupuje složku staršího projektu, která se jen čte.
+
+    Vrací None (není odkaz), nebo dict s klíčem "target" (Path, nebo None, když zdroj není dostupný,
+    např. nepřipojený disk). Odkaz je obyčejný soubor, takže funguje na každém disku (i exFAT) a ve Windows
+    bez práv správce. Relativní cesta přežije jiné připojení disku (Ubuntu /media/… vs. Windows E:\\)."""
+    path = Path(folder) / POINTER
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("zdroj"):
+        return None
+    candidates = []
+    if data.get("relativne"):
+        candidates.append(Path(os.path.normpath(os.path.join(str(folder), data["relativne"]))))
+    candidates.append(Path(data["zdroj"]))
+    data["target"] = next((c for c in candidates if c.is_dir()), None)
+    return data
+
+
+def read_folder(folder):
+    """Kde se mají číst soubory složky: u odkazu jeho zdroj (i nedostupný), jinak složka sama."""
+    info = pointer_info(folder)
+    if info is None:
+        return Path(folder)
+    return info["target"] or Path(info["zdroj"])
+
+
+def make_pointer(target, folder):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = Path(target).resolve()
+    try:
+        relative = os.path.relpath(target, folder.resolve())
+    except ValueError:          # Windows: jiný disk
+        relative = None
+    data = dict(zdroj=str(target), relativne=relative, poznamka="Výsledky staršího projektu: TauFit je jen čte, nikdy do nich nezapisuje.")
+    (folder / POINTER).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 @contextmanager

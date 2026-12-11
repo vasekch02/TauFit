@@ -53,6 +53,7 @@ ACTIONS = {
     "import": "Import starších výsledků", "gallery_export": "Export HTML galerie",
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
+    "pm_plots": "Grafy PM se třetím sloupcem", "orbit_plots": "Grafy orbit s periodogramem ve frekvenci",
 }
 
 
@@ -797,6 +798,9 @@ def build_library(p, kind, o, url, target_file):
                        runs[0], ("PRUBEH_GRAFU.txt",))
     if kind == "variability":
         return library_variability(p, target_file)
+    if kind in {"pm_plots", "orbit_plots"}:
+        return Command("knihovna.py", ["grafy-pm" if kind == "pm_plots" else "grafy-orbit", "--project", str(lib_root(p)),
+                                       *(["--tic-list", str(target_file)] if selected and target_file else [])], stars)
     if kind == "review":
         style = enum(o, "style", {"manual", "auto"}, "manual")
         (over / "revize").mkdir(parents=True, exist_ok=True)
@@ -833,7 +837,8 @@ def build_library(p, kind, o, url, target_file):
         if source == root or source.is_relative_to(root):
             raise Problem("Vyber složku mimo tento projekt.")
         steps = [dict(title="Import starších výsledků", script="knihovna.py",
-                      args=["import", "--project", str(root), "--source", str(source)], attention_ok=True)]
+                      args=["import", "--project", str(root), "--source", str(source),
+                            *(["--odkazem"] if o.get("link", True) is not False else [])], attention_ok=True)]
         if o.get("variability", True) is not False:
             var = Command("charakterizace_pm.py", ["--root", str(stars), "--out", str(over / "promennost")])
             steps.append(dict(title="Charakterizace proměnnosti", script=var.script, args=list(var.args),
@@ -1204,7 +1209,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1284,6 +1289,29 @@ ANALYSIS_FILES = {
 }
 
 
+def analysis_path(folder, name):
+    """Soubor výsledku analýzy. Knihovna: složka s odkaz.json se čte ze staršího projektu,
+    soubory spočtené nově (např. graf proměnnosti) leží přímo ve složce projektu a mají přednost.
+    Graf PM: doplněná verze se třetím sloupcem (graphs/pm_okoli.png) má přednost před původní."""
+    if name == ANALYSIS_FILES["pm_plot"] and (folder / knihovna.PM_VIEW).is_file():
+        return folder / knihovna.PM_VIEW
+    own = folder / name
+    if own.is_file() or not (folder / knihovna.POINTER).is_file():
+        return own
+    return knihovna.read_folder(folder) / name
+
+
+def orbit_source(directory):
+    """Orbity hvězdy ze staršího projektu (odkaz.json) se čtou z jeho složky orbit."""
+    return knihovna.read_folder(directory) if (Path(directory) / knihovna.POINTER).is_file() else Path(directory)
+
+
+def inside(path, root):
+    """Leží cesta ve složce? Bez rozbalení odkazů (knihovna čte starší projekty přes odkazy)."""
+    path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
+    return ".." not in path.parts and (path == root or path.is_relative_to(root))
+
+
 def analysis_index(root, selected):
     if selected:
         stars = [root / ("TIC_" + tic) for tic in sorted(selected, key=int)]
@@ -1299,7 +1327,7 @@ def analysis_index(root, selected):
             for cad in sorted(parent.iterdir()):
                 if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:min|s|sec)", cad.name, re.I) or not cad.is_dir():
                     continue
-                files = [key for key, name in ANALYSIS_FILES.items() if (cad / name).is_file()]
+                files = [key for key, name in ANALYSIS_FILES.items() if analysis_path(cad, name).is_file()]
                 if files:
                     group = f"{star.name}/{cad.name}"
                     groups[group] = dict(id=group, tic=star.name, cadence=cad.name, files=files)
@@ -1326,8 +1354,8 @@ def artifact(root, data):
         raise Problem("Neplatný identifikátor fitu.")
     if not isinstance(name, str) or name not in FIT_FILES:
         raise Problem("Neznámý typ souboru.")
-    path = (root / fid / name).resolve()
-    if not path.is_relative_to(root):
+    path = root / fid / name
+    if not inside(path, root):
         raise Problem("Výsledek není ve zvolené složce.", 403)
     return path
 
@@ -1485,7 +1513,7 @@ class Handler(BaseHTTPRequestHandler):
                 ids = profile.get("targets") or []
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability"}
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots"}
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)
@@ -1537,11 +1565,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem("Neplatný výsledek analýzy.")
             star, cad = match.groups()
             possibles = [root / star / loc / cad for loc in ("analyza", "tess_ls_results", "")]
-            folder = next((f for f in possibles if (f / ANALYSIS_FILES[name]).is_file()), None)
+            folder = next((f for f in possibles if analysis_path(f, ANALYSIS_FILES[name]).is_file()), None)
             if folder is None:
                 raise Problem("Soubor výsledků nebyl nalezen.", 404)
-            path = (folder / ANALYSIS_FILES[name]).resolve()
-            if not path.is_relative_to(root.resolve()):
+            path = analysis_path(folder, ANALYSIS_FILES[name])
+            if not (inside(path, root) or inside(path, knihovna.read_folder(folder))):
                 raise Problem("Soubor je mimo složku výsledků.", 403)
             mime = {".png": "image/png", ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/csv; charset=utf-8")
             return self.send(200, limited(path, 32 * 1024 * 1024), mime, None if path.suffix in {".png", ".json"} else path.name)
@@ -1562,7 +1590,8 @@ class Handler(BaseHTTPRequestHandler):
             archive = sorted((d.parent.name + "/" + d.name for d in star.glob("archiv/*/*") if d.is_dir()), reverse=True)
             return self.obj(dict(
                 tic=tic, folder=str(star), groups=analysis_index(lib_stars(p), {tic[4:]}),
-                data=sorted({m.parent.name for m in star.glob("data/*/metadata.json")}, key=knihovna._cad_key),
+                data=sorted({d.name for d in star.glob("data/*") if (knihovna.read_folder(d) / "metadata.json").is_file()},
+                            key=knihovna._cad_key),
                 variability=[{k: r.get(k, "") for k in ("cadence", "mode", "frequency_d_inv", "amp_modulation_index",
                                                          "delay_rms_s", "labels")} for r in variability],
                 orbit=str(orbit) if (orbit / "souhrn_orbit.csv").is_file() else "", archive=archive))
@@ -1570,9 +1599,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj({"runs": list_runs(p)})
         if route == "/api/gallery":
             root = normalized_fit_dir(p, q)
+            source = orbit_source(root)
+            if source != root:   # knihovna: orbity hvězdy ze staršího projektu
+                return self.obj(gallery(source, (root.parent.name[4:],)) | {"directory": str(root), "exported": False})
             return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
         if route == "/api/artifact":
-            path = artifact(normalized_fit_dir(p, q), q)
+            directory = normalized_fit_dir(p, q)
+            path = artifact(orbit_source(directory), q)
+            if q.get("file") == "orbita.png":   # knihovna: překreslený graf (periodogram ve frekvenci) má přednost
+                path = knihovna.replot_override(directory, q.get("fit", "")) or path
             suffix = path.suffix
             mime = {".png": "image/png", ".json": "application/json; charset=utf-8",
                     ".csv": "text/csv; charset=utf-8"}.get(suffix, "text/plain; charset=utf-8")

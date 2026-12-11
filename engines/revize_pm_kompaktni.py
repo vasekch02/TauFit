@@ -25,7 +25,7 @@ import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import errno
-from portable import exclusive_lock
+from portable import POINTER, exclusive_lock, read_folder
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -99,6 +99,7 @@ class Entry:
     sec:float
     folder:Path|None=None
     png:Path|None=None
+    view:Path|None=None      # graf PM se třetím sloupcem (graphs/pm_okoli.png); do podpisu nepatří
     legacy:bool=False
     conflict:str=''
     stamp:str=''
@@ -275,16 +276,23 @@ def scan(root,out,oldfile=None,union=None,*,retained=None,add_for=(),add_all=Fal
         dirs[:]=[x for x in dirs if x not in SKIP and not x.startswith(('.','orbitalni_fity','trideni_vysledku'))
                  and d/x!=out and not (d/x).is_symlink()]
         cad=d.name;s=seconds(cad)
+        src=d
+        if POINTER in files:   # knihovna hvězd: analýza staršího projektu, jen se čte
+            src=read_folder(d); dirs[:]=[]
+            try: files=os.listdir(src)
+            except OSError as e: issues.append(str(e)); continue
         if not s or s<=0: continue
         preferred=d.parent.name in ('tess_ls_results','analyza')
         star=d.parent.parent.name if preferred else d.parent.name
         if not re.fullmatch(r'TIC_\d+',star,re.I): continue
-        png=d/'graphs'/'pm_evolution.png'
+        png=src/'graphs'/'pm_evolution.png'
         haspm='pm.csv' in files
         if haspm or png.is_file():
             t,_=key_parts(star,cad,s)
             if selected is not None and (t,s) not in selected and (t,s) not in retained and not (haspm and (add_all or t in add_for)):continue
-            groups[t,s].append((haspm,preferred,Entry(t,cad,s,d,png)))
+            entry=Entry(t,cad,s,src,png)
+            if (d/'graphs'/'pm_okoli.png').is_file(): entry.view=d/'graphs'/'pm_okoli.png'
+            groups[t,s].append((haspm,preferred,entry))
     entries={}
     for k,opts in groups.items():
         # Fitter discovers pm.csv. Match its preferences among actual PM tables.
@@ -433,13 +441,13 @@ class Review:
             if e.signature()!=sig:raise Problem('Vstup se během načítání změnil. Otevři graf znovu.',409)
             r=self.records.get(k,{})
             with self.db:self.meta('last',k)
-            return {**data,'entry':self.row(k),'stamp':sig,'has_png':bool(e.png and e.png.is_file()),
+            return {**data,'entry':self.row(k),'stamp':sig,'has_png':bool((e.view and e.view.is_file()) or (e.png and e.png.is_file())),
                     'saved_png':bool(r.get('snapshot') and (self.snaps/r['snapshot']).is_file()),
                     'origins':[{a:b for a,b in o.items() if a!='original_row'} for o in e.origins]}
     def image(self,k,saved=False):
         with self.lock:
             e=self.need(k);r=self.records.get(k,{})
-            p=self.snaps/r['snapshot'] if saved and r.get('snapshot') else (None if saved else e.png)
+            p=self.snaps/r['snapshot'] if saved and r.get('snapshot') else (None if saved else e.view if e.view and e.view.is_file() else e.png)
             if not p or not p.is_file():raise Problem('PNG není k dispozici.',404)
             data=p.read_bytes()
             if not data.startswith(PNG):raise Problem('Soubor není platný PNG.',422)

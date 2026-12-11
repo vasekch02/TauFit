@@ -767,6 +767,10 @@ def process_target(tic, run_dir):
     outdir = run_dir / f"TIC_{tic}"
     if STAR_SUBDIR:
         outdir = outdir / STAR_SUBDIR
+        linked = sorted(c.name for c in outdir.iterdir() if (c / "odkaz.json").is_file()) if outdir.is_dir() else []
+        if linked:   # knihovna: data jsou odkaz na starší projekt, do kterého se nikdy nezapisuje
+            print(f"TIC {tic}: data se čtou ze staršího projektu ({', '.join(linked)}), stahování přeskočeno.", flush=True)
+            return dict(tic=tic, status="ok", chosen=" ".join(linked), reason="data ze staršího projektu (odkaz)")
     outdir.mkdir(exist_ok=True, parents=True)
     rows = []
     if MISSION in ("tess", "both"):

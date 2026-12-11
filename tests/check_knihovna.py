@@ -3,6 +3,8 @@
 1. new project: download → analysis → variability → automatic triage → per-star orbit fit;
    everything lands in hvezdy/TIC_…/{data,analyza,orbita} and prehled/;
 2. re-analysis with other settings archives the previous analysis (nothing deleted);
+4. the same old project imported by LINKING (nothing copied): the whole flow works on it and
+   not a single byte of the old project changes;
 3. an OLD-layout project (data/, analyza_usporna/, orbitalni_fity/, PM_grafy/revize with a
    manual decision) is imported by copying: data, analysis, orbits and the review decision
    (still current, still in the fit list), and a fit runs on the imported results.
@@ -12,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parent
-sys.path.insert(0, str(HERE)); sys.path.insert(0, str(BASE / "engines"))
+sys.path.insert(0, str(HERE)); sys.path.insert(0, str(BASE / "engines")); sys.path.insert(0, str(BASE))
 import check_kepler as ck
 
 TIC = f"TIC_{ck.TIC}"
@@ -30,6 +32,13 @@ def analyza(project, nfreq, tics_file):
     extra = ["--plot-level", "summary", "--workers", "2", "--no-spectrum-cache"]
     return ["knihovna.py", "analyza", "--project", str(project), "--tic-list", str(tics_file),
             "--science", json.dumps(science), "--extra", json.dumps(extra)]
+
+
+def snapshot(folder):
+    """Every file of the old project: size, mtime and content hash (it must never change)."""
+    import hashlib
+    return {str(f.relative_to(folder)): (f.stat().st_size, f.stat().st_mtime_ns, hashlib.sha256(f.read_bytes()).hexdigest())
+            for f in sorted(folder.rglob("*")) if f.is_file()}
 
 
 def fitted_period(project):
@@ -101,8 +110,21 @@ def main():
         old = work / "STARÝ JIH"
         shutil.copytree(star / "data" / "1765s", old / TIC / "1765s")
         shutil.copytree(archived[0].parent, old / "analyza_usporna" / TIC / "1765s")
+        # older analyses have a two-column PM plot (no frequency neighbourhood)
+        import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+        fig, _ = plt.subplots(1, 2, figsize=(12, 3)); fig.savefig(old / "analyza_usporna" / TIC / "1765s" / "graphs" / "pm_evolution.png", dpi=140)
+        plt.close(fig)
         run(["fittovani_orbit_kompaktni.py", "--root", str(old / "analyza_usporna"), "--out", str(old / "orbitalni_fity"),
              "--tic", str(ck.TIC), "--quiet"], env, 900)
+        # the original fitter (as used for JIH): its plot has the periodogram in days → replot in frequency
+        import knihovna
+        legacy_out = work / "puvodni_orbity"
+        run(["fittovani_orbit_puvodni.py", "--root", str(old / "analyza_usporna"), "--out", str(legacy_out),
+             "--tic", str(ck.TIC), "--quiet", "--covariance", "diagonal"], env, 900)
+        legacy_fit = next(legacy_out.glob(f"{TIC}/*/fit_*/fit_result.json")).parent
+        assert (legacy_fit / "periodogram.csv").is_file()
+        replot = knihovna.replot_orbit(legacy_fit, work / "puvodni_prekresleno.png")
+        assert replot.is_file() and knihovna.png_width(replot) > 1500
         import revize_pm_kompaktni as review
         rev = old / "analyza_usporna" / "PM_grafy" / "revize"; rev.mkdir(parents=True)
         catalog, _ = review.scan(old / "analyza_usporna", rev)
@@ -138,6 +160,75 @@ def main():
         again = run(["knihovna.py", "import", "--project", str(Q), "--source", str(old)], env, 600)
         assert "v projektu už je" in again
         print("[3] import: data, analysis, orbit and the manual decision copied; decision stays current; fit works")
+
+        # 4) import by linking (odkaz.json, works on any disk incl. exFAT): nothing copied, old project read only
+        import knihovna
+        from portable import pointer_info
+        before = snapshot(old)
+        R = work / "Projekt s odkazy"
+        out = run(["knihovna.py", "import", "--project", str(R), "--source", str(old), "--odkazem"], env, 600)
+        rs = R / "hvezdy" / TIC
+        for folder in (rs / "data" / "1765s", rs / "analyza" / "1765s", rs / "orbita"):
+            assert pointer_info(folder) and pointer_info(folder)["target"], (folder, out[-2000:])
+        assert sum(f.stat().st_size for f in R.rglob("*") if f.is_file()) < 200_000, "something was copied"
+        status = knihovna.star_status(R)[0]
+        assert status["linked"] and not status["offline"] and status["data"] == "1765s" and status["imported"] == "1765s" \
+            and status["orbits"], status
+        db = sqlite3.connect(R / "prehled/revize/revize.sqlite3")
+        try:
+            row = db.execute("SELECT status, note, stamp FROM reviews WHERE id=?", (key,)).fetchone()
+        finally:
+            db.close()
+        assert row[:2] == ("candidate", "ruční poznámka") and row[2] == review.scan(R / "hvezdy", R / "prehled/revize")[0][key].stamp, row
+        import taufit
+        source = taufit.orbit_source(rs / "orbita")
+        gallery = taufit.gallery(source, (str(ck.TIC),))
+        fit_id = next(i["id"] for i in gallery["items"] if i["kind"] == "fit")
+        assert taufit.artifact(source, {"fit": fit_id, "file": "orbita.png"}).is_file()
+        assert taufit.analysis_path(rs / "analyza" / "1765s", "pm.csv").is_file()
+        # variability: its plot goes into the project folder, not into the old analysis
+        run(["charakterizace_pm.py", "--root", str(R / "hvezdy"), "--out", str(R / "prehled" / "promennost")], env, 600)
+        assert (rs / "analyza" / "1765s" / "graphs" / "promennost.png").is_file()
+        assert taufit.analysis_path(rs / "analyza" / "1765s", "graphs/promennost.png") == rs / "analyza/1765s/graphs/promennost.png"
+        # PM plots of the old analysis get the third column (frequency neighbourhood) without recomputing
+        out = run(["knihovna.py", "grafy-pm", "--project", str(R)], env, 600)
+        new_plot = rs / "analyza" / "1765s" / "graphs" / "pm_okoli.png"
+        assert "překresleno: 1" in out and knihovna.png_width(new_plot) >= 2400, out[-1500:]
+        assert taufit.analysis_path(rs / "analyza" / "1765s", "graphs/pm_evolution.png") == new_plot
+        entry = review.scan(R / "hvezdy", R / "prehled/revize")[0][key]
+        assert entry.view == new_plot and entry.stamp == row[2], "review decision must stay current"
+        assert "už překresleno: 1" in run(["knihovna.py", "grafy-pm", "--project", str(R)], env, 600)
+        # the "external disk" is mounted elsewhere (Ubuntu /media/… vs Windows E:\): relative pointers still work
+        disk = work / "jiny_disk"; disk.mkdir()
+        old = Path(shutil.move(str(old), str(disk / old.name))); R = Path(shutil.move(str(R), str(disk / R.name)))
+        rs = R / "hvezdy" / TIC
+        status = knihovna.star_status(R)[0]
+        assert not status["offline"] and status["data"] == "1765s" and status["analysis"] == "1765s", status
+        # orbit plots with the periodogram in frequency: the saved fit is re-drawn (no refit); the old
+        # absolute source path no longer exists here, the star's analysis pointer is used instead
+        out = run(["knihovna.py", "grafy-orbit", "--project", str(R)], env, 600)
+        assert "překresleno: 1" in out, out[-2000:]
+        assert knihovna.replot_override(rs / "orbita", fit_id) is not None
+        assert "už překresleno: 1" in run(["knihovna.py", "grafy-orbit", "--project", str(R)], env, 600)
+        # download: data of the old project are kept, nothing is written into them
+        out = run(["preparation_cli.py", "--list", str(tics), "--out", str(R / "hvezdy"), "--format", "compact",
+                   "--cadence", "2min", "--mission", "kepler", "--kepler-cadence", "lc", "--star-subdir", "data",
+                   "--summary-dir", str(R / "prehled" / "stahovani")], env, 300)
+        assert "stahování přeskočeno" in out and pointer_info(rs / "data" / "1765s"), out[-1500:]
+        # fit on the old results: the old orbit pointer is archived, the new fit lives in the project
+        run(["knihovna.py", "fit", "--project", str(R), "--candidates", str(R / "prehled/revize/kandidati_pro_fit.csv"),
+             "--", "--quiet", "--no-cache"], env, 900)
+        assert abs(fitted_period(R) - ck.P_ORB) < .03 * ck.P_ORB and not knihovna.has_pointers(rs / "orbita")
+        # a new analysis reads the old data; the old analysis pointer is archived
+        run(analyza(R, 3, tics), env)
+        assert pointer_info(rs / "analyza" / "1765s") is None and (rs / "analyza" / "1765s" / "pm.csv").is_file()
+        assert any(pointer_info(d) for d in rs.glob("archiv/*/analyza_1765s"))
+        # disk disconnected → the star says so
+        old = Path(shutil.move(str(old), str(work / "odpojeno")))
+        assert knihovna.star_status(R)[0]["offline"]
+        after = snapshot(old)
+        assert after == before, sorted(set(after.items()) ^ set(before.items()))[:10]
+        print("[4] import by linking: nothing copied; works after remounting; PM plots get the 3rd column; orbit periodograms re-drawn in frequency; variability, download, fit, re-analysis; old project untouched")
     print("Knihovna hvězd: nový projekt, archivace a import starého projektu ověřeny.")
 
 

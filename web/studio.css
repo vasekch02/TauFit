@@ -135,3 +135,10 @@ body.library .nolib{display:none!important}
 .status-ok{color:#106252;font-weight:600}
 .status-none{color:#9aa5a2}
 .orbit-card{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border-top:1px solid #dbe5e4;padding-top:10px;margin-top:8px}
+
+fieldset.choice{border:1px solid #dbe5e4;border-radius:8px;padding:8px 12px;margin:8px 0;display:grid;gap:6px}
+fieldset.choice legend{font-weight:600;padding:0 4px}
+fieldset.choice .check{display:flex;align-items:flex-start;text-align:left}
+fieldset.choice input{width:auto;flex:0 0 auto;margin:.2rem 0 0}
+fieldset.choice .check span{flex:1;font-weight:500}
+.secondary-actions{align-items:center;gap:8px;margin-top:8px}

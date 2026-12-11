@@ -33,6 +33,11 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from portable import pointer_info, read_folder
+
+PLOT_DIR = {}   # pm.csv staršího projektu → složka v projektu, kam patří graf (do zdroje se nezapisuje)
+
 HERE = Path(__file__).resolve().parent
 TWO_PI = 2 * math.pi
 YEAR = 365.25
@@ -281,6 +286,16 @@ def groups(root):
     """Výsledky PM: ROOT/TIC_…/kadence/pm.csv, nebo (starší běhy s výsledky u dat)
     ROOT/TIC_…/tess_ls_results/kadence/pm.csv."""
     seen = set()
+    for folder in sorted(root.glob("TIC_*/analyza/*")):    # knihovna: odkaz na analýzu staršího projektu
+        if pointer_info(folder) is None:
+            continue
+        pm = read_folder(folder) / "pm.csv"
+        ref = pm.with_name("reference.json")
+        key = (folder.parent.parent.name, folder.name)
+        if pm.is_file() and ref.is_file() and key not in seen:
+            seen.add(key)
+            PLOT_DIR[pm] = folder
+            yield key[0], key[1], pm, ref
     for pattern in ("TIC_*/analyza/*/pm.csv", "TIC_*/*/pm.csv", "TIC_*/tess_ls_results/*/pm.csv"):
         for pm in sorted(root.glob(pattern)):
             ref = pm.with_name("reference.json")
@@ -388,7 +403,8 @@ def main(argv=None):
             mode_rows.append(row)
         if not a.no_plots and by_mode:
             try:
-                plot_group(pm_path.parent / "graphs" / "promennost.png", tic, cadence, by_mode, labels, freqs)
+                plot_group(PLOT_DIR.get(pm_path, pm_path.parent) / "graphs" / "promennost.png",
+                           tic, cadence, by_mode, labels, freqs)
             except Exception as exc:
                 print(f"   graf vynechán: {exc}", flush=True)
     for name, fields, rows in (("charakteristiky_modu.csv", FIELDS_MODE, mode_rows),

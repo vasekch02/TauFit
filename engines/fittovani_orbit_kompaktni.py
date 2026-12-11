@@ -65,6 +65,7 @@ import tempfile
 import threading
 import time
 from tess_uloziste import STORE_NAME, Store
+from portable import POINTER, read_folder
 
 # A batch uses one process. Avoid hidden BLAS thread oversubscription on a laptop.
 for _name in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
@@ -1152,6 +1153,11 @@ def discover(root, output, args):
         folder = Path(current)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith('.')
                          and not (folder/d).resolve().is_relative_to(output))
+        source = folder
+        if POINTER in files:   # knihovna hvězd: analýza staršího projektu se jen čte
+            source = read_folder(folder); dirs[:] = []
+            try: files = os.listdir(source)
+            except OSError: continue
         if 'pm.csv' not in files: continue
         if folder.parent.name in ('tess_ls_results', 'analyza'): star = folder.parent.parent.name; preferred = True
         else: star = folder.parent.name; preferred = False
@@ -1161,7 +1167,7 @@ def discover(root, output, args):
         if args.tic and tic not in {tic_name(v) for v in args.tic}: continue
         if args.cadences and not any(math.isclose(seconds, v) for v in args.cadences): continue
         groups[(tic, seconds)].append(dict(tic=tic, cadence=folder.name, cadence_s=seconds,
-                                          folder=folder.resolve(), pipeline=True, preferred=preferred))
+                                          folder=source.resolve(), pipeline=True, preferred=preferred))
     selected = []
     for key, options in groups.items():
         preferred = max(v['preferred'] for v in options)
