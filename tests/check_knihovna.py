@@ -8,6 +8,9 @@
 3. an OLD-layout project (data/, analyza_usporna/, orbitalni_fity/, PM_grafy/revize with a
    manual decision) is imported by copying: data, analysis, orbits and the review decision
    (still current, still in the fit list), and a fit runs on the imported results.
+5. robustness, for a project computed from scratch and for one linked to an old project: every star
+   knows its next step and what became stale; "dopočítat" runs only the missing steps of the chosen
+   star and never touches another star; stars can be removed from the project and restored.
 """
 import csv, json, os, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
@@ -88,7 +91,8 @@ def main():
         assert any(i["current"] and i["kind"] == "fit" for i in gallery["items"]), gallery["items"]
         print(f"[1] new project: data → analyza → proměnnost → třídění → orbita (P = {period:.1f} d)")
 
-        # 2) re-analysis with other settings → archive
+        # 2) re-analysis with other settings → archive (a fit is finished a while before; the synthetic one is instant)
+        souhrn = star / "orbita" / "souhrn_orbit.csv"; os.utime(souhrn, (souhrn.stat().st_mtime - 30,) * 2)
         run(analyza(P, 2, tics), env)
         archived = sorted(star.glob("archiv/*/analyza_1765s/pm.csv"))
         assert archived and (star / "analyza" / "1765s" / "pm.csv").is_file(), list(star.rglob("pm.csv"))
@@ -271,7 +275,72 @@ def main():
         after = snapshot(old)
         assert after == before, sorted(set(after.items()) ^ set(before.items()))[:10]
         print("[4] import by linking: nothing copied; works after remounting; PM plots get the 3rd column; orbit periodograms re-drawn in frequency; variability, download, fit, re-analysis; old project untouched")
-    print("Knihovna hvězd: nový projekt, archivace a import starého projektu ověřeny.")
+
+        # 5) robustness: chain status, "dopočítat" per star, isolation between stars, remove/restore
+        science = json.dumps(["--mode", "pm", "--nfreq", "2", "--nyquist", "resolve"])
+        extra = json.dumps(["--plot-level", "summary", "--workers", "2", "--no-spectrum-cache"])
+        complete = lambda project, tic_file: ["knihovna.py", "dopocitat", "--project", str(project), "--tic-list",
+                                              str(tic_file), "--science", science, "--extra", extra, "--", "--quiet", "--no-cache"]
+        state = lambda project, tic: next(r for r in knihovna.star_status(project) if r["tic"] == tic)
+        # a) project computed from scratch (automatic triage): the re-analysis of step 2 made the
+        #    triage and the orbit outdated
+        first = state(P, TIC)
+        assert first["next"] == "review" and "orbita je ze starší analýzy" in first["issues"], first
+        # a new star joins the project (only its data)
+        T2 = f"TIC_{ck.TIC + 7}"
+        two = P / "hvezdy" / T2
+        shutil.copytree(star / "data", two / "data")
+        assert state(P, T2)["next"] == "analysis"
+        mine = snapshot(star)
+        t2 = work / "druha.txt"; t2.write_text(T2[4:] + "\n", encoding="utf-8")
+        out = run(complete(P, t2), env, 1800)
+        assert (two / "analyza" / "1765s" / "pm.csv").is_file() and (two / "analyza/1765s/graphs/promennost.png").is_file(), out[-3000:]
+        assert "už má třetí sloupec: 1" in out, out[-3000:]   # a new analysis draws the 3rd column itself
+        assert (two / "orbita" / "souhrn_orbit.csv").is_file(), out[-3000:]
+        second = state(P, T2)
+        assert second["next"] == "done" and not second["issues"], (second, out[-3000:])
+        assert snapshot(star) == mine, "dopočítat on one star changed another star"
+        groups = {(r["tic"].upper(), r["cadence"]) for r in csv.DictReader((P / "prehled/promennost/charakteristiky_skupin.csv").open(encoding="utf-8"))}
+        assert {(TIC.upper(), "1765s"), (T2.upper(), "1765s")} <= groups, groups
+        summary = {r["tic"] for r in csv.DictReader((P / "prehled/orbity/souhrn_orbit.csv").open(encoding="utf-8"))}
+        assert {TIC, T2} <= {knihovna.tic_name(t) for t in summary}, summary
+        # nothing left to do → nothing is rewritten
+        done = snapshot(two)
+        out = run(complete(P, t2), env, 900)
+        assert snapshot(two) == done and "Analýza 1/" not in out and "Orbitální fit:" not in out, out[-2000:]
+        # the first star: the new triage covers its newer analysis → it is a candidate with an outdated orbit
+        first = state(P, TIC)
+        assert first["next"] == "fit", first
+        out = run(complete(P, tics), env, 1800)
+        first = state(P, TIC)
+        assert first["next"] == "done" and not first["issues"], (first, out[-3000:])
+        assert snapshot(two) == done, "refitting one star changed another star"
+        # remove and restore
+        moved, dest = knihovna.remove_stars(P, [T2])
+        assert moved == [T2] and not two.exists() and (dest / T2 / "orbita").is_dir()
+        assert [r["tic"] for r in csv.DictReader((P / "prehled/hvezdy.csv").open(encoding="utf-8"))] == [TIC]
+        restored, skipped = knihovna.restore_stars(P)
+        assert restored == [T2] and not skipped and snapshot(two) == done and not list((P / "odebrane").iterdir())
+        # b) project linked to an old project: the decision imported from the old review is older than
+        #    the re-analysis of step 4 → the star asks for a new look; after it, the orbit is refitted
+        old = Path(shutil.move(str(old), str(disk / old.name)))
+        before = snapshot(old)
+        linked = state(R, TIC)
+        assert linked["next"] == "review" and "rozhodnutí revize je starší" in linked["issues"], linked
+        db = sqlite3.connect(R / "prehled/revize/revize.sqlite3")
+        try:
+            with db:
+                db.execute("UPDATE reviews SET updated=? WHERE id=?", (__import__("datetime").datetime.now().astimezone().isoformat(), key))
+        finally:
+            db.close()
+        linked = state(R, TIC)
+        assert linked["next"] == "fit" and "orbita je ze starší analýzy" in linked["issues"], linked
+        out = run(complete(R, tics), env, 1800)
+        linked = state(R, TIC)
+        assert linked["next"] == "done" and not linked["issues"], (linked, out[-3000:])
+        assert snapshot(old) == before, "dopočítat wrote into the old project"
+        print("[5] robustness: next step and outdated steps per star (new and linked project); dopočítat runs only the missing steps of the chosen star, other stars untouched; remove/restore")
+    print("Knihovna hvězd: nový projekt, archivace, import starého projektu a odolnost ověřeny.")
 
 
 if __name__ == "__main__":

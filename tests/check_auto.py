@@ -120,6 +120,26 @@ def main():
             assert view["code"] in (0, 1) and "[AUTO] Hotovo" in text, "\n".join(view["log"][-30:])
             assert "Navazuji na rozpracovanou analýzu" in text and "přesunuta do" not in text, text[-3000:]
             print("Second automatic run reused finished work.")
+            # the chain status of a project done automatically: nothing missing, "dopočítat" has nothing to do
+            row = call(f"/api/stars?id={pid}&refresh=1")["stars"][0]
+            assert row["next"] == "done" and not row["issues"], row
+            done = call("/api/start", {"id": pid, "kind": "complete", "options": {"all_confirmed": True}})
+            assert "dopocitat" in done["command"], done["command"]
+            while time.time() < deadline:
+                view = call(f"/api/job?job={done['id']}")
+                if view["code"] is not None: break
+                time.sleep(2)
+            text = "\n".join(view["log"])
+            assert view["code"] == 0 and "Stav vybraných hvězd: hotovo: 1" in text and "Orbitální fit:" not in text, text[-3000:]
+            # remove a star from the project and bring it back (through the app)
+            gone = call("/api/stars/remove", {"id": pid, "tics": [f"TIC_{ck.TIC}"]})
+            assert gone["removed"] == [f"TIC_{ck.TIC}"] and not star.exists(), gone
+            listed = call(f"/api/stars?id={pid}")
+            assert listed["stars"] == [] and listed["removed_count"] == 1 and listed["selected"] == [], listed
+            back = call("/api/stars/restore", {"id": pid})
+            assert back["restored"] == [f"TIC_{ck.TIC}"] and (star / "orbita" / "souhrn_orbit.csv").is_file(), back
+            assert call(f"/api/stars?id={pid}")["stars"][0]["next"] == "done"
+            print("Chain status, 'dopočítat' with nothing to do, remove/restore through the app verified.")
         finally:
             server.kill(); log.close()
     print("Automatický režim: stažení → analýza → automatické třídění → fit → galerie bez obsluhy ověřen.")

@@ -55,6 +55,7 @@ ACTIONS = {
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
     "pm_plots": "Grafy PM se třetím sloupcem", "orbit_plots": "Grafy orbit s periodogramem ve frekvenci",
+    "complete": "Dopočítat, co chybí",
 }
 
 
@@ -819,6 +820,18 @@ def build_library(p, kind, o, url, target_file):
         out = over / "ukazka_orbity"
         return Command("fittovani_orbit_kompaktni.py", ["--root", str(stars), "--out", str(out), "--demo"], out,
                        ("PRUBEH_ORBITY.txt",))
+    if kind == "complete":
+        # Jen chybějící a zastaralé kroky; aktuální výsledky ani starší projekty se nemění.
+        analysis_o = o.get("analysis") if isinstance(o.get("analysis"), dict) else {}
+        science, extra, _ = library_analysis_options(dict({"modes": ["pm"]}, **analysis_o))
+        args = ["dopocitat", "--project", str(lib_root(p)), "--science", json.dumps(science), "--extra", json.dumps(extra)]
+        if selected:
+            args += ["--tic-list", str(target_file)]
+        if flag(o, "auto_review"):
+            args.append("--auto-revize")
+        fit_o = o.get("fit") if isinstance(o.get("fit"), dict) else {}
+        fit = library_fit_args(dict(fit_o, joint=fit_o.get("joint", True) is not False))
+        return Command("knihovna.py", args + ["--", *fit], lib_internal(p) / "dopocitat")
     if kind in {"fit", "fit_list"}:
         args = ["fit", "--project", str(lib_root(p))]
         if enum(o, "source", {"selection", "single"}, "selection") == "single":
@@ -1652,11 +1665,40 @@ class Handler(BaseHTTPRequestHandler):
                 ids = profile.get("targets") or []
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots"}
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots", "complete"}
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)
                 return self.obj(server.jobs.start(pid, kind, cmd).view(), 201)
+            if route in {"/api/stars/remove", "/api/stars/restore"}:
+                profile = server.projects.get(body.get("id"))
+                if not is_library(profile):
+                    raise Problem("Odebírat hvězdy jde jen v knihovně hvězd.")
+                if any(j["status"] in {"running", "stopping"} for j in server.jobs.summaries(body.get("id"))):
+                    raise Problem("V projektu právě běží úloha. Počkej na její konec, nebo ji zastav.", 409)
+                root = lib_root(profile)
+                if route == "/api/stars/restore":
+                    restored, skipped = knihovna.restore_stars(root)
+                    StarCache.changed()
+                    return self.obj({"restored": restored, "skipped": skipped})
+                tics = body.get("tics")
+                if not isinstance(tics, list) or not tics or len(tics) > 100000:
+                    raise Problem("Vyber hvězdy, které se mají z projektu odebrat.")
+                try:
+                    names = sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))
+                except ValueError as exc:
+                    raise Problem("Neplatné TIC.") from exc
+                moved, dest = knihovna.remove_stars(root, names)
+                gone = {t[4:] for t in moved}
+                left = [t for t in (profile.get("targets") or []) if t not in gone]
+                if left != (profile.get("targets") or []):
+                    # odebrané hvězdy nezůstanou ve výběru, jinak by je „Stáhnout“ přidalo zpátky
+                    if left:
+                        server.projects.select(body.get("id"), "txt", "\n".join(left))
+                    else:
+                        server.projects.select(body.get("id"), "all", "")
+                StarCache.changed()
+                return self.obj({"removed": moved, "folder": str(dest)})
             if route == "/api/stop":
                 job = server.jobs.get(body.get("job"))
                 job.stop()
@@ -1715,7 +1757,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/stars":
             if not is_library(p):
                 return self.obj({"library": False, "stars": []})
+            removed = sum(1 for _ in (lib_root(p) / "odebrane").glob("*/TIC_*"))
             return self.obj({"library": True, "stars": StarCache.get(lib_root(p), q.get("refresh") == "1"),
+                             "removed_count": removed,
                              "selected": p.get("targets") or [], "root": str(lib_root(p))})
         if route == "/api/star":
             if not is_library(p):

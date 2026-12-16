@@ -263,6 +263,7 @@ const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] inp
 
 function actionOptions(kind) {
   if(['variability','pm_plots','orbit_plots'].includes(kind)) return {};
+  if(kind==='complete') return {analysis:actionOptions('analysis_new'), fit:actionOptions('fit'), auto_review:checked('completeAuto')};
   if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink'), orbits:fieldValue('importOrbits')};
   if(kind==='auto') {
     return {download:actionOptions('download'), analysis:actionOptions('analysis_new'),
@@ -299,7 +300,7 @@ async function start(kind) {
   const o=actionOptions(kind);
   const ids=projects[pid].targets||[];
   if(!ids.length && ['download','inventory','auto'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
-  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability','pm_plots','orbit_plots'].includes(kind)) {
+  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability','pm_plots','orbit_plots','complete'].includes(kind)) {
     if(!window.confirm('Spustit tento krok pro celý projekt '+projects[pid].name+'?')) return;
     o.all_confirmed=true;
   }
@@ -382,6 +383,7 @@ async function poll() {
           import:'Import je hotový. Starší výsledky jsou převzaté k jednotlivým hvězdám (klikni na hvězdu).',
           fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.',
           pm_plots:'Grafy PM jsou doplněné o okolí frekvencí. Najdeš je v detailu hvězdy (PM graf) i v ruční revizi.',
+          complete:'Dopočítání je hotové. Co u hvězd ještě zbývá, ukazuje sloupec Další krok (filtr „Něco chybí nebo je zastaralé“).',
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.'};
         if(j.kind==='fit') messages.fit='Orbitální fit nových kandidátů je hotový. Nové orbity najdeš v detailu hvězdy i na kartě Výsledky (Všechny hvězdy).';
         say(j.status==='stopped'?j.title+': přerušeno.':(messages[j.kind]||j.title+': '+states[j.status]+'.')+
@@ -823,6 +825,30 @@ window.addEventListener('keydown',e=>{
 
 // ---------- Knihovna hvězd ----------
 const cadText=list=>list?list.split(' ').filter(Boolean).join(', '):'';
+function nextStep(r) {
+  const s=el('span',r.next_text||'—',r.next==='done'?'status-ok':r.next==='removed'?'status-none':'status-todo');
+  if(r.issues) {s.append(el('span',' ⚠','error'));s.title=r.issues;}
+  return s;
+}
+async function removeStars() {
+  if(!pid) throw new Error('Nejdřív vyber projekt.');
+  const tics=[...starChecked];
+  if(!tics.length) throw new Error('Zaškrtni v seznamu hvězdy, které se mají z projektu odebrat.');
+  if(!window.confirm('Odebrat z projektu '+human(tics.length)+(tics.length===1?' hvězdu':tics.length<5?' hvězdy':' hvězd')+
+    '?\n\nSložky se přesunou do odebrane/ v projektu, nic se nemaže. Vrátit je jde tlačítkem „Vrátit odebrané“.')) return;
+  const r=await api('/api/stars/remove',{id:pid,tics});
+  starChecked.clear();
+  if(starShown&&r.removed.includes(starShown)) {$('starDetail').hidden=true;starShown='';}
+  const fresh=await api('/api/projects');
+  if(fresh[pid]) {projects[pid]=fresh[pid];hydrateSelection();}
+  say('Odebráno '+human(r.removed.length)+' hvězd. Jsou ve složce '+r.folder+'.');
+  await loadStars(true);
+}
+async function restoreStars() {
+  const r=await api('/api/stars/restore',{id:pid});
+  say('Vráceno '+human(r.restored.length)+' hvězd.'+(r.skipped.length?' Nevráceno '+r.skipped.length+' (hvězda se stejným TIC už v projektu je): '+r.skipped.join(', '):''),!!r.skipped.length);
+  await loadStars(true);
+}
 function starStatus(text, empty='—') {
   return el('span', text||empty, text?'status-ok':'status-none');
 }
@@ -833,6 +859,8 @@ async function loadStars(force=false) {
   const d=await api(endpoint('/api/stars',force?{refresh:'1'}:{}));
   if(gen!==starGeneration || rpid!==pid) return;
   starRows=d.stars||[];
+  $('starsRestore').hidden=!d.removed_count;
+  $('starsRestore').textContent='Vrátit odebrané ('+human(d.removed_count||0)+')';
   const known=new Set(starRows.map(r=>r.tic));
   starChecked=new Set([...starChecked].filter(t=>known.has(t)));
   renderStars();
@@ -842,7 +870,9 @@ function renderStars() {
   const has=(r,label)=>(r.review||'').includes(label);
   const keep={'':()=>true, candidate:r=>has(r,'kandidát'), candidate_new:r=>has(r,'kandidát')&&!r.orbits,
     orbit:r=>!!r.orbits, undecided:r=>!r.review||!/kandidát|bez změny|ke kontrole/.test(r.review),
-    check:r=>has(r,'ke kontrole'), removed:r=>has(r,'bez změny')&&!has(r,'kandidát')}[kind]||(()=>true);
+    check:r=>has(r,'ke kontrole'), removed:r=>has(r,'bez změny')&&!has(r,'kandidát'),
+    todo:r=>!['done','removed'].includes(r.next)||!!r.issues, stale:r=>/starší/.test(r.issues||''),
+    next_review:r=>r.next==='review', next_fit:r=>r.next==='fit'}[kind]||(()=>true);
   const rows=starRows.filter(r=>(!q||r.tic.includes(q))&&keep(r));
   const box=$('starTable');
   $('starCount').textContent=starRows.length?'('+human(starRows.length)+')':'';
@@ -855,7 +885,7 @@ function renderStars() {
   all.checked=rows.length>0&&rows.every(r=>starChecked.has(r.tic));
   all.onchange=()=>{for(const r of rows) all.checked?starChecked.add(r.tic):starChecked.delete(r.tic);renderStars();};
   const th0=document.createElement('th');th0.append(all);head.append(th0);
-  for(const h of ['Hvězda','Data','Analýza','Proměnnost','Revize','Orbita','Archiv']) head.append(el('th',h));
+  for(const h of ['Hvězda','Další krok','Data','Analýza','Proměnnost','Revize','Orbita','Archiv']) head.append(el('th',h));
   const thead=document.createElement('thead');thead.append(head);
   const body=document.createElement('tbody');
   for(const r of rows) {
@@ -867,7 +897,7 @@ function renderStars() {
     box1.onchange=()=>{box1.checked?starChecked.add(r.tic):starChecked.delete(r.tic);updateStarTarget();};
     const c0=document.createElement('td');c0.append(box1);tr.append(c0);
     const name=el('strong','TIC '+r.tic.slice(4));
-    const cells=[r.offline?el('span',undefined):name, starStatus(cadText(r.data)+(r.linked&&r.data?' (z disku)':'')),
+    const cells=[r.offline?el('span',undefined):name, nextStep(r), starStatus(cadText(r.data)+(r.linked&&r.data?' (z disku)':'')),
       starStatus(cadText(r.analysis)+(r.imported?' (import)':'')),
       el('span',r.variability||'—',r.variability?'':'status-none'),
       el('span',r.review||'—',r.review?'':'status-none'),
@@ -913,6 +943,8 @@ async function showStar(tic) {
   $('starDetail').hidden=false;
   $('starTitle').textContent='TIC '+d.tic.slice(4);
   $('starSummary').textContent=(d.data.length?'Stažená data: '+d.data.join(', ')+'.':'Data zatím nejsou stažená.')+' Složka: '+d.folder;
+  const row=starRows.find(r=>r.tic===d.tic);
+  if(row?.next_text) $('starSummary').textContent+=' · Další krok: '+row.next_text+(row.issues?' ('+row.issues+')':'')+'.';
   $('starOpen').onclick=guard(()=>api('/api/open',{id:pid,path:d.folder}));
   starGroups=d.groups||[];
   const sel=$('starCadence');sel.replaceChildren();
@@ -980,6 +1012,8 @@ function showStarGroup() {
 }
 for(const b of document.querySelectorAll('[data-staraction]')) b.addEventListener('click',guard(()=>starAction(b.dataset.staraction)));
 $('starsReload').onclick=guard(()=>loadStars(true));
+$('starsRemove').onclick=guard(removeStars);
+$('starsRestore').onclick=guard(restoreStars);
 $('starFilter').oninput=renderStars;
 $('starKind').onchange=renderStars;
 $('starInput').oninput=updateStarTarget;

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 import hashlib
 import json
@@ -156,54 +156,167 @@ def run_engine(script, args):
 
 # ------------------------------------------------------------------ stav hvězd
 
+NEXT_TEXT = {"download": "stáhnout data", "analysis": "analyzovat", "review": "posoudit v ruční revizi",
+             "fit": "orbitální fit", "done": "hotovo", "removed": "vyřazena v revizi"}
+
+
+def _mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+def _iso_time(text):
+    try:
+        return datetime.fromisoformat(str(text)).timestamp() if text else None
+    except ValueError:
+        return None
+
+
+def _review_times(project):
+    path = overview_dir(project) / "revize" / "revize.sqlite3"
+    out = defaultdict(dict)
+    if path.is_file():
+        try:
+            with sql(path.as_uri() + "?mode=ro", uri=True) as db:
+                for tic, cad, updated in db.execute("SELECT tic, cad, updated FROM reviews"):
+                    if _iso_time(updated):
+                        out[str(tic).upper()][cad] = _iso_time(updated)
+        except sqlite3.Error:
+            pass
+    return out
+
+
 def star_status(project, variability=None, reviews=None):
-    """Co je u každé hvězdy hotové (pro seznam hvězd v aplikaci a prehled/hvezdy.csv)."""
+    """Co je u každé hvězdy hotové, co chybí a co je zastaralé (seznam hvězd v aplikaci, prehled/hvezdy.csv).
+
+    Řetězec kroků: data → analýza → (proměnnost) → ruční revize → orbita. Krok je zastaralý, když se
+    předchozí krok změnil (nová data, nová analýza). Platí stejně pro hvězdy spočtené v projektu i pro
+    hvězdy převzaté odkazem ze staršího projektu (ty se nemění, takže zastarají jen novým stažením dat)."""
     root = stars_dir(project)
     variability = variability if variability is not None else load_variability(project)
     reviews = reviews if reviews is not None else load_reviews(project)
+    times = _review_times(project)
+    characterized = {(r.get("tic", "").upper(), r.get("cadence", ""))
+                     for r in read_csv(overview_dir(project) / "promennost" / "charakteristiky_skupin.csv")}
+    auto_path = overview_dir(project) / "revize_automaticka" / "kandidati_automaticky.csv"
+    auto_time = _mtime(auto_path)
+    auto = {(_tic_upper(r.get("tic", "")), r.get("cadence", "")) for r in read_csv(auto_path)} if auto_time else set()
     rows = []
     # Úsporně k disku (externí disk): obsah složek jedním výpisem, každý odkaz.json se čte jednou.
     for star in sorted((d for d in _dirs(root) if TIC_RE.fullmatch(d.name)), key=lambda d: int(d.name[4:])):
         top = _names(star)
-        data, analysis, imported, pointers = [], [], [], []
+        cads = defaultdict(dict)        # kadence → data/analysis: "own"|"disk"; složky
+        imported, pointers = [], []
         for sub in ("data", "analyza"):
             if sub not in top:
                 continue
             for kid in _dirs(star / sub):
                 info = pointer_info(kid)
+                key = "data" if sub == "data" else "analysis"
                 if info is not None:
                     pointers.append(info)
-                if info is not None:
                     # odkaz vytvořil import jen na složku, která data/analýzu obsahovala → stačí, že je dostupná
                     if info["target"] is not None:
-                        (data if sub == "data" else analysis).append(kid.name)
+                        cads[kid.name].update({key: "disk", key + "_dir": kid, key + "_src": info["target"]})
                     if sub == "analyza":
                         imported.append(kid.name)
                     continue
                 names = _names(kid)
                 if sub == "data":
                     if "metadata.json" in names:
-                        data.append(kid.name)
+                        cads[kid.name].update(data="own", data_dir=kid, data_src=kid)
                     continue
                 if any(name in names for name in ANALYSIS_FILES):
-                    analysis.append(kid.name)
-                if "taufit.json" in names and "imported_from" in _json(kid / "taufit.json"):
-                    imported.append(kid.name)
+                    cads[kid.name].update(analysis="own", analysis_dir=kid, analysis_src=kid, names=names)
+                    if "taufit.json" in names:
+                        cads[kid.name]["marker"] = _json(kid / "taufit.json")
+                        if "imported_from" in cads[kid.name]["marker"]:
+                            imported.append(kid.name)
         orbit_info = pointer_info(star / "orbita") if "orbita" in top else None
         if orbit_info is not None:
             pointers.append(orbit_info)
-        orbits = [r for r in read_csv(star / "orbita" / "souhrn_orbit.csv") if r.get("status") != "not_fitted"] \
-            if "orbita" in top else []
+        orbit_rows = read_csv(star / "orbita" / "souhrn_orbit.csv") if "orbita" in top else []
+        orbits = [r for r in orbit_rows if r.get("status") != "not_fitted"]
+        decisions = reviews.get(star.name.upper(), {})
+        decided = times.get(star.name.upper(), {})
+
+        # --- řetězec kroků po kadencích
+        issues, need_analysis, need_variability, need_review, effective = [], [], [], [], {}
+        newest_analysis = None
+        for cad, c in sorted(cads.items(), key=lambda x: _cad_key(x[0])):
+            if "analysis" not in c:
+                if "data" in c:
+                    need_analysis.append(cad); issues.append(f"{cad}: analýza chybí")
+                continue
+            stale = False
+            if c["analysis"] == "disk":
+                stale = c.get("data") == "own"          # data se stáhla znovu, analýza je ze staršího projektu
+            elif c.get("data") and not c.get("marker", {}).get("imported_from"):
+                saved = c.get("marker", {}).get("data")
+                stale = bool(saved) and saved != file_sig(c["data_src"] / "metadata.json")
+            if stale:
+                need_analysis.append(cad); issues.append(f"{cad}: analýza je starší než data")
+                continue
+            # čas vzniku analýzy jen u výpočtů v tomto projektu; převzaté (import, odkaz) se už nezmění.
+            # Bere se ze značky analýzy (navázání na hotový běh soubory přepíše, ale výsledek je stejný).
+            own = c["analysis"] == "own" and not c.get("marker", {}).get("imported_from")
+            pm_time = _iso_time(c.get("marker", {}).get("created")) if own else None
+            if pm_time and (newest_analysis is None or pm_time > newest_analysis):
+                newest_analysis = pm_time
+            has_pm = "pm.csv" in c["names"] if c["analysis"] == "own" else True
+            plot = _mtime(c["analysis_dir"] / "graphs" / "promennost.png")
+            if has_pm and ((star.name.upper(), cad) not in characterized or (plot and pm_time and pm_time > plot)):
+                need_variability.append(cad)
+            state = decisions.get(cad)
+            if state is None or state == REVIEW_LABELS["new"]:
+                # projekt bez ruční revize: rozhodlo automatické třídění, pokud proběhlo po této analýze
+                arrived = pm_time or _mtime(c["analysis_dir"] / POINTER) or _mtime(c["analysis_dir"] / "taufit.json")
+                if auto_time and arrived and arrived <= auto_time + 1:
+                    effective[cad] = REVIEW_LABELS["candidate" if (star.name.upper(), cad) in auto else "none"]
+                else:
+                    need_review.append(cad)
+            elif pm_time and decided.get(cad) and pm_time > decided[cad]:
+                need_review.append(cad); issues.append(f"{cad}: rozhodnutí revize je starší než analýza")
+            else:
+                effective[cad] = state
+        states = set(effective.values())
+        candidate = REVIEW_LABELS["candidate"] in states
+        removed = REVIEW_LABELS["none"] in states and not candidate
+        orbit_time = _mtime(star / "orbita" / "souhrn_orbit.csv") if orbits and orbit_info is None else None
+        orbit_stale = bool(orbit_time and newest_analysis and newest_analysis > orbit_time)
+        if orbit_stale:
+            issues.append("orbita je ze starší analýzy")
+        if not any("data" in c for c in cads.values()) and not any("analysis" in c for c in cads.values()):
+            step = "download"
+        elif need_analysis:
+            step = "analysis"
+        elif need_review:
+            step = "review"
+        elif removed:
+            step = "removed"
+        elif candidate and (not orbits or orbit_stale):
+            step = "fit"
+        else:
+            step = "done"
+        if need_variability and step not in ("download", "analysis"):
+            issues.append("proměnnost: " + ", ".join(need_variability) + " nespočítána")
+
+        data = [cad for cad, c in cads.items() if "data" in c]
+        analysis = [cad for cad, c in cads.items() if "analysis" in c]
         rows.append(dict(
             tic=star.name, data=" ".join(sorted(data, key=_cad_key)), analysis=" ".join(sorted(analysis, key=_cad_key)),
             imported=" ".join(sorted(set(imported), key=_cad_key)),
             variability="; ".join(variability.get(star.name.upper(), [])),
-            review="; ".join(f"{cad}: {state}" for cad, state in sorted(reviews.get(star.name.upper(), {}).items(),
-                                                                        key=lambda x: _cad_key(x[0]))),
+            review="; ".join(f"{cad}: {state}" for cad, state in sorted(decisions.items(), key=lambda x: _cad_key(x[0]))),
             orbits=len(orbits),
             P_orb_days=_first(orbits, "P_orb_days"), e=_first(orbits, "e"), a1_sini_c_s=_first(orbits, "a1_sini_c_s"),
             archived=len(_dirs(star / "archiv")) if "archiv" in top else 0,
-            linked=bool(pointers), offline=any(info["target"] is None for info in pointers)))
+            linked=bool(pointers), offline=any(info["target"] is None for info in pointers),
+            next=step, next_text=NEXT_TEXT[step], issues="; ".join(issues),
+            need_analysis=" ".join(need_analysis), need_variability=" ".join(need_variability),
+            need_review=" ".join(need_review)))
     return rows
 
 
@@ -345,8 +458,10 @@ def cmd_analyza(a):
                 archived[folder] = dest
                 print(f"[KNIHOVNA] {star.name}/{cad}: dřívější analýza přesunuta do {dest.relative_to(star)}", flush=True)
             folder.mkdir(parents=True, exist_ok=True)
+            # „created“ = kdy vznikl tento výsledek; stejný výsledek si ho ponechá (navazující kroky nezastarají)
+            created = marker.get("created") if same and folder.exists() and marker.get("created") else datetime.now().isoformat()
             (folder / "taufit.json").write_text(json.dumps(
-                dict(digest=digest, data=data_sig, run=str(run_dir), created=datetime.now().isoformat()),
+                dict(digest=digest, data=data_sig, run=str(run_dir), created=created),
                 ensure_ascii=False, indent=2), encoding="utf-8")
         if archived:
             print(f"[KNIHOVNA] Archivováno {len(archived)} dřívějších analýz (nic se nesmazalo).", flush=True)
@@ -927,6 +1042,155 @@ def cmd_orbit_plots(a):
     return 1 if counts["nelze překreslit"] else 0
 
 
+# ------------------------------------------------------------------ dopočítat, co chybí
+
+def _write_tics(path, tics):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join(t[4:] for t in sorted(tics, key=lambda t: int(t[4:]))) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def cmd_dopocitat(a, fit_args):
+    """U vybraných hvězd spustí jen kroky, které chybí nebo jsou zastaralé, ve správném pořadí:
+    analýza → proměnnost → grafy PM → orbitální fit kandidátů → grafy orbit. Aktuální výsledky
+    nechá být, do starších projektů nezapisuje. Ruční revize zůstává na uživateli (vypíše, kdo na ni čeká)."""
+    project = Path(a.project).resolve()
+    wanted = {t.upper() for t in read_tics(a.tic_list)} if a.tic_list else None
+    temp = project / ".taufit" / "dopocitat"
+    pick = lambda rows: [r for r in rows if wanted is None or r["tic"].upper() in wanted]
+    rows = pick(star_status(project))
+    if not rows:
+        print("[DOPOČÍTAT] Žádné hvězdy k práci.", flush=True)
+        return 0
+    print(f"[DOPOČÍTAT] Hvězd: {len(rows)}. Stav: " + ", ".join(
+        f"{NEXT_TEXT[k]} {n}" for k, n in sorted(Counter(r["next"] for r in rows).items())), flush=True)
+    codes = []
+
+    # 1) analýza – jen chybějící/zastaralé kadence; hvězdy se stejnými kadencemi najednou
+    by_cads = defaultdict(list)
+    for r in rows:
+        if r["need_analysis"]:
+            by_cads[tuple(sorted(r["need_analysis"].split(), key=_cad_key))].append(r["tic"])
+    if by_cads and not a.science:
+        print("[DOPOČÍTAT] Některé hvězdy potřebují analýzu, ale chybí její nastavení.", flush=True)
+        by_cads = {}
+    for i, (cads, tics) in enumerate(by_cads.items(), 1):
+        print(f"\n[DOPOČÍTAT] Analýza {i}/{len(by_cads)}: {len(tics)} hvězd, kadence {', '.join(cads)}", flush=True)
+        seconds = [cadence_seconds(c) for c in cads if cadence_seconds(c)]
+        codes.append(cmd_analyza(argparse.Namespace(project=str(project), tic_list=_write_tics(temp / f"analyza_{i}.txt", tics),
+                                                    cadences=seconds or None, science=a.science, extra=a.extra or "[]")))
+    rows = pick(star_status(project)) if by_cads else rows
+
+    # 2) proměnnost
+    need = [r["tic"] for r in rows if r["need_variability"]]
+    if need:
+        print(f"\n[DOPOČÍTAT] Proměnnost: {len(need)} hvězd", flush=True)
+        codes.append(run_engine("charakterizace_pm.py", ["--root", str(stars_dir(project)), "--out",
+                                str(overview_dir(project) / "promennost"), "--tic-list", _write_tics(temp / "promennost.txt", need)]))
+
+    # 3) grafy PM se třetím sloupcem (starší analýzy; aktuální se přeskočí)
+    with_analysis = [r["tic"] for r in rows if r["analysis"]]
+    if with_analysis:
+        print(f"\n[DOPOČÍTAT] Grafy PM: kontrola {len(with_analysis)} hvězd", flush=True)
+        codes.append(cmd_pm_plots(argparse.Namespace(project=str(project), tic_list=_write_tics(temp / "grafy_pm.txt", with_analysis))))
+
+    # 3b) automatické třídění místo ruční revize (na přání, nebo když projekt ruční revizi nepoužívá)
+    rows = pick(star_status(project))
+    auto_dir = overview_dir(project) / "revize_automaticka"
+    manual_db = overview_dir(project) / "revize" / "revize.sqlite3"
+    auto_review = a.auto_review or ((auto_dir / "kandidati_automaticky.csv").is_file() and not manual_db.is_file())
+    if auto_review and any(r["next"] == "review" for r in rows):
+        print(f"\n[DOPOČÍTAT] Automatické třídění (místo ruční revize): "
+              f"{sum(r['next'] == 'review' for r in rows)} hvězd bez rozhodnutí", flush=True)
+        codes.append(run_engine("trideni_pm_kompaktni.py", ["--root", str(stars_dir(project)), "--out", str(auto_dir),
+                                "--jen-trideni", "--no-open", "--port", "0",
+                                "--automaticky-seznam", str(auto_dir / "kandidati_automaticky.csv")]))
+        rows = pick(star_status(project))
+
+    # 4) orbitální fit kandidátů bez orbity nebo s orbitou ze starší analýzy
+    need = {r["tic"].upper() for r in rows if r["next"] == "fit"}
+    candidates = [r for r in read_csv(overview_dir(project) / "revize" / "kandidati_pro_fit.csv")
+                  if r.get("tic") and _tic_upper(r["tic"]) in need]
+    manual = {_tic_upper(r["tic"]) for r in candidates}
+    reviews = load_reviews(project)
+    candidates += [r for r in read_csv(auto_dir / "kandidati_automaticky.csv")
+                   if _tic_upper(r.get("tic", "")) in need - manual and not reviews.get(_tic_upper(r["tic"]))]
+    if candidates:
+        path = temp / "kandidati.csv"
+        write_csv(path, candidates, list(candidates[0].keys()))
+        print(f"\n[DOPOČÍTAT] Orbitální fit: {len({_tic_upper(r['tic']) for r in candidates})} kandidátů", flush=True)
+        codes.append(cmd_fit(argparse.Namespace(project=str(project), candidates=str(path), tic=None, modes=None,
+                                                only_new=False), fit_args))
+    elif need:
+        print(f"\n[DOPOČÍTAT] {len(need)} kandidátů čeká na fit, ale nejsou v seznamu pro fit z ruční revize "
+              "(otevři 03 Ruční revizi, seznam se tím obnoví).", flush=True)
+
+    # 5) grafy orbit s periodogramem ve frekvenci
+    with_orbit = [r["tic"] for r in pick(star_status(project)) if r["orbits"]]
+    if with_orbit:
+        print(f"\n[DOPOČÍTAT] Grafy orbit: kontrola {len(with_orbit)} hvězd", flush=True)
+        codes.append(cmd_orbit_plots(argparse.Namespace(project=str(project), tic_list=_write_tics(temp / "grafy_orbit.txt", with_orbit))))
+
+    rebuild_overview(project)
+    rows = pick(star_status(project))
+    counts = Counter(r["next"] for r in rows)
+    print("\n[DOPOČÍTAT] Hotovo. Stav vybraných hvězd: " + ", ".join(
+        f"{NEXT_TEXT[k]}: {n}" for k, n in sorted(counts.items())), flush=True)
+    waiting = [r["tic"] for r in rows if r["next"] == "review"]
+    if waiting:
+        print(f"[DOPOČÍTAT] Na ruční revizi čeká {len(waiting)} hvězd (03 Ruční revize, filtr „Neposouzené“): "
+              + ", ".join(waiting[:25]) + (" …" if len(waiting) > 25 else ""), flush=True)
+    left = [r["tic"] for r in rows if r["next"] in ("analysis", "download")]
+    if left:
+        print(f"[DOPOČÍTAT] Zůstalo {len(left)} hvězd bez dat nebo s neúspěšnou analýzou: " + ", ".join(left[:25]), flush=True)
+    return 1 if left or any(c not in (0, 1) for c in codes) else 0
+
+
+def _tic_upper(value):
+    try:
+        return tic_name(value).upper()
+    except ValueError:
+        return ""
+
+
+# ------------------------------------------------------------------ odebrání hvězd z projektu
+
+def remove_stars(project, tics):
+    """Hvězdy z projektu do odebrane/<datum>/ – nic se nemaže, vrátit je jde restore_stars."""
+    project = Path(project)
+    dest = project / "odebrane" / stamp()
+    moved = []
+    for tic in tics:
+        folder = stars_dir(project) / tic_name(tic)
+        if folder.is_dir():
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(folder), str(dest / folder.name))
+            moved.append(folder.name)
+    if moved:
+        rebuild_overview(project)
+    return moved, dest
+
+
+def restore_stars(project):
+    project = Path(project)
+    restored, skipped = [], []
+    for folder in sorted((project / "odebrane").glob("*/TIC_*")):
+        target = stars_dir(project) / folder.name
+        if target.exists():
+            skipped.append(folder.name)
+            continue
+        shutil.move(str(folder), str(target))
+        restored.append(folder.name)
+    for batch in (project / "odebrane").glob("*"):
+        try:
+            batch.rmdir()
+        except OSError:
+            pass
+    if restored:
+        rebuild_overview(project)
+    return restored, skipped
+
+
 # ------------------------------------------------------------------
 
 def main(argv=None):
@@ -955,6 +1219,13 @@ def main(argv=None):
     gp = sub.add_parser("grafy-pm", help="Doplnit do grafů PM třetí sloupec (okolí frekvence)")
     gp.add_argument("--project", required=True)
     gp.add_argument("--tic-list")
+    dp = sub.add_parser("dopocitat", help="Spustit jen kroky, které u hvězd chybí nebo jsou zastaralé")
+    dp.add_argument("--project", required=True)
+    dp.add_argument("--tic-list")
+    dp.add_argument("--science", help="JSON: nastavení analýzy (pro chybějící/zastaralé analýzy)")
+    dp.add_argument("--extra", default="[]")
+    dp.add_argument("--auto-revize", dest="auto_review", action="store_true",
+                    help="Hvězdy bez rozhodnutí roztřídit automaticky (místo ruční revize)")
     go = sub.add_parser("grafy-orbit", help="Překreslit grafy orbit s periodogramem ve frekvenci")
     go.add_argument("--project", required=True)
     go.add_argument("--tic-list")
@@ -970,6 +1241,8 @@ def main(argv=None):
         return cmd_analyza(a)
     if a.command == "fit":
         return cmd_fit(a, passthrough)
+    if a.command == "dopocitat":
+        return cmd_dopocitat(a, passthrough)
     if a.command == "grafy-orbit":
         return cmd_orbit_plots(a)
     if a.command == "grafy-pm":
