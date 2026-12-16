@@ -1,0 +1,277 @@
+"""Klasifikace dvojhvězd z hotových fitů (bez nového fitování).
+
+Základ je skutečný fit fitteru na syntetických datech se známou orbitou (tři módy, korelované chyby),
+jeho fit_result.json se pak upravuje na typické případy:
+  1. společná orbita ve více módech, stabilní hvězda, modulace jediného módu, zázněje, dvě skupiny v protifázi,
+  2. silná společná modulace s jedním hlučným módem (vysoké χ² nesmí vyloučit binaritu),
+  3. χ²_red ≈ 1,2, e u horní meze, x = 143 ± 687 s, perioda na hranici, ΔBIC > 200 → nikdy automaticky A,
+  4. starší fit bez diagnostik, odpojený disk, TIC ve dvou kadencích, ruční verdikt po změně prahů,
+  5. znaménko ΔBIC a počty unikátních TIC v exportu.
+Pak celý projekt knihovny: jen čtení při vyhodnocení, export do samostatného běhu.
+"""
+import copy, csv, hashlib, json, math, os, subprocess, sys, tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ENGINES = HERE.parent / "engines"
+sys.path.insert(0, str(ENGINES))
+import klasifikace_dvojhvezd as K   # noqa: E402
+import knihovna                      # noqa: E402
+
+RULES = K.validate_rules(copy.deepcopy(K.DEFAULT_RULES))
+FREQS = {"F1": 15.088, "F2": 12.299, "F3": 17.020}
+
+
+def demo_payload(work):
+    out = work / "demo"
+    r = subprocess.run([sys.executable, "-X", "utf8", str(ENGINES / "fittovani_orbit_kompaktni.py"), "--demo", "--out", str(out), "--quiet"],
+                       capture_output=True, text=True, encoding="utf-8", timeout=900)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    return json.loads(next(out.rglob("fit_result.json")).read_text(encoding="utf-8"))
+
+
+def analysis(folder, freqs=FREQS, width=7.0, flags=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    modes = [dict(mode=m, frequency_d_inv=f, amplitude=1e-3, sigma_amplitude=2e-5, amplitude_significance=50.0,
+                  flags=(flags or {}).get(m, [])) for m, f in freqs.items()]
+    (folder / "reference.json").write_text(json.dumps(dict(modes=modes, epoch=1500.0)), encoding="utf-8")
+    with (folder / "pm.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f); w.writerow(["mode", "t_start_btjd", "t_end_btjd"])
+        for i in range(20):
+            for m in freqs:
+                w.writerow([m, 1500 + 10 * i, 1500 + 10 * i + width])
+
+
+def set_checks(payload, values):
+    """values: mód → (s, σ_s, χ²_red)."""
+    for c in payload["mode_checks"]:
+        if c["mode"] in values:
+            s, ss, red = values[c["mode"]]
+            c.update(scale_of_common_delay=s, sigma_scale_conditional=ss, reduced_chi2=red, chi2=red * c["dof"])
+
+
+def by_id(ev):
+    return {c["id"]: c["vysledek"] for c in ev["conditions"] + ev["quality"]["checks"]}
+
+
+def unit_cases(base, work):
+    star = work / "unit" / "analyza"
+    analysis(star / "synthetic")
+    stable_loo = dict(stable=True, summary="stabilní (test)")
+
+    # 1a) known common orbit in three modes: B without the optional checks, A once leave-one-out is stable
+    ev = K.evaluate_fit(copy.deepcopy(base), star, RULES)
+    assert ev["proposal"] == "B" and ev["independent"] == 3 and ev["quality"]["state"] == "good", ev["reason"]
+    assert by_id(ev)["beating"] == "ano" and by_id(ev)["loo"] == "nevyhodnoceno"
+    ev = K.evaluate_fit(copy.deepcopy(base), star, RULES, loo=stable_loo)
+    assert ev["proposal"] == "A", ev["reason"]
+    c = ev["comparison"]
+    # 5) ΔBIC = BIC0 − BIC1 = Δχ² − 5 ln N, sign agrees with the fitter, positive favours the orbit
+    assert c["k1"] - c["k0"] == 5 and math.isclose(c["delta_bic"], c["delta_chi2"] - 5 * math.log(c["N"]))
+    assert c["stored_matches"] is True and c["delta_bic"] > 0
+    flipped = copy.deepcopy(base); flipped["diagnostics"]["delta_BIC_null_minus_orbit"] *= -1
+    assert K.model_comparison(flipped)["stored_matches"] is False
+
+    # 1b) stable star: H0 as good as the orbit, no mode follows the orbit → D (search was done)
+    p = copy.deepcopy(base)
+    p["diagnostics"]["null_ephemeris_chi2"] = p["chi2"] + 3.0
+    set_checks(p, {"F1": (0.2, 0.5, 1.0), "F2": (-0.3, 0.6, 1.1), "F3": (0.1, 0.4, 0.9)})
+    ev = K.evaluate_fit(p, star, RULES)
+    assert ev["proposal"] == "D" and ev["comparison"]["delta_bic"] < 0, ev["reason"]
+
+    # 1c) modulation of a single mode: one supporting mode only → C (not B, not D)
+    p = copy.deepcopy(base)
+    set_checks(p, {"F2": (0.05, 0.1, 1.0), "F3": (0.1, 0.12, 1.0)})
+    ev = K.evaluate_fit(p, star, RULES)
+    assert ev["proposal"] == "C" and ev["independent"] == 1, ev["reason"]
+
+    # 1d) beating: a close peak (< 1/T segment) next to a supporting mode blocks A even with stable leave-one-out
+    beat = work / "unit_beat" / "analyza"
+    analysis(beat / "synthetic", dict(FREQS, F4=15.088 + 0.05))
+    ev = K.evaluate_fit(copy.deepcopy(base), beat, RULES, loo=stable_loo)
+    assert ev["proposal"] == "B" and by_id(ev)["beating"] == "ne", ev["reason"]
+    assert any("zázněj" in w for m in ev["modes"] for w in m["warnings"])
+
+    # 1e) two consistent groups in antiphase → conflict, possible PB2, never A/B
+    p = copy.deepcopy(base)
+    set_checks(p, {"F3": (-1.02, 0.05, 1.0)})
+    ev = K.evaluate_fit(p, star, RULES, loo=stable_loo)
+    assert ev["proposal"] == "C" and ev["pb2"] and by_id(ev)["no_conflict"] == "ne", ev["reason"]
+
+    # 2) strong common modulation + one noisy mode (huge χ², big σ): still B, residuals flagged, not excluded
+    p = copy.deepcopy(base)
+    set_checks(p, {"F3": (0.8, 0.6, 6.0)})
+    ev = K.evaluate_fit(p, star, RULES, loo=stable_loo)
+    assert ev["proposal"] == "B" and by_id(ev)["residuals"] == "ne" and ev["independent"] == 2, ev["reason"]
+
+    # 3) χ²_red ≈ 1.2, e at the upper bound, x = 143 ± 687 s, period at the bound, ΔBIC > 200 → never A (here C)
+    p = copy.deepcopy(base)
+    lo, hi = p["diagnostics"]["period_bounds_days"]
+    p["parameters"]["P_orb_days"].update(value=hi - 1e-6, sigma=40.0)
+    p["parameters"]["e"].update(value=0.985, sigma=0.01)
+    p["parameters"]["a1_sini_c_s"].update(value=143.0, sigma=687.0)
+    p["chi2"] = 1.2 * p["dof"]
+    p["diagnostics"]["null_ephemeris_chi2"] = p["chi2"] + 300.0
+    ev = K.evaluate_fit(p, star, RULES, loo=stable_loo)
+    assert ev["comparison"]["delta_bic"] > 200 and ev["proposal"] not in ("A", "B"), ev["reason"]
+    assert ev["quality"]["state"] == "ambiguous"
+    ids = by_id(ev)
+    assert ids["e_bound"] == "ne" and ids["period_bound"] == "ne" and ids["x_snr"] == "ne", ids
+
+    # harmonic: F2 = 2×F1 is not an independent pulsation
+    harm = work / "unit_harm" / "analyza"
+    analysis(harm / "synthetic", dict(F1=6.0, F2=12.0, F3=17.02))
+    ev = K.evaluate_fit(copy.deepcopy(base), harm, RULES)
+    assert ev["supporting"] == 3 and ev["independent"] == 2, (ev["supporting"], ev["independent"])
+
+    # 4) old result without diagnostics → not evaluated (never D), reason given
+    p = copy.deepcopy(base); del p["diagnostics"]["null_ephemeris_chi2"]
+    ev = K.evaluate_fit(p, star, RULES)
+    assert ev["proposal"] == "N" and "starší" in ev["reason"]
+    print("[1] cases: orbit B/A, stable D, single mode C, beating blocks A, antiphase PB2 C, noisy mode B, case 3 not A, harmonic, old fit N, ΔBIC sign")
+
+
+def leave_one_out_cases():
+    """Kontrola vynechání módu na syntetických datech: známá orbita ve třech módech → stabilní;
+    třetí mód v protifázi → nestabilní (rozpor), nikdy „stabilní“. Rychlejší nastavení hledání než výchozí."""
+    import numpy as np
+    import fittovani_orbit_kompaktni as F, vynechani_modu as V
+    args = F.build_parser().parse_args(["--demo", "--quiet", "--starts-per-period", "1", "--period-peaks", "2"])
+
+    def make(signs, seed=42):
+        rng = np.random.default_rng(seed)
+        times = 1500. + np.r_[np.arange(0, 210, 10.), np.arange(360, 580, 10.), np.arange(730, 1060, 10.)]
+        widths = rng.uniform(5, 9, len(times))
+        truth = np.array([167.4, 110., .38, 1.13, 1532.]); t_ref = float(np.mean(times))
+        offsets, slopes = np.array([5., -8., 12.]), np.array([.008, -.014, .003])
+        rows, blocks = [], []
+        for i, (t, w) in enumerate(zip(times, widths)):
+            sigma = rng.uniform(3, 6, 3); corr = np.full((3, 3), .25); np.fill_diagonal(corr, 1.)
+            cov = sigma[:, None] * corr * sigma[None, :]
+            orbit = .5 * np.sum(F.QUAD_WEIGHTS * F.ltte_model(t + .5 * w * F.QUAD_NODES, *truth, 0.))
+            obs = np.array(signs) * orbit + offsets + slopes * (t - t_ref) + rng.multivariate_normal(np.zeros(3), cov)
+            for j, m in enumerate(("F1", "F2", "F3")):
+                rows.append(dict(time=float(t), tau=float(obs[j]), sigma=float(sigma[j]), mode=m, segment=f"s{i}",
+                                 start=float(t - w / 2), end=float(t + w / 2), frequency=list(FREQS.values())[j]))
+            blocks.append(cov)
+        data = F.TimingData(rows, blocks, []); data.initialize(); return data
+
+    results = {}
+    for name, signs in (("orbit", [1, 1, 1]), ("antiphase", [1, 1, -1])):
+        data = make(signs)
+        fit = F.fit_orbit(data, args)
+        payload = dict(parameters={n: dict(value=float(v), sigma=float(e)) for n, v, e in zip(fit.parameter_names, fit.parameters, fit.errors)},
+                       mode_checks=F.mode_diagnostics(data, fit), modes=data.modes, cadence="synthetic", key=name)
+        _, groups = K.mode_table(payload, {}, RULES)
+        results[name] = V.run_fit(F, data, args, RULES, groups, payload)
+    good, bad = results["orbit"], results["antiphase"]
+    assert good["stable"] is True and all(g["state"] == "předpověď potvrzena" for g in good["groups"]), good["summary"]
+    assert all(g["delta_P_sigma"] < 3 and abs(g["scale"] - 1) < 3 * g["sigma_scale"] and g["prediction_uncertainty"] for g in good["groups"])
+    assert bad["stable"] is False and any(g["state"] == "v rozporu" for g in bad["groups"]), bad["summary"]
+    one = V.run_fit(F, make([1, 1, 1]), args, RULES, [dict(id="P1", frequency=1.0, rows=[dict(series="F1", combination="", supports=True)])],
+                    dict(parameters={"P_orb_days": dict(value=1, sigma=1), "a1_sini_c_s": dict(value=1, sigma=1)}, key="x"))
+    assert one["stable"] is None and "nelze" in one["summary"]
+    print("[3] leave-one-out: known orbit stable (prediction confirmed, P within 3σ), antiphase mode → unstable, one pulsation → cannot evaluate")
+
+
+def put_fit(orbit_root, tic, cadence, payload, name):
+    folder = orbit_root / tic / cadence / name
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = dict(payload, target=tic, cadence=cadence, key=hashlib.sha256(name.encode()).hexdigest())
+    (folder / "fit_result.json").write_text(json.dumps(payload), encoding="utf-8")
+    (folder / "orbita.png").write_bytes(b"\x89PNG\r\n")
+    (folder / "hotovo.json").write_text("{}", encoding="utf-8")
+    return dict(tic=tic, cadence=cadence, status="fitted_requires_review", result_folder=str(folder))
+
+
+def snapshot(root):
+    return {str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns) for p in Path(root).rglob("*") if p.is_file()}
+
+
+def project_case(base, work):
+    P = work / "knihovna"
+    stars = P / "hvezdy"
+    rows = []
+    # TIC_1: own joint-like fit + analysis → B
+    orbit = stars / "TIC_1" / "orbita"
+    analysis(stars / "TIC_1" / "analyza" / "synthetic")
+    knihovna.write_csv(orbit / "souhrn_orbit.csv", [put_fit(orbit, "TIC_1", "synthetic", base, "fit_aaaaaaaaaaaa")])
+    rows.append(dict(tic="TIC_1", data="synthetic", analysis="synthetic", orbits=1))
+    # TIC_2: two current fits (120s, 600s) → one row
+    orbit = stars / "TIC_2" / "orbita"
+    weak = copy.deepcopy(base); weak["diagnostics"]["delta_BIC_null_minus_orbit"] = 1.0
+    knihovna.write_csv(orbit / "souhrn_orbit.csv", [put_fit(orbit, "TIC_2", "120s", base, "fit_bbbbbbbbbbbb"),
+                                                    put_fit(orbit, "TIC_2", "600s", weak, "fit_cccccccccccc")])
+    rows.append(dict(tic="TIC_2", data="120s 600s", analysis="120s 600s", orbits=2))
+    # TIC_3: orbit on a disconnected disk (pointer)
+    (stars / "TIC_3").mkdir(parents=True)
+    knihovna.make_pointer(work / "odpojeny_disk" / "orbitalni_fity_spolecne", stars / "TIC_3" / "orbita")
+    rows.append(dict(tic="TIC_3", data="120s", analysis="120s", orbits=1))
+    # TIC_4: no fit, documented negative manual review; TIC_7: K without fit
+    db = P / "prehled" / "revize" / "revize.sqlite3"; db.parent.mkdir(parents=True)
+    with knihovna.sql(db) as con:
+        con.execute("CREATE TABLE reviews (id TEXT PRIMARY KEY, tic TEXT, cad TEXT, sec REAL, status TEXT, modes TEXT, reason TEXT, note TEXT, stamp TEXT, fit_problem TEXT, updated TEXT, rev INTEGER, snapshot TEXT)")
+        con.execute("INSERT INTO reviews VALUES ('4','4','120s',120,'none','','','','','','2026-01-01T00:00:00+00:00',1,'')")
+        con.execute("INSERT INTO reviews VALUES ('7','7','120s',120,'candidate','F1 F2','','','','','2026-01-01T00:00:00+00:00',1,'')")
+    rows += [dict(tic="TIC_4", data="120s", analysis="120s", orbits=0), dict(tic="TIC_7", data="120s", analysis="120s", orbits=0)]
+    # TIC_5: too few PM segments (variability table); TIC_6: failed fit with too few segments
+    knihovna.write_csv(P / "prehled" / "promennost" / "charakteristiky_modu.csv",
+                       [dict(tic="TIC_5", cadence="1800s", mode="F1", n_segments=6), dict(tic="TIC_4", cadence="120s", mode="F1", n_segments=30)])
+    rows.append(dict(tic="TIC_5", data="1800s", analysis="1800s", orbits=0))
+    orbit = stars / "TIC_6" / "orbita"
+    knihovna.write_csv(orbit / "souhrn_orbit.csv", [dict(tic="TIC_6", cadence="120s", status="not_fitted", error="Mód F1 má méně než 12 segmentů.")])
+    rows.append(dict(tic="TIC_6", data="120s", analysis="120s", orbits=0))
+    for r in rows:
+        (stars / r["tic"]).mkdir(parents=True, exist_ok=True)
+
+    before = snapshot(P)
+    data = K.classify_project(P, rows)          # opening the overview: reading only
+    assert snapshot(P) == before, "vyhodnocení nesmí nic zapsat"
+    got = {r["tic"]: r for r in data["rows"]}
+    expect = {"TIC_1": "B", "TIC_2": "B", "TIC_3": "N", "TIC_4": "D", "TIC_5": "E", "TIC_6": "E", "TIC_7": "N"}
+    assert {t: got[t]["proposal"] for t in expect} == expect, {t: (got[t]["proposal"], got[t]["proposal_reason"]) for t in got}
+    assert "nepřipojeném" in got["TIC_3"]["proposal_reason"] and "ruční revize" in got["TIC_4"]["proposal_reason"]
+    assert got["TIC_2"]["fit"]["cadence"] == "120s" and any("2 aktuální fity" in w for w in got["TIC_2"]["warnings"])
+    # leave-one-out result for the used fit → A; for another fit → ignored as stale
+    loo = P / "prehled" / "klasifikace" / "vynechani_modu"; loo.mkdir(parents=True)
+    (loo / "TIC_1.json").write_text(json.dumps(dict(fit_key=got["TIC_1"]["fit"]["key"], stable=True, summary="stabilní")), encoding="utf-8")
+    (loo / "TIC_2.json").write_text(json.dumps(dict(fit_key="jiny", stable=True, summary="stabilní")), encoding="utf-8")
+    got = {r["tic"]: r for r in K.classify_project(P, rows)["rows"]}
+    assert got["TIC_1"]["proposal"] == "A" and got["TIC_2"]["proposal"] == "B"
+    # manual verdict survives a change of thresholds; proposal follows the thresholds
+    K.save_verdict(P, "TIC_2", "C", "Perioda podezřele blízko 1 roku.", "kontrola grafu", "B", got["TIC_2"]["fit"]["id"], data["rules_version"])
+    strict = K.save_rules(P, {"B": {"delta_bic_min": 1e9}, "A": {"delta_bic_min": 1e9}})
+    got = {r["tic"]: r for r in K.classify_project(P, rows)["rows"]}
+    assert got["TIC_1"]["proposal"] == "C" and got["TIC_2"]["proposal"] == "C" and got["TIC_2"]["final"] == "C"
+    assert got["TIC_2"]["final_source"] == "ruční verdikt" and got["TIC_2"]["manual"]["duvod"].startswith("Perioda")
+    try:
+        K.save_rules(P, {"A": {"delta_bic_min": 1}})   # A milder than B
+        raise AssertionError("mírnější A než B musí být odmítnuto")
+    except ValueError:
+        pass
+    K.save_rules(P, {})
+    # export: one row per TIC, separate run folder, settings and methodology
+    run, data = K.export(P, rows)
+    classes = list(csv.DictReader((run / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
+    assert len(classes) == len({r["tic"] for r in classes}) == 7
+    assert {r["tic"]: r["konecna_trida"] for r in classes}["TIC_2"] == "C"
+    modes = list(csv.DictReader((run / "kontrola_modu.csv").open(encoding="utf-8")))
+    assert {m["tic"] for m in modes} == {"TIC_1", "TIC_2"} and all(m["s"] for m in modes)
+    settings = json.loads((run / "nastaveni.json").read_text(encoding="utf-8"))
+    assert settings["pocet_TIC"] == 7 and settings["verze_pravidel"].startswith(K.CODE_VERSION) and (run / "METODIKA.md").is_file()
+    assert (P / "prehled" / "klasifikace" / "klasifikace_dvojhvezd.csv").is_file()
+    print("[2] project: read-only overview, one row per TIC, offline N, review-B D, few segments E, two fits → one row, leave-one-out → A, manual verdict kept after thresholds, export run")
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="taufit_klas_") as name:
+        work = Path(name)
+        base = demo_payload(work)
+        unit_cases(base, work)
+        project_case(base, work)
+        leave_one_out_cases()
+    print("Klasifikace dvojhvězd ověřena.")
+
+
+if __name__ == "__main__":
+    main()

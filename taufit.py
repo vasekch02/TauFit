@@ -36,6 +36,7 @@ WEB = BASE / "web"
 sys.path.insert(0, str(ENGINES))
 import prohlizet_orbity as orbit_gallery
 import knihovna
+import klasifikace_dvojhvezd as klasifikace
 import portable
 import okno
 
@@ -56,6 +57,9 @@ ACTIONS = {
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
     "pm_plots": "Grafy PM se třetím sloupcem", "orbit_plots": "Grafy orbit s periodogramem ve frekvenci",
     "complete": "Dopočítat, co chybí",
+    "loo": "Kontrola vynechání módu",
+    "mc": "Monte Carlo kalibrace",
+    "stats": "Statistika vzorku",
 }
 
 
@@ -820,6 +824,56 @@ def build_library(p, kind, o, url, target_file):
         out = over / "ukazka_orbity"
         return Command("fittovani_orbit_kompaktni.py", ["--root", str(stars), "--out", str(out), "--demo"], out,
                        ("PRUBEH_ORBITY.txt",))
+    if kind == "loo":
+        # Volitelná náročná kontrola: orbita se znovu hledá bez každé nezávislé pulsace (jen vybrané hvězdy).
+        tics = o.get("tics")
+        if not isinstance(tics, list) or not tics or len(tics) > 5000:
+            raise Problem("Vyber hvězdy pro kontrolu vynechání módu.")
+        try:
+            names = sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))
+        except ValueError as exc:
+            raise Problem("Neplatné TIC.") from exc
+        return Command("vynechani_modu.py", ["--project", str(lib_root(p)), "--tic", *names],
+                       klasifikace.classification_dir(lib_root(p)) / "vynechani_modu")
+    if kind == "stats":
+        settings = {}
+        for key in ("min_segments", "bootstrap", "seed"):
+            try:
+                if o.get(key) not in (None, ""):
+                    settings[key] = int(o[key])
+            except (TypeError, ValueError) as exc:
+                raise Problem("Neplatné nastavení statistiky.") from exc
+        if not (2 <= settings.get("min_segments", 6) <= 1000 and 10 <= settings.get("bootstrap", 1000) <= 100000):
+            raise Problem("Neplatné nastavení statistiky.")
+        return Command("statistika_vzorku.py", ["--project", str(lib_root(p)), "--settings", json.dumps(settings)],
+                       lib_overview(p) / "statistika")
+    if kind == "mc":
+        # Volitelné simulace; nic se nespouští automaticky. Pilot jen odhadne čas (a jeho realizace se započtou).
+        tics = o.get("tics")
+        if not isinstance(tics, list) or not tics or len(tics) > 2000:
+            raise Problem("Vyber hvězdy pro Monte Carlo kalibraci.")
+        scenario = enum(o, "scenario", {"bily", "korelovany", "zazneje", "vlastni", "citlivost"}, "bily")
+        try:
+            names = sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))
+            n, seed, workers, pilot = (int(o.get(k, d)) for k, d in (("n", 1000), ("seed", 1), ("workers", 1), ("pilot", 0)))
+        except (ValueError, TypeError) as exc:
+            raise Problem("Neplatné nastavení simulací.") from exc
+        if not (1 <= n <= 1_000_000 and 1 <= workers <= 256 and 0 <= pilot <= 100 and 0 <= seed < 2**32):
+            raise Problem("Neplatný počet realizací, pracovníků, pilotních realizací nebo semínko.")
+        params = o.get("params") if isinstance(o.get("params"), dict) else {}
+        clean = {}
+        for key, value in params.items():
+            if key not in klasifikace_mc_defaults():
+                continue
+            if key == "inj_noise":
+                clean[key] = "korelovany" if value == "korelovany" else "bily"
+            elif isinstance(value, list):
+                clean[key] = [float(v) for v in value if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0][:20]
+            elif value not in (None, "") and isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
+                clean[key] = float(value)
+        return Command("kalibrace_mc.py", ["--project", str(lib_root(p)), "--tic", *names, "--scenario", scenario, "--n", str(n),
+                                           "--seed", str(seed), "--workers", str(workers), "--pilot", str(pilot),
+                                           "--params", json.dumps(clean)], lib_overview(p) / "kalibrace")
     if kind == "complete":
         # Jen chybějící a zastaralé kroky; aktuální výsledky ani starší projekty se nemění.
         analysis_o = o.get("analysis") if isinstance(o.get("analysis"), dict) else {}
@@ -904,6 +958,8 @@ def build_library(p, kind, o, url, target_file):
 
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
+    if kind in {"loo", "mc", "stats"} and not is_library(p):
+        raise Problem("Kontrola vynechání módu je v knihovně hvězd.")
     if is_library(p) and kind not in {"catalog", "gallery_export"}:   # ty pracují s libovolnou složkou orbit
         return build_library(p, kind, o, url, target_file)
     if kind == "auto":
@@ -1235,7 +1291,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots", "loo", "mc"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1441,6 +1497,58 @@ def library_all_orbits(p):
     return lib_overview(p) / "orbity"
 
 
+class ClassCache:
+    """Klasifikace dvojhvězd v paměti: přepočítá se po změně hvězd/fitů, prahů, ručních verdiktů či hodnocení.
+    Vyhodnocení jen čte hotové výsledky (nic nestahuje, nefituje, nesimuluje ani nezapisuje)."""
+    lock = threading.Lock()
+    data = {}
+
+    @staticmethod
+    def _key(root):
+        folder = klasifikace.classification_dir(root)
+        stamps = []
+        for path in (klasifikace.rules_path(root), klasifikace.verdicts_path(root), knihovna.ratings_file(root),
+                     folder / "vynechani_modu", knihovna.overview_dir(root) / "kalibrace" / "kalibrace_fap.csv",
+                     knihovna.overview_dir(root) / "kalibrace"):
+            try:
+                stamps.append(path.stat().st_mtime_ns)
+            except OSError:
+                stamps.append(None)
+        return (StarCache.generation, tuple(stamps))
+
+    @classmethod
+    def get(cls, root):
+        key, name = cls._key(root), _norm(root)
+        with cls.lock:
+            hit = cls.data.get(name)
+        if hit and hit[0] == key:
+            return hit[1]
+        result = klasifikace.classify_project(root, StarCache.get(root))
+        with cls.lock:
+            cls.data[name] = (key, result)
+        return result
+
+
+def classification_summary(result):
+    rows = []
+    for r in result["rows"]:
+        ev = r.get("evaluation") or {}
+        c, q, f = ev.get("comparison") or {}, ev.get("quality") or {}, r.get("fit") or {}
+        conds = ev.get("conditions", []) + q.get("checks", [])
+        rows.append(dict(tic=r["tic"], proposal=r["proposal"], final=r["final"], manual=bool(r.get("manual")),
+                         quality=r["quality"], dbic=c.get("delta_bic"), xsnr=q.get("xsnr"), P=q.get("P"), e=q.get("e"),
+                         independent=ev.get("independent"), supporting=ev.get("supporting"), pb2=ev.get("pb2", False),
+                         cadences=[str(x) for x in f.get("cadences_used") or []], rating=f.get("rating", ""),
+                         review=r.get("review", ""), warnings=len(dict.fromkeys(r["warnings"])),
+                         failed=sum(1 for x in conds if x["vysledek"] == klasifikace.NO),
+                         unknown=sum(1 for x in conds if x["vysledek"] == klasifikace.UNKNOWN),
+                         reason=r.get("proposal_reason", "")))
+    return dict(rows=rows, counts=result["counts"], proposals=result["proposals"], rules=result["rules"],
+                folder=str(klasifikace.classification_dir(result.get("project", ""))) if result.get("project") else "",
+                rules_version=result["rules_version"], offline=result["offline"], classes=klasifikace.CLASSES,
+                quality=klasifikace.QUALITY, defaults=klasifikace.DEFAULT_RULES)
+
+
 def library_gallery(p):
     """Knihovna: orbity všech hvězd v jedné galerii (každá hvězda ze své složky, i ze staršího projektu)."""
     items, issues, by_source = [], [], {}
@@ -1475,6 +1583,30 @@ def library_gallery(p):
                       + (" …" if len(hidden) > 20 else "") + ". Jejich orbity jsou dál na disku; zpět je vrátíš označením K.")
     return dict(items=items, issues=issues, summary=bool(items), global_links=[],
                 generated=datetime.now().astimezone().strftime("%d. %m. %Y %H:%M %Z"))
+
+
+def klasifikace_mc_defaults():
+    import kalibrace_mc
+    return kalibrace_mc.DEFAULTS
+
+
+def ratings_path(p, pid):
+    """Ruční hodnocení fitů: v knihovně prehled/orbity/hodnoceni_fitu.csv, jinak v nastavení aplikace
+    (do složek starších projektů se nezapisuje)."""
+    if is_library(p):
+        return knihovna.ratings_file(lib_root(p))
+    return server.projects.state / "hodnoceni_fitu" / f"{pid}.csv"
+
+
+def with_ratings(d, path):
+    ratings = knihovna.load_ratings(path)
+    for row in d["items"]:
+        if "/fit_" in row["id"]:
+            key = knihovna.fit_key(row.get("tic"), row.get("cadence"), row["id"].rsplit("/", 1)[-1])
+            hit = ratings.get(key) or {}
+            row.update(rating_key=key, rating=hit.get("hodnoceni", ""), rating_note=hit.get("poznamka", ""))
+    d["ratings_file"] = str(path)
+    return d
 
 
 def library_orbit_dir(p, directory, fit_id):
@@ -1670,6 +1802,45 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)
                 return self.obj(server.jobs.start(pid, kind, cmd).view(), 201)
+            if route in {"/api/classification/verdict", "/api/classification/rules", "/api/classification/export"}:
+                profile = server.projects.get(body.get("id"))
+                if not is_library(profile):
+                    raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
+                root = lib_root(profile)
+                try:
+                    if route == "/api/classification/verdict":
+                        result = ClassCache.get(root)
+                        tic = knihovna.tic_name(str(body.get("tic", "")))
+                        row = next((r for r in result["rows"] if r["tic"] == tic), None)
+                        if row is None:
+                            raise Problem("Hvězda v projektu není.", 404)
+                        saved = klasifikace.save_verdict(root, tic, str(body.get("verdict") or ""), str(body.get("reason") or ""),
+                                                         str(body.get("method") or ""), row["proposal"],
+                                                         (row.get("fit") or {}).get("id", ""), result["rules_version"])
+                        return self.obj({"tic": tic, "manual": saved})
+                    if route == "/api/classification/rules":
+                        values = body.get("rules") if isinstance(body.get("rules"), dict) else {}
+                        rules = klasifikace.save_rules(root, values)
+                        return self.obj({"rules": rules, "rules_version": klasifikace.rules_id(rules)})
+                    run, data = klasifikace.export(root, StarCache.get(root))
+                    return self.obj({"run": str(run), "rows": len(data["rows"]), "counts": data["counts"]})
+                except ValueError as exc:
+                    raise Problem(str(exc)) from exc
+            if route == "/api/rating":
+                profile = server.projects.get(body.get("id"))
+                value = body.get("value") or ""
+                note = body.get("note")
+                if not isinstance(body.get("key"), str) or not isinstance(value, str) or note is not None and not isinstance(note, str):
+                    raise Problem("Neplatné hodnocení fitu.")
+                path = ratings_path(profile, body.get("id"))
+                try:
+                    knihovna.save_rating(path, body["key"], value, note)
+                except ValueError as exc:
+                    raise Problem(str(exc)) from exc
+                if is_library(profile):
+                    knihovna.apply_ratings(lib_root(profile))
+                    StarCache.changed()
+                return self.obj({"key": body["key"], "rating": value, "file": str(path)})
             if route in {"/api/stars/remove", "/api/stars/restore"}:
                 profile = server.projects.get(body.get("id"))
                 if not is_library(profile):
@@ -1778,16 +1949,43 @@ class Handler(BaseHTTPRequestHandler):
                 variability=[{k: r.get(k, "") for k in ("cadence", "mode", "frequency_d_inv", "amp_modulation_index",
                                                          "delay_rms_s", "labels")} for r in variability],
                 orbit=str(orbit) if (orbit / "souhrn_orbit.csv").is_file() else "", archive=archive))
+        if route in {"/api/statistics", "/api/statistics/figure"}:
+            if not is_library(p):
+                raise Problem("Statistika vzorku je v knihovně hvězd.")
+            folder = lib_overview(p) / "statistika"
+            meta = json_file(folder / "souhrn.json", 50 * 1024 * 1024) if (folder / "souhrn.json").is_file() else None
+            if route == "/api/statistics":
+                return self.obj({"summary": meta, "folder": str(folder)})
+            name = q.get("name", "")
+            if not meta or name not in (meta.get("grafy") or []):
+                raise Problem("Graf neexistuje.", 404)
+            return self.send(200, limited(folder / "grafy" / name, 32 * 1024 * 1024), "image/png")
+        if route in {"/api/classification", "/api/classification/star"}:
+            if not is_library(p):
+                raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
+            result = ClassCache.get(lib_root(p))
+            if route == "/api/classification":
+                return self.obj(classification_summary(result))
+            try:
+                tic = knihovna.tic_name(q.get("tic", ""))
+            except ValueError as exc:
+                raise Problem("Neplatné TIC.") from exc
+            row = next((r for r in result["rows"] if r["tic"] == tic), None)
+            if row is None:
+                raise Problem("Hvězda v projektu není.", 404)
+            return self.obj(dict(row, classes=klasifikace.CLASSES, quality_names=klasifikace.QUALITY,
+                                 orbits_dir=str(library_all_orbits(p))))
         if route == "/api/runs":
             return self.obj({"runs": list_runs(p)})
         if route == "/api/gallery":
             root = normalized_fit_dir(p, q)
+            rated = ratings_path(p, pid)
             if is_library(p) and same_dir(root, library_all_orbits(p)):
-                return self.obj(library_gallery(p) | {"directory": str(root), "exported": False})
+                return self.obj(with_ratings(library_gallery(p), rated) | {"directory": str(root), "exported": False})
             source = orbit_source(root)
             if source != root:   # knihovna: orbity hvězdy ze staršího projektu – jen její podsložka
-                return self.obj(gallery(source, (root.parent.name[4:],), [root.parent.name]) | {"directory": str(root), "exported": False})
-            return self.obj(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
+                return self.obj(with_ratings(gallery(source, (root.parent.name[4:],), [root.parent.name]), rated) | {"directory": str(root), "exported": False})
+            return self.obj(with_ratings(gallery(root, () if root.name == "orbitalni_fity_demo" or is_library(p) else p.get("targets") or ()), rated) | {"directory": str(root), "exported": (root / "prehled_orbit.html").is_file()})
         if route == "/api/artifact":
             directory = library_orbit_dir(p, normalized_fit_dir(p, q), q.get("fit"))
             path = artifact(orbit_source(directory), q)

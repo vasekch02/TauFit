@@ -122,7 +122,7 @@ def main():
             print("Second automatic run reused finished work.")
             # the chain status of a project done automatically: nothing missing, "dopočítat" has nothing to do
             row = call(f"/api/stars?id={pid}&refresh=1")["stars"][0]
-            assert row["next"] == "done" and not row["issues"], row
+            assert row["next"] == "rate" and not row["issues"], row     # only the manual rating of the fit is left
             done = call("/api/start", {"id": pid, "kind": "complete", "options": {"all_confirmed": True}})
             assert "dopocitat" in done["command"], done["command"]
             while time.time() < deadline:
@@ -130,7 +130,7 @@ def main():
                 if view["code"] is not None: break
                 time.sleep(2)
             text = "\n".join(view["log"])
-            assert view["code"] == 0 and "Stav vybraných hvězd: hotovo: 1" in text and "Orbitální fit:" not in text, text[-3000:]
+            assert view["code"] == 0 and "Stav vybraných hvězd: ohodnotit fit: 1" in text and "Orbitální fit:" not in text, text[-3000:]
             # remove a star from the project and bring it back (through the app)
             gone = call("/api/stars/remove", {"id": pid, "tics": [f"TIC_{ck.TIC}"]})
             assert gone["removed"] == [f"TIC_{ck.TIC}"] and not star.exists(), gone
@@ -138,7 +138,86 @@ def main():
             assert listed["stars"] == [] and listed["removed_count"] == 1 and listed["selected"] == [], listed
             back = call("/api/stars/restore", {"id": pid})
             assert back["restored"] == [f"TIC_{ck.TIC}"] and (star / "orbita" / "souhrn_orbit.csv").is_file(), back
-            assert call(f"/api/stars?id={pid}")["stars"][0]["next"] == "done"
+            assert call(f"/api/stars?id={pid}")["stars"][0]["next"] == "rate"
+            # manual rating of fits on the Results page: good / to check / bad, kept per fit, reflected in the summaries
+            orbits = quote(str(project / "prehled" / "orbity"))
+            fit = next(i for i in call(f"/api/gallery?id={pid}&directory={orbits}")["items"] if i["current"])
+            assert fit["rating_key"].startswith(f"TIC_{ck.TIC}/") and fit["rating"] == "", fit
+            summary = project / "prehled" / "orbity" / "souhrn_orbit.csv"
+            for value, step, label in (("dobry", "done", "dobrý"), ("kontrola", "check", "ke kontrole"), ("spatny", "rejected", "špatný")):
+                call("/api/rating", {"id": pid, "key": fit["rating_key"], "value": value, "note": "test " + value})
+                assert call(f"/api/stars?id={pid}")["stars"][0]["next"] == step
+                rows = list(csv.DictReader(summary.open(encoding="utf-8")))
+                assert [r["hodnoceni"] for r in rows] == [label], rows
+            assert (summary.parent / "souhrn_orbit_spatne.csv").is_file() and not (summary.parent / "souhrn_orbit_dobre.csv").exists()
+            again = next(i for i in call(f"/api/gallery?id={pid}&directory={orbits}")["items"] if i["current"])
+            assert again["rating"] == "spatny" and again["rating_note"] == "test spatny", again
+            # a rejected fit is not fitted again by "dopočítat"
+            done = call("/api/start", {"id": pid, "kind": "complete", "options": {"all_confirmed": True}})
+            while time.time() < deadline:
+                view = call(f"/api/job?job={done['id']}")
+                if view["code"] is not None: break
+                time.sleep(2)
+            text = "\n".join(view["log"])
+            assert view["code"] == 0 and "fit zamítnut: 1" in text and "Orbitální fit:" not in text, text[-3000:]
+            call("/api/rating", {"id": pid, "key": fit["rating_key"], "value": ""})
+            assert call(f"/api/stars?id={pid}")["stars"][0]["next"] == "rate"
+            assert [r["hodnoceni"] for r in csv.DictReader(summary.open(encoding="utf-8"))] == [""]
+            # binary classification from the finished fit (read-only), leave-one-out job, manual verdict, export
+            summary = call(f"/api/classification?id={pid}")
+            assert len(summary["rows"]) == 1 and summary["rows"][0]["proposal"] in ("A", "B"), summary["rows"]
+            detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            assert detail["evaluation"]["comparison"]["stored_matches"] is True and detail["evaluation"]["independent"] >= 2, detail["proposal_reason"]
+            assert not (project / "prehled" / "klasifikace").exists(), "opening the overview must not write anything"
+            loo = call("/api/start", {"id": pid, "kind": "loo", "options": {"tics": [f"TIC_{ck.TIC}"]}})
+            while time.time() < deadline + 1200:
+                view = call(f"/api/job?job={loo['id']}")
+                if view["code"] is not None: break
+                time.sleep(3)
+            text = "\n".join(view["log"])
+            assert view["code"] == 0 and "stabilní" in text, text[-3000:]
+            saved = json.loads((project / "prehled" / "klasifikace" / "vynechani_modu" / f"TIC_{ck.TIC}.json").read_text(encoding="utf-8"))
+            assert saved["stable"] is True and saved["fit_key"] == json.loads(Path(detail["fit"]["folder"], "fit_result.json").read_text(encoding="utf-8"))["key"], saved["summary"]
+            detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            assert next(c for c in detail["evaluation"]["conditions"] if c["id"] == "loo")["vysledek"] == "ano"
+            # Monte Carlo calibration through the app: pilot (3), then the full run continues (4); results kept per realization
+            def mc(n, pilot):
+                job = call("/api/start", {"id": pid, "kind": "mc", "options": {"tics": [ck.TIC], "scenario": "bily", "n": n, "seed": 7,
+                                                                                  "workers": 1, "pilot": pilot}})
+                while time.time() < deadline + 2400:
+                    v = call(f"/api/job?job={job['id']}")
+                    if v["code"] is not None: return v
+                    time.sleep(3)
+            v = mc(10, 3)
+            text = "\n".join(v["log"])
+            assert v["code"] == 0 and "teď 3 realizací" in text and "celý běh (10 realizací" in text and "FAP = (r+1)/(B+1)" in text, text[-3000:]
+            v = mc(4, 0)
+            text = "\n".join(v["log"])
+            assert v["code"] == 0 and "hotovo 3/4, teď 1" in text, text[-3000:]
+            fap = list(csv.DictReader((project / "prehled" / "kalibrace" / "kalibrace_fap.csv").open(encoding="utf-8")))
+            assert len(fap) == 1 and int(fap[0]["B"]) + int(fap[0]["neuspesne"]) == 4 and float(fap[0]["FAP"]) >= 0.2 and fap[0]["rodina_testu"] == "1", fap
+            assert float(fap[0]["q_BH"]) == float(fap[0]["FAP"])
+            detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            assert detail["mc"]["bily"]["B"] == int(fap[0]["B"]) and detail["proposal"] == "A", detail["mc"]
+            assert next(c for c in detail["evaluation"]["conditions"] if c["id"] == "fap")["vysledek"] in ("ne", "nevyhodnoceno")
+            print("Monte Carlo: pilot + resumed run,", fap[0]["B"], "valid realizations, FAP", fap[0]["FAP"])
+            call("/api/classification/verdict", {"id": pid, "tic": ck.TIC, "verdict": "B", "reason": "test", "method": "kontrola"})
+            exported = call("/api/classification/export", {"id": pid})
+            classes = list(csv.DictReader((Path(exported["run"]) / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
+            assert len(classes) == 1 and classes[0]["konecna_trida"] == "B" and classes[0]["zdroj_verdiktu"] == "ruční verdikt", classes
+            print("Binary classification: proposal", detail["proposal"], "| leave-one-out:", saved["summary"], "| manual verdict and export through the app")
+            # sample statistics job through the app; summary and a figure are served
+            job = call("/api/start", {"id": pid, "kind": "stats", "options": {"bootstrap": 50}})
+            while time.time() < deadline + 3000:
+                v = call(f"/api/job?job={job['id']}")
+                if v["code"] is not None: break
+                time.sleep(2)
+            assert v["code"] == 0, "\n".join(v["log"])[-3000:]
+            stats = call(f"/api/statistics?id={pid}")["summary"]
+            assert stats["pocet_TIC"] == 1 and stats["grafy"], stats
+            png = urlopen(Request(url + f"/api/statistics/figure?id={pid}&name={stats['grafy'][0]}", headers=h), timeout=60).read()
+            assert png[:4] == b"\x89PNG"
+            print("Sample statistics through the app:", stats["pocet_rad_modu"], "mode rows,", len(stats["grafy"]), "figures")
             print("Chain status, 'dopočítat' with nothing to do, remove/restore through the app verified.")
         finally:
             server.kill(); log.close()

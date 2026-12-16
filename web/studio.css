@@ -143,3 +143,24 @@ fieldset.choice .check{display:flex;align-items:flex-start;text-align:left}
 fieldset.choice input{width:auto;flex:0 0 auto;margin:.2rem 0 0}
 fieldset.choice .check span{flex:1;font-weight:500}
 .secondary-actions{align-items:center;gap:8px;margin-top:8px}
+
+/* ruční hodnocení fitů na kartě Výsledky */
+.rating-bar {display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin:.5rem 0 .8rem}
+.rating-bar input[type=text] {flex:1 1 220px;min-width:160px}
+.rating-bar kbd {font-size:.7rem;opacity:.6;margin-left:.2rem}
+.rate {border:1px solid var(--line,#ccd);background:transparent}
+.rate.good.chosen {background:#e3f4e8;border-color:#2f8a4c;color:#1f6b37;font-weight:700}
+.rate.check.chosen {background:#fbf1dc;border-color:#b07a12;color:#8a5a00;font-weight:700}
+.rate.bad.chosen {background:#fcece9;border-color:#c0392b;color:#a5281b;font-weight:700}
+
+/* klasifikace dvojhvězd */
+.subtabs {display:flex;gap:.4rem;margin:0 0 1rem}
+.subtabs button {border:1px solid var(--line,#ccd);background:transparent;border-radius:20px;padding:.35rem .9rem}
+.subtabs button.chosen {background:var(--green2,#1f6b37);color:#fff;border-color:transparent}
+.class-pill {font-weight:700}
+.class-a {background:#dff3e6;color:#16612f}.class-b {background:#e8f4df;color:#3d6b12}.class-c {background:#fbf1dc;color:#8a5a00}
+.class-d {background:#eceff1;color:#44525a}.class-e {background:#f3e8f5;color:#6a2f7a}.class-n {background:#f1f1f1;color:#666}
+.class-table tbody tr {cursor:pointer}.class-table tbody tr:hover,.class-table tbody tr.chosen {background:var(--mint,#eef7f1)}
+#classTable {max-height:520px;overflow:auto}
+.manual-verdict {border:1px solid var(--line,#dde);border-radius:10px;padding:.6rem .9rem;margin:.6rem 0 1rem}
+.rules-form fieldset {margin:0 0 .7rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.4rem .8rem}

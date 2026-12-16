@@ -46,7 +46,7 @@
         </section>
         <section class="card">
           <div class="line"><h2>Hvězdy v projektu <span id="starCount" class="muted fine"></span></h2>
-            <div class="row wrap"><input id="starFilter" type="search" placeholder="Najít TIC" aria-label="Najít TIC"><select id="starKind" aria-label="Které hvězdy zobrazit"><option value="">Všechny hvězdy</option><option value="todo">Něco chybí nebo je zastaralé</option><option value="stale">Zastaralé</option><option value="next_review">Čekají na ruční revizi</option><option value="next_fit">Čekají na orbitální fit</option><option value="candidate">Kandidáti (K)</option><option value="candidate_new">Kandidáti bez orbity</option><option value="orbit">S orbitou</option><option value="undecided">Bez rozhodnutí v revizi</option><option value="check">Ke kontrole (P)</option><option value="removed">Vyřazení (B)</option></select><button id="starsReload" class="outline tiny">Obnovit</button><button id="importOpen" class="outline tiny">Importovat starší výsledky</button><button data-open="project" class="text-btn">Otevřít složku projektu</button></div></div>
+            <div class="row wrap"><input id="starFilter" type="search" placeholder="Najít TIC" aria-label="Najít TIC"><select id="starKind" aria-label="Které hvězdy zobrazit"><option value="">Všechny hvězdy</option><option value="todo">Něco chybí nebo je zastaralé</option><option value="stale">Zastaralé</option><option value="next_review">Čekají na ruční revizi</option><option value="next_fit">Čekají na orbitální fit</option><option value="next_rate">Fit k ohodnocení</option><option value="next_check">Fit ke kontrole</option><option value="next_rejected">Fit zamítnut</option><option value="candidate">Kandidáti (K)</option><option value="candidate_new">Kandidáti bez orbity</option><option value="orbit">S orbitou</option><option value="undecided">Bez rozhodnutí v revizi</option><option value="check">Ke kontrole (P)</option><option value="removed">Vyřazení (B)</option></select><button id="starsReload" class="outline tiny">Obnovit</button><button id="importOpen" class="outline tiny">Importovat starší výsledky</button><button data-open="project" class="text-btn">Otevřít složku projektu</button></div></div>
           <div id="starTable" class="table-wrap"><p class="muted">Načítám…</p></div>
         </section>
         <section id="starDetail" class="card" hidden>
@@ -227,6 +227,82 @@
 
       <section id="view-results" class="view" hidden>
         <div class="intro"><span class="eyebrow">05 / Výstupy</span><h1>Orbitální výsledky</h1><p>Procházej grafy, statistiky a alternativní periody pro jeden vybraný běh.</p></div>
+        <div class="subtabs lib-only" role="tablist"><button data-rtab="gallery" class="chosen">Galerie fitů</button><button data-rtab="classes">Klasifikace dvojhvězd</button><button data-rtab="stats">Statistika vzorku</button></div>
+        <div data-rpanel="stats" hidden>
+        <section class="card">
+          <h2>Statistika vzorku – změny amplitud a frekvencí</h2>
+          <p class="muted fine">Z hotových výsledků analýzy (PM při pevných frekvencích pro amplitudy, TRACK pro frekvence) a z klasifikace dvojhvězd. Hlavní vzorek = třída D, citlivost = D + C, „vše“ = před vyloučením kandidátů. Každé TIC jednou (primární kadence = nejvíc segmentů). Nic se nefituje; výpočet se spouští tlačítkem a ukládá jako samostatný běh.</p>
+          <div class="fields">
+            <label>Nejméně segmentů na mód<input id="statMinSeg" type="number" min="2" value="6"></label>
+            <label>Bootstrap (realizací)<input id="statBoot" type="number" min="10" value="1000"></label>
+            <label>Semínko<input id="statSeed" type="number" min="0" value="1"></label>
+          </div>
+          <div class="row actions"><button id="statRun" class="primary">Spočítat statistiku (nový běh)</button><button id="statReload" class="outline">Obnovit</button><button data-open="statistics" class="text-btn">Otevřít složku výstupů</button></div>
+          <p id="statHint" class="muted fine"></p>
+          <div id="statBody"></div>
+        </section>
+        </div>
+        <div data-rpanel="classes" hidden>
+        <section class="card">
+          <div class="line"><h2>Klasifikace dvojhvězd</h2><span id="classVersion" class="muted fine"></span></div>
+          <p class="muted fine">Návrh aplikace z hotových fitů podle <b>pracovních prahů</b> (nejsou to publikovaná kritéria ani kalibrace). Odděleně: <b>třída</b> = síla důkazů pro společný orbitální signál, <b>kvalita orbity</b> = spolehlivost parametrů. Dokončený fit sám nic nepotvrzuje. Ruční verdikt má přednost a změna prahů ho nemění. Přehled jen čte hotové výsledky – nic nefituje ani nestahuje.</p>
+          <div id="classCounts" class="row wrap"></div>
+          <div class="fields">
+            <label>Najít TIC<input id="classQuery" type="search" placeholder="číslo TIC"></label>
+            <label>Třída<select id="classFilter"><option value="">Všechny</option></select></label>
+            <label>Kvalita orbity<select id="classQuality"><option value="">Všechny</option><option value="good">dobře určená</option><option value="ambiguous">nejednoznačná</option><option value="unknown">nelze posoudit</option></select></label>
+            <label>Kadence<select id="classCadence"><option value="">Všechny</option></select></label>
+            <label>Ruční kontrola<select id="classManual"><option value="">Vše</option><option value="manual">s ručním verdiktem</option><option value="differs">ruční ≠ návrh</option><option value="none">bez ručního verdiktu</option><option value="K">revize PM: kandidát</option><option value="B">revize PM: bez změny</option></select></label>
+            <label>Varování<select id="classWarn"><option value="">Vše</option><option value="yes">s varováním</option><option value="no">bez varování</option><option value="pb2">možný PB2</option></select></label>
+          </div>
+          <div class="row actions"><button id="classReload" class="outline">Obnovit</button><button id="classExport" class="primary">Exportovat CSV (nový běh)</button><button id="classRules" class="text-btn">Pracovní prahy…</button><button id="classLooAll" class="outline" title="Pro zobrazené hvězdy s návrhem B znovu najde orbitu bez každé nezávislé pulsace. Náročné: několik fitů na hvězdu.">Vynechání módu pro zobrazené B</button><button data-open="classification" class="text-btn">Otevřít složku exportů</button></div>
+          <p id="classHint" class="muted fine"></p>
+          <div id="classTable" class="table-wrap"></div>
+        </section>
+        <section id="classDetail" class="card" hidden>
+          <div class="line"><h2 id="classTitle"></h2><span id="classPills" class="row"></span></div>
+          <p id="classReason"></p>
+          <div id="classWarnings"></div>
+          <div class="manual-verdict">
+            <h3>Ruční verdikt</h3>
+            <div class="fields">
+              <label>Konečná třída<select id="verdictClass"><option value="">— bez ručního verdiktu (platí návrh) —</option></select></label>
+              <label>Metoda<input id="verdictMethod" placeholder="např. kontrola grafů zpoždění a reziduí"></label>
+            </div>
+            <label>Důvod<input id="verdictReason" placeholder="povinné, např. perioda podezřele blízko 1 roku"></label>
+            <div class="row actions"><button id="verdictSave" class="primary tiny">Uložit verdikt</button><span id="verdictInfo" class="muted fine"></span></div>
+          </div>
+          <div class="row actions"><button id="classLoo" class="outline tiny">Spustit kontrolu vynechání módu (tato hvězda)</button><span class="muted fine">Znovu najde orbitu bez každé nezávislé pulsace a ověří předpověď vynechané série. Trvá jako několik orbitálních fitů.</span></div>
+          <details class="advanced" id="mcBox"><summary>Monte Carlo kalibrace falešných detekcí a citlivosti (volitelné, náročné)</summary>
+            <p class="muted fine">Každá realizace projde stejným hledáním orbity jako fit této hvězdy (jedna realizace trvá zhruba jako jeden fit). Nic se nespouští samo. Nejdřív spusť <b>pilot</b> – spočítá 3 realizace a odhadne čas celého běhu; jeho realizace se započtou. Přerušený běh pokračuje, stejné semínko dá stejné výsledky. FAP = (r + 1)/(B + 1), nikdy nulová; je podmíněná na ručním výběru módů.</p>
+            <div class="fields">
+              <label>Scénář<select id="mcScenario"><option value="bily">H0 + bílý šum (skutečné kovariance)</option><option value="korelovany">H0 + korelovaný šum (série i společná složka)</option><option value="zazneje">Syntetická fotometrie: zázněje</option><option value="vlastni">Syntetická fotometrie: vlastní změny pulsací</option><option value="citlivost">Citlivost: vložené známé orbity</option></select></label>
+              <label>Počet realizací<input id="mcN" type="number" min="1" value="1000"></label>
+              <label>Semínko<input id="mcSeed" type="number" min="0" value="1"></label>
+              <label>Pracovníci (jádra)<input id="mcWorkers" type="number" min="1" value="1"></label>
+            </div>
+            <details class="advanced"><summary>Parametry scénářů</summary>
+              <div class="fields">
+                <label>Korelovaný šum: amplituda [s] (prázdné = z reziduí fitu)<input id="mc_red_amplitude_s" type="number" min="0" step="any"></label>
+                <label>Korelovaný šum: časová škála [d]<input id="mc_red_timescale_d" type="number" min="0" step="any" value="30"></label>
+                <label>Společná složka módů (0–1)<input id="mc_red_common_fraction" type="number" min="0" max="1" step="any" value="0.5"></label>
+                <label>Zázněje: poměr amplitud od<input id="mc_beat_ratio_min" type="number" min="0" step="any" value="0.05"></label>
+                <label>Zázněje: poměr amplitud do<input id="mc_beat_ratio_max" type="number" min="0" step="any" value="0.3"></label>
+                <label>Vlastní změny: náhodná procházka fáze [cykly/√d]<input id="mc_walk_cycles_per_sqrt_day" type="number" min="0" step="any" value="0.0002"></label>
+                <label>Vlastní změny: hloubka modulace amplitudy do<input id="mc_am_depth_max" type="number" min="0" step="any" value="0.3"></label>
+                <label>Citlivost: šum<select id="mc_inj_noise"><option value="bily">bílý</option><option value="korelovany">korelovaný</option></select></label>
+                <label>Citlivost: počet period v mřížce<input id="mc_inj_periods" type="number" min="1" step="1" value="5"></label>
+                <label>Citlivost: x jako násobky mediánu σ<input id="mc_inj_x_factors" value="0.5, 1, 2, 4, 8"></label>
+                <label>Citlivost: excentricity<input id="mc_inj_e" value="0, 0.3, 0.6"></label>
+              </div>
+            </details>
+            <div class="row actions"><button id="mcPilot" class="outline tiny">Pilot: odhad času (3 realizace)</button><button id="mcRun" class="primary tiny">Spustit simulace</button></div>
+          </details>
+          <div id="classBody"></div>
+          <div id="classFigure" hidden><img id="classPlot" class="science-plot" alt="Orbitální fit použitý pro klasifikaci"></div>
+        </section>
+        </div>
+        <div data-rpanel="gallery">
         <section class="card">
           <label>Které výsledky zobrazit<select id="resultRun"><option value="">Načítám seznam…</option></select></label>
           <p id="resultRunHint" class="muted fine"></p>
@@ -241,10 +317,21 @@
             <label>Najít TIC<input id="orbitQuery" type="search" placeholder="číslo TIC"></label>
             <label>Kadence<select id="orbitCadence"><option value="">Všechny</option></select></label>
             <label>Rozsah<select id="orbitScope"><option value="current">Poslední souhrn</option><option value="all">Všechny uložené verze</option><option value="problems">Jen problémy</option></select></label>
+            <label>Moje hodnocení<select id="orbitRating"><option value="">Všechny fity</option><option value="none">Neohodnocené</option><option value="dobry">Dobré</option><option value="kontrola">Ke kontrole</option><option value="spatny">Špatné</option></select></label>
           </div>
           <div class="gallery-nav"><button id="orbitPrev" aria-label="Předchozí orbita">←</button><select id="orbitSelect" aria-label="Vybrat orbitu"></select><button id="orbitNext" aria-label="Další orbita">→</button><span id="orbitPos" class="muted"></span></div>
           <div id="orbitDetail" hidden>
             <div class="line orbit-title"><h2 id="orbitName"></h2><span id="orbitStatus" class="pill"></span></div>
+            <div id="ratingBar" class="rating-bar" hidden>
+              <span class="muted fine">Moje hodnocení:</span>
+              <button data-rate="dobry" class="rate good" title="Klávesa 1">Dobrý <kbd>1</kbd></button>
+              <button data-rate="kontrola" class="rate check" title="Klávesa 2">Ke kontrole <kbd>2</kbd></button>
+              <button data-rate="spatny" class="rate bad" title="Klávesa 3">Špatný <kbd>3</kbd></button>
+              <button data-rate="" class="text-btn" title="Klávesa 0">Zrušit <kbd>0</kbd></button>
+              <label class="check fine"><input id="rateAdvance" type="checkbox" checked> pak další</label>
+              <input id="rateNote" type="text" placeholder="poznámka (nepovinné, uloží se Enterem)">
+              <span id="rateCounts" class="muted fine"></span>
+            </div>
             <div id="orbitFacts" class="facts"></div><p id="orbitError" class="notice warn" hidden></p>
             <div id="orbitLinks" class="row actions"></div>
             <div id="orbitFigure" hidden><img id="orbitPlot" class="science-plot" alt="Časová zpoždění, Keplerova orbita, rezidua a periodogram"></div>
@@ -252,6 +339,7 @@
             <div id="orbitStats" hidden></div>
           </div>
         </section>
+        </div>
         <section class="card">
           <h2>Hvězdné parametry z katalogů</h2>
           <p class="muted">Dotáže se MAST TIC a volitelně Gaia DR3. Můžeš dodat vlastní hmotnosti pulsujících složek pro odhad minimální hmotnosti průvodce.</p>
@@ -320,6 +408,14 @@
       <div class="field-pick"><input id="pickerPath" aria-label="Cesta k procházení"><button id="pickerGo" class="outline">Přejít</button></div>
       <div class="row actions"><button id="pickerUp" class="outline tiny">O úroveň výš</button><button id="pickerHome" class="outline tiny">Domů</button><button id="pickerAccept" class="primary tiny">Použít tuto složku</button></div>
       <p id="pickerError" class="error" hidden></p><div id="pickerDrives" class="row wrap"></div><div id="pickerList" class="picker-list"></div>
+    </div>
+  </dialog>
+  <dialog id="rulesDialog">
+    <div class="dialog-body wide"><div class="line"><h2>Pracovní prahy klasifikace</h2><button class="icon" data-close="rulesDialog" aria-label="Zavřít">×</button></div>
+      <p class="muted fine">Tvoje konfigurovatelné pracovní návrhy pro předvýběr – nejsou to publikovaná kritéria ani výsledek kalibrace. Po uložení se přepočítá návrh aplikace; ruční verdikty zůstanou. Verze pravidel se ukládá k exportům i k ručním verdiktům.</p>
+      <div id="rulesForm" class="rules-form"></div>
+      <p id="rulesError" class="error" hidden></p>
+      <div class="row actions"><button id="rulesSave" class="primary">Uložit prahy</button><button id="rulesReset" class="outline">Výchozí hodnoty</button></div>
     </div>
   </dialog>
   <dialog id="tableDialog">

@@ -298,7 +298,7 @@ def main():
         assert "už má třetí sloupec: 1" in out, out[-3000:]   # a new analysis draws the 3rd column itself
         assert (two / "orbita" / "souhrn_orbit.csv").is_file(), out[-3000:]
         second = state(P, T2)
-        assert second["next"] == "done" and not second["issues"], (second, out[-3000:])
+        assert second["next"] == "rate" and not second["issues"], (second, out[-3000:])
         assert snapshot(star) == mine, "dopočítat on one star changed another star"
         groups = {(r["tic"].upper(), r["cadence"]) for r in csv.DictReader((P / "prehled/promennost/charakteristiky_skupin.csv").open(encoding="utf-8"))}
         assert {(TIC.upper(), "1765s"), (T2.upper(), "1765s")} <= groups, groups
@@ -313,7 +313,7 @@ def main():
         assert first["next"] == "fit", first
         out = run(complete(P, tics), env, 1800)
         first = state(P, TIC)
-        assert first["next"] == "done" and not first["issues"], (first, out[-3000:])
+        assert first["next"] == "rate" and not first["issues"], (first, out[-3000:])
         assert snapshot(two) == done, "refitting one star changed another star"
         # remove and restore
         moved, dest = knihovna.remove_stars(P, [T2])
@@ -337,9 +337,20 @@ def main():
         assert linked["next"] == "fit" and "orbita je ze starší analýzy" in linked["issues"], linked
         out = run(complete(R, tics), env, 1800)
         linked = state(R, TIC)
-        assert linked["next"] == "done" and not linked["issues"], (linked, out[-3000:])
+        assert linked["next"] == "rate" and not linked["issues"], (linked, out[-3000:])
         assert snapshot(old) == before, "dopočítat wrote into the old project"
-        print("[5] robustness: next step and outdated steps per star (new and linked project); dopočítat runs only the missing steps of the chosen star, other stars untouched; remove/restore")
+        # manual rating of the fit (Results page) → the star is done, the summary carries the rating
+        fitted = [r for r in knihovna.read_csv(R / "prehled/orbity/souhrn_orbit.csv") if r.get("status") != "not_fitted"]
+        key = knihovna.fit_key(fitted[-1]["tic"], fitted[-1]["cadence"], fitted[-1]["result_folder"])
+        knihovna.save_rating(knihovna.ratings_file(R), key, "dobry", "pěkná orbita")
+        knihovna.apply_ratings(R)
+        assert state(R, TIC)["next"] == "done" and state(R, TIC)["fit_rating"] == "dobrý"
+        good = knihovna.read_csv(R / "prehled/orbity/souhrn_orbit_dobre.csv")
+        assert [r["result_folder"] for r in good] == [fitted[-1]["result_folder"]] and good[0]["hodnoceni"] == "dobrý", good
+        knihovna.rebuild_overview(R)        # a later job keeps the rating in the summary
+        assert "dobrý" in {r["hodnoceni"] for r in knihovna.read_csv(R / "prehled/orbity/souhrn_orbit.csv")}
+        assert snapshot(old) == before
+        print("[5] robustness: next step and outdated steps per star (new and linked project); dopočítat runs only the missing steps of the chosen star, other stars untouched; remove/restore; manual rating of fits")
     print("Knihovna hvězd: nový projekt, archivace, import starého projektu a odolnost ověřeny.")
 
 

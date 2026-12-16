@@ -157,7 +157,8 @@ def run_engine(script, args):
 # ------------------------------------------------------------------ stav hvězd
 
 NEXT_TEXT = {"download": "stáhnout data", "analysis": "analyzovat", "review": "posoudit v ruční revizi",
-             "fit": "orbitální fit", "done": "hotovo", "removed": "vyřazena v revizi"}
+             "fit": "orbitální fit", "rate": "ohodnotit fit", "check": "fit ke kontrole",
+             "rejected": "fit zamítnut", "done": "hotovo", "removed": "vyřazena v revizi"}
 
 
 def _mtime(path):
@@ -203,6 +204,10 @@ def star_status(project, variability=None, reviews=None):
     auto_path = overview_dir(project) / "revize_automaticka" / "kandidati_automaticky.csv"
     auto_time = _mtime(auto_path)
     auto = {(_tic_upper(r.get("tic", "")), r.get("cadence", "")) for r in read_csv(auto_path)} if auto_time else set()
+    ratings = load_ratings(ratings_file(project))
+    rated = defaultdict(set)
+    for r in ratings.values():
+        rated[r["tic"].upper()].add(RATINGS[r["hodnoceni"]])
     rows = []
     # Úsporně k disku (externí disk): obsah složek jedním výpisem, každý odkaz.json se čte jednou.
     for star in sorted((d for d in _dirs(root) if TIC_RE.fullmatch(d.name)), key=lambda d: int(d.name[4:])):
@@ -298,6 +303,12 @@ def star_status(project, variability=None, reviews=None):
             step = "removed"
         elif candidate and (not orbits or orbit_stale):
             step = "fit"
+        elif orbits:
+            # ruční hodnocení aktuálních fitů na kartě Výsledky
+            marks = {ratings.get(fit_key(r.get("tic") or star.name, r.get("cadence"), r.get("result_folder")), {}).get("hodnoceni", "")
+                     for r in orbits}
+            step = ("rejected" if marks == {"spatny"} else "done" if "dobry" in marks
+                    else "check" if "kontrola" in marks else "rate")
         else:
             step = "done"
         if need_variability and step not in ("download", "analysis"):
@@ -315,6 +326,7 @@ def star_status(project, variability=None, reviews=None):
             archived=len(_dirs(star / "archiv")) if "archiv" in top else 0,
             linked=bool(pointers), offline=any(info["target"] is None for info in pointers),
             next=step, next_text=NEXT_TEXT[step], issues="; ".join(issues),
+            fit_rating=", ".join(sorted(rated.get(star.name.upper(), ()))),
             need_analysis=" ".join(need_analysis), need_variability=" ".join(need_variability),
             need_review=" ".join(need_review)))
     return rows
@@ -390,10 +402,79 @@ def rebuild_overview(project):
         fields.extend(k for r in part for k in r if k not in fields)
         errors.extend(read_csv(star / "chyby.csv"))
     write_csv(overview_dir(project) / "orbity" / "souhrn_orbit.csv", rows, fields or ORBIT_FIELDS_FALLBACK)
+    apply_ratings(project)
     if errors:
         write_csv(overview_dir(project) / "orbity" / "chyby.csv", errors)
     else:
         (overview_dir(project) / "orbity" / "chyby.csv").unlink(missing_ok=True)
+    return len(rows)
+
+
+# ------------------------------------------------------------------ ruční hodnocení fitů (karta Výsledky)
+
+RATINGS = {"dobry": "dobrý", "kontrola": "ke kontrole", "spatny": "špatný"}
+RATING_FIELDS = ["tic", "cadence", "fit", "hodnoceni", "poznamka", "zmeneno"]
+
+
+def norm_tic(value):
+    m = re.fullmatch(r"(?:TIC[_ ]*)?(\d+)", str(value or "").strip(), re.I)
+    return f"TIC_{int(m[1])}" if m else str(value or "")
+
+
+def fit_key(tic, cadence, folder):
+    """Fit se pozná podle hvězdy, kadence a složky fit_<otisk> – stejný klíč v galerii i v souhrnech."""
+    return f"{norm_tic(tic)}/{cadence}/{Path(str(folder or '')).name}"
+
+
+def ratings_file(project):
+    return overview_dir(project) / "orbity" / "hodnoceni_fitu.csv"
+
+
+def load_ratings(path):
+    out = {}
+    for r in read_csv(path):
+        if r.get("hodnoceni") in RATINGS:
+            out[fit_key(r.get("tic"), r.get("cadence"), r.get("fit"))] = r
+    return out
+
+
+def save_rating(path, key, value, note=None):
+    """value: dobry / kontrola / spatny, prázdné = zrušit hodnocení."""
+    if value and value not in RATINGS:
+        raise ValueError("Neznámé hodnocení fitu.")
+    tic, cadence, fit = (key.split("/", 2) + ["", ""])[:3]
+    if not tic or not cadence or not fit.startswith("fit_"):
+        raise ValueError("Neplatný fit.")
+    rows = load_ratings(path)
+    old = rows.pop(key, None) or {}
+    if value:
+        rows[key] = dict(tic=tic, cadence=cadence, fit=fit, hodnoceni=value,
+                         poznamka=old.get("poznamka", "") if note is None else str(note)[:500],
+                         zmeneno=datetime.now().astimezone().isoformat(timespec="seconds"))
+    ordered = sorted(rows.values(), key=lambda r: (int(r["tic"][4:]) if r["tic"][4:].isdigit() else 0, r["cadence"], r["fit"]))
+    write_csv(path, ordered, RATING_FIELDS)
+    return rows
+
+
+def apply_ratings(project, ratings=None):
+    """Sloupec „hodnoceni“ v prehled/orbity/souhrn_orbit.csv a výběry podle hodnocení
+    (souhrn_orbit_dobre.csv, souhrn_orbit_ke_kontrole.csv, souhrn_orbit_spatne.csv) – bez procházení hvězd."""
+    ratings = load_ratings(ratings_file(project)) if ratings is None else ratings
+    folder = overview_dir(project) / "orbity"
+    rows = read_csv(folder / "souhrn_orbit.csv")
+    if not rows:
+        return 0
+    fields = [k for k in rows[0] if k != "hodnoceni"] + ["hodnoceni"]
+    for r in rows:
+        hit = ratings.get(fit_key(r.get("tic"), r.get("cadence"), r.get("result_folder")))
+        r["hodnoceni"] = RATINGS[hit["hodnoceni"]] if hit else ""
+    write_csv(folder / "souhrn_orbit.csv", rows, fields)
+    for value, name in (("dobry", "dobre"), ("kontrola", "ke_kontrole"), ("spatny", "spatne")):
+        chosen = [r for r in rows if r["hodnoceni"] == RATINGS[value]]
+        if chosen:
+            write_csv(folder / f"souhrn_orbit_{name}.csv", chosen, fields)
+        else:
+            (folder / f"souhrn_orbit_{name}.csv").unlink(missing_ok=True)
     return len(rows)
 
 
@@ -956,6 +1037,18 @@ def replot_orbit(fit_dir, output, star=None):
 
     Podklady fitu (pm.csv …) se načtou znovu a ověří: jejich otisk i χ² s uloženými parametry musí sedět
     s fit_result.json, jinak se graf nekreslí. Funguje pro úsporný i původní fitter (JIH)."""
+    compact, payload, args, data, result = load_fit_data(fit_dir, star)
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output.with_name(output.stem + ".tmp.png")
+    compact.plot_fit(data, result, tmp, f"{payload['target']} / {payload['cadence']}")
+    os.replace(tmp, output)
+    return output
+
+
+def load_fit_data(fit_dir, star=None):
+    """Podklady uloženého fitu načtené znovu a ověřené (otisky vstupů, χ² s uloženými parametry).
+    Vrací (úsporný fitter, fit_result, nastavení, data, výsledek). Nic se nefituje."""
     import importlib
     import numpy as np
     fit_dir = Path(fit_dir)
@@ -986,8 +1079,9 @@ def replot_orbit(fit_dir, output, star=None):
     else:
         data = mod.load_pipeline(locate(payload.get("source_folder"), payload["cadence"]), args, snapshot,
                                  payload.get("modes"))
-    if sorted(snapshot.hashes.values()) != sorted((payload.get("source_hashes") or {}).values()):
-        raise ValueError("podklady fitu se od fitování změnily")
+    # Otisky vstupů: když se liší (např. znovu zapsaný export po navázání analýzy), rozhodne až kontrola χ²
+    # s uloženými parametry níže – ta ověří, že měření jsou číselně stejná.
+    hashes_match = sorted(snapshot.hashes.values()) == sorted((payload.get("source_hashes") or {}).values())
     names = payload["covariance_parameter_order"]
     drift = any(n.startswith("drift_") for n in names)
     pmin, pmax = mod.period_bounds(data, args)
@@ -998,14 +1092,11 @@ def replot_orbit(fit_dir, output, star=None):
                            drift=drift, ls_period=ls_period, alternatives=[], notes=[], diagnostics={},
                            frequency=frequency, power=power)
     chi2 = float(np.sum((data.W @ (result.predict(data) - data.tau)) ** 2))
-    if not np.isclose(chi2, result.chi2, rtol=1e-6, atol=1e-9):
-        raise ValueError(f"uložené parametry neodpovídají podkladům (χ² {chi2:.6g} ≠ {result.chi2:.6g})")
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    tmp = output.with_name(output.stem + ".tmp.png")
-    compact.plot_fit(data, result, tmp, f"{payload['target']} / {payload['cadence']}")
-    os.replace(tmp, output)
-    return output
+    if not np.isclose(chi2, result.chi2, rtol=1e-6, atol=1e-9) or len(data.rows) != payload.get("n_measurements", len(data.rows)):
+        raise ValueError("podklady fitu se od fitování změnily" if not hashes_match else
+                         f"uložené parametry neodpovídají podkladům (χ² {chi2:.6g} ≠ {result.chi2:.6g})")
+    payload["_inputs_identical"] = hashes_match
+    return compact, payload, args, data, result
 
 
 def cmd_orbit_plots(a):
