@@ -88,6 +88,21 @@ def sql(target, *args, **kwargs):
         db.close()
 
 
+def has_orbit(star):
+    """Má hvězda hotovou orbitu? (souhrn s aspoň jedním fitem; řádky „not_fitted“ se nepočítají)"""
+    return any(r.get("status") != "not_fitted" for r in read_csv(Path(star) / "orbita" / "souhrn_orbit.csv"))
+
+
+def removed_stars(project):
+    """Hvězdy vyřazené v ruční revizi: žádná kadence není kandidát a aspoň jedna je „bez změny“ (B)."""
+    out = set()
+    for tic, cads in load_reviews(project).items():
+        states = set(cads.values())
+        if REVIEW_LABELS["none"] in states and REVIEW_LABELS["candidate"] not in states:
+            out.add(tic)
+    return out
+
+
 def has_pointers(folder):
     """Je ve složce (orbit hvězdy) odkaz na starší projekt?"""
     folder = Path(folder)
@@ -396,6 +411,17 @@ def cmd_fit(a, fit_args):
     if not jobs:
         print("[KNIHOVNA] Žádná hvězda k orbitálnímu fitu.", flush=True)
         return 2
+    if getattr(a, "only_new", False):
+        done = sorted((tic for tic in jobs if has_orbit(stars_dir(project) / tic)), key=lambda t: int(t[4:]))
+        for tic in done:
+            jobs.pop(tic)
+        if done:
+            print(f"[KNIHOVNA] Přeskočeno {len(done)} kandidátů, kteří už orbitu mají (jejich výsledky zůstávají): "
+                  + ", ".join(done[:30]) + (" …" if len(done) > 30 else ""), flush=True)
+            print("[KNIHOVNA] Přefitovat je můžeš volbou „Přefitovat i kandidáty, kteří už orbitu mají“.", flush=True)
+        if not jobs:
+            print("[KNIHOVNA] Všichni kandidáti už orbitu mají – není co fitovat.", flush=True)
+            return 0
     temp = project / ".taufit" / "fit"
     temp.mkdir(parents=True, exist_ok=True)
     codes = {}
@@ -922,6 +948,8 @@ def main(argv=None):
     fi.add_argument("--candidates")
     fi.add_argument("--tic", nargs="*")
     fi.add_argument("--modes", nargs="*")
+    fi.add_argument("--jen-nove", dest="only_new", action="store_true",
+                    help="Fitovat jen kandidáty, kteří ještě nemají orbitu (hotové výsledky zůstanou)")
     pr = sub.add_parser("prehled")
     pr.add_argument("--project", required=True)
     gp = sub.add_parser("grafy-pm", help="Doplnit do grafů PM třetí sloupec (okolí frekvence)")

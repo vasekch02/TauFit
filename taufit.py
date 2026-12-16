@@ -837,6 +837,8 @@ def build_library(p, kind, o, url, target_file):
             if selected:
                 path = filter_candidates(path, set(selected), target_file.parent)
             args += ["--candidates", str(path)]
+            if not flag(o, "refit_all"):   # hotové (např. importované společné) orbity se nepředělávají
+                args.append("--jen-nove")
         fit = library_fit_args(o) + (["--list"] if kind == "fit_list" else [])
         return Command("knihovna.py", args + ["--", *fit], over / "orbity")
     if kind == "import":
@@ -877,7 +879,7 @@ def build_library(p, kind, o, url, target_file):
                                 "--port", "0", "--automaticky-seznam", str(candidates)]))
         fit = library_fit_args(dict(o, joint=o.get("joint", True) is not False))
         steps.append(dict(title="Orbitální fit", script="knihovna.py",
-                          args=["fit", "--project", str(lib_root(p)), "--candidates", str(candidates), "--", *fit],
+                          args=["fit", "--project", str(lib_root(p)), "--candidates", str(candidates), "--jen-nove", "--", *fit],
                           needs_candidates=True, attention_ok=True))
         plan = dict(steps=steps, candidates=str(candidates),
                     results={"Přehled hvězd": str(over / "hvezdy.csv"),
@@ -1429,7 +1431,13 @@ def library_all_orbits(p):
 def library_gallery(p):
     """Knihovna: orbity všech hvězd v jedné galerii (každá hvězda ze své složky, i ze staršího projektu)."""
     items, issues, by_source = [], [], {}
+    removed = knihovna.removed_stars(lib_root(p))
+    hidden = []
     for orbit in sorted(lib_stars(p).glob("TIC_*/orbita"), key=lambda d: int(d.parent.name[4:])):
+        if orbit.parent.name.upper() in removed:
+            if knihovna.has_orbit(orbit.parent):
+                hidden.append(orbit.parent.name)
+            continue
         source = orbit_source(orbit)
         if not source.is_dir():
             issues.append(f"{orbit.parent.name}: složka orbit není dostupná (nepřipojený disk?)")
@@ -1449,6 +1457,9 @@ def library_gallery(p):
         items += part["items"]
         issues += part.get("issues", [])
     items.sort(key=lambda row: (int(str(row.get("tic", "0")).lstrip("TIC_ ") or 0) if str(row.get("tic", "")).lstrip("TIC_ ").isdigit() else 0))
+    if hidden:
+        issues.insert(0, f"Skryto {len(hidden)} hvězd vyřazených v ruční revizi (B – bez změny): " + ", ".join(hidden[:20])
+                      + (" …" if len(hidden) > 20 else "") + ". Jejich orbity jsou dál na disku; zpět je vrátíš označením K.")
     return dict(items=items, issues=issues, summary=bool(items), global_links=[],
                 generated=datetime.now().astimezone().strftime("%d. %m. %Y %H:%M %Z"))
 

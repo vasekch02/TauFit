@@ -212,7 +212,7 @@ async function refreshState(reset=false) {
     hydrateSelection();
     useFormat(p);
     for(const key of ['reviewSource','fitPmSource','analysisOutputSource']) $(key).value=(key==='analysisOutputSource'?d.scoped_analysis_exists:d.scoped_pm_exists)?'scoped':'project';
-    $('fitCombine').value=p.orbits.includes('spolecne')?'joint':'separate';
+    $('fitCombine').value=(d.library||p.orbits.includes('spolecne'))?'joint':'separate';   // knihovna: jako vypracované společné fity
     $('fitSource').value='selection';
     $('fitTic').value=(p.targets||[]).length===1?p.targets[0]:'';
     const results=d.fit_ready_dirs||[];
@@ -287,7 +287,8 @@ function actionOptions(kind) {
   if(kind==='fit' || kind==='fit_list') return {source:fieldValue('fitSource'), active:fieldValue('fitPmSource')==='scoped',
       out:fieldValue('fitOut'), tic:fieldValue('fitTic'), fit_modes:fieldValue('fitModes'), cadences:cadences('fit'),
       joint:fieldValue('fitCombine')==='joint', period_min:fieldValue('periodMin'), period_max:fieldValue('periodMax'),
-      period_guess:fieldValue('periodGuess'), primary_mass:fieldValue('primaryMass'), no_drift:checked('noDrift'), diagonal:checked('diagonal')};
+      period_guess:fieldValue('periodGuess'), primary_mass:fieldValue('primaryMass'), no_drift:checked('noDrift'), diagonal:checked('diagonal'),
+      refit_all:checked('refitAll')};
   if(kind==='catalog') return {directory:fieldValue('resultDir'),masses:fieldValue('catalogMasses'),catalog_limit:fieldValue('catalogLimit'),gaia:checked('catalogGaia'),tic_mass:checked('ticMass')};
   if(kind==='gallery_export') return {directory:fieldValue('resultDir')};
   return {};
@@ -382,6 +383,7 @@ async function poll() {
           fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.',
           pm_plots:'Grafy PM jsou doplněné o okolí frekvencí. Najdeš je v detailu hvězdy (PM graf) i v ruční revizi.',
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.'};
+        if(j.kind==='fit') messages.fit='Orbitální fit nových kandidátů je hotový. Nové orbity najdeš v detailu hvězdy i na kartě Výsledky (Všechny hvězdy).';
         say(j.status==='stopped'?j.title+': přerušeno.':(messages[j.kind]||j.title+': '+states[j.status]+'.')+
             (j.status==='attention'?' Některé kroky skončily s upozorněním, projdi průběh.':''),j.status==='attention');
         if(['auto','import'].includes(j.kind) && j.status!=='stopped') tabs('stars');
@@ -836,8 +838,12 @@ async function loadStars(force=false) {
   renderStars();
 }
 function renderStars() {
-  const q=fieldValue('starFilter').replace(/^TIC[_ ]*/i,'');
-  const rows=starRows.filter(r=>!q||r.tic.includes(q));
+  const q=fieldValue('starFilter').replace(/^TIC[_ ]*/i,''), kind=fieldValue('starKind');
+  const has=(r,label)=>(r.review||'').includes(label);
+  const keep={'':()=>true, candidate:r=>has(r,'kandidát'), candidate_new:r=>has(r,'kandidát')&&!r.orbits,
+    orbit:r=>!!r.orbits, undecided:r=>!r.review||!/kandidát|bez změny|ke kontrole/.test(r.review),
+    check:r=>has(r,'ke kontrole'), removed:r=>has(r,'bez změny')&&!has(r,'kandidát')}[kind]||(()=>true);
+  const rows=starRows.filter(r=>(!q||r.tic.includes(q))&&keep(r));
   const box=$('starTable');
   $('starCount').textContent=starRows.length?'('+human(starRows.length)+')':'';
   if(!starRows.length) {
@@ -975,6 +981,7 @@ function showStarGroup() {
 for(const b of document.querySelectorAll('[data-staraction]')) b.addEventListener('click',guard(()=>starAction(b.dataset.staraction)));
 $('starsReload').onclick=guard(()=>loadStars(true));
 $('starFilter').oninput=renderStars;
+$('starKind').onchange=renderStars;
 $('starInput').oninput=updateStarTarget;
 $('starCadence').onchange=showStarGroup;
 $('starClose').onclick=()=>{$('starDetail').hidden=true;starShown='';renderStars();};

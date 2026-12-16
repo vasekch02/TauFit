@@ -233,7 +233,26 @@ def main():
         assert "překresleno: 1" in out, out[-2000:]
         assert knihovna.replot_override(rs / "orbita", fit_id) is not None
         assert "už překresleno: 1" in run(["knihovna.py", "grafy-orbit", "--project", str(R)], env, 600)
+        # adding candidates later: fitting "only new" keeps the worked-out (imported) orbit untouched
+        out = run(["knihovna.py", "fit", "--project", str(R), "--candidates", str(R / "prehled/revize/kandidati_pro_fit.csv"),
+                   "--jen-nove", "--", "--quiet"], env, 600)
+        assert "už orbitu mají" in out and pointer_info(rs / "orbita") is not None, out[-1500:]
+        # a star rejected in the review (B) disappears from the gallery of all stars, and comes back with K
+        def set_status(status):
+            db = sqlite3.connect(R / "prehled/revize/revize.sqlite3")
+            try:
+                with db:
+                    db.execute("UPDATE reviews SET status=? WHERE id=?", (status, key))
+            finally:
+                db.close()
+        set_status("none")
+        profile = dict(layout="knihovna", data=str(R))   # the project moved together with the "disk"
+        hidden = taufit.library_gallery(profile)
+        assert not hidden["items"] and "vyřazených v ruční revizi" in hidden["issues"][0], hidden
+        set_status("candidate")
+        assert taufit.library_gallery(profile)["items"]
         # download: data of the old project are kept, nothing is written into them
+
         out = run(["preparation_cli.py", "--list", str(tics), "--out", str(R / "hvezdy"), "--format", "compact",
                    "--cadence", "2min", "--mission", "kepler", "--kepler-cadence", "lc", "--star-subdir", "data",
                    "--summary-dir", str(R / "prehled" / "stahovani")], env, 300)
