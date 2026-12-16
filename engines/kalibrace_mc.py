@@ -217,6 +217,10 @@ def build(F, data, tau, sigma=None, keep=None, blocks=None, min_segments=12):
 def realization(state, index):
     """Jedna realizace: vlastní semínko z (semínko běhu, index) – výsledek nezávisí na pořadí ani pracovnících."""
     F, data, args, scenario, p, seed, base, injection = state
+    if isinstance(F, str):          # pracovní proces: modul fitteru se nepředává (ve Windows nejde serializovat)
+        import importlib
+        F = importlib.import_module(F)
+    quadrature(F, args)
     rng = np.random.default_rng(np.random.SeedSequence([seed, index]))
     t0 = time.perf_counter()
     row = dict(index=index, status="ok", error="")
@@ -250,6 +254,20 @@ def realization(state, index):
 
 
 _STATE = None
+
+
+def quadrature(F, args):
+    """Stejný počet bodů kvadratury PM okna jako původní fit (i v nově spuštěném pracovním procesu)."""
+    n = int(getattr(args, "quadrature_points", 32) or 32)
+    if len(F.QUAD_NODES) != n:
+        from numpy.polynomial.legendre import leggauss
+        F.QUAD_NODES, F.QUAD_WEIGHTS = leggauss(n)
+
+
+def portable_state(state):
+    """Stav pro pracovní procesy: místo modulu jen jeho název (Windows spouští procesy znovu a vše serializuje)."""
+    F = state[0]
+    return (F if isinstance(F, str) else F.__name__,) + tuple(state[1:])
 
 
 def _init(state):
@@ -395,7 +413,7 @@ def run_star(project, tic, scenario, n, seed, workers, params, pilot=0, star_row
         writer = csv.DictWriter(stream, fieldnames=FIELDS, extrasaction="ignore")
         if new_file:
             writer.writeheader()
-        pool = ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(state,)) if workers > 1 else None
+        pool = ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(portable_state(state),)) if workers > 1 else None
         try:
             iterator = pool.map(_work, todo, chunksize=1) if pool else (realization(state, i) for i in todo)
             for k, r in enumerate(iterator, 1):

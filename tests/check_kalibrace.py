@@ -48,7 +48,10 @@ def main():
     assert failed["status"] == "failed" and "nekonvergoval" in failed["error"]
     assert a["status"] == "ok" and a["delta_chi2"] == b["delta_chi2"] and a["delta_chi2"] != c["delta_chi2"], (a, c)
     assert a["delta_chi2"] >= -1e-6, "nejlepší orbita nemůže být horší než H0 (vnořené modely)"
-    with ProcessPoolExecutor(max_workers=2, initializer=M._init, initargs=(state,)) as pool:
+    # jako v aplikaci: pracovní procesy dostanou jen název modulu (ve Windows se procesy spouštějí znovu – „spawn“)
+    import multiprocessing
+    with ProcessPoolExecutor(max_workers=2, initializer=M._init, initargs=(M.portable_state(state),),
+                             mp_context=multiprocessing.get_context("spawn")) as pool:
         parallel = list(pool.map(M._work, [0, 2]))
     assert [r["delta_chi2"] for r in parallel] == [a["delta_chi2"], c["delta_chi2"]]
     other = M.realization((F, data, ARGS, "bily", p, 12, base, None), 0)

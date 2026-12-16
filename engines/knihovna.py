@@ -1058,6 +1058,11 @@ def load_fit_data(fit_dir, star=None):
     compact = importlib.import_module("fittovani_orbit_kompaktni")
     mod = importlib.import_module("fittovani_orbit_puvodni") if (fit_dir / "periodogram.csv").is_file() else compact
     args = argparse.Namespace(**payload["arguments"])
+    n = int(getattr(args, "quadrature_points", 32) or 32)      # stejná kvadratura PM okna jako při fitu
+    if len(mod.QUAD_NODES) != n:
+        from numpy.polynomial.legendre import leggauss
+        mod.QUAD_NODES, mod.QUAD_WEIGHTS = leggauss(n)
+        compact.QUAD_NODES, compact.QUAD_WEIGHTS = mod.QUAD_NODES, mod.QUAD_WEIGHTS
 
     def locate(folder, cadence):
         candidates = [Path(folder)] if folder else []
