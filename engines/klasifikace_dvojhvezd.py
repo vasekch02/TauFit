@@ -61,7 +61,10 @@ DEFAULT_RULES = {
               "weak_significance": 10.0, "close_peak_rayleigh_factor": 1.0, "min_segments": 12},
     "loo": {"prediction_delta_chi2_min": 9.0, "parameter_sigma_max": 3.0},
     "manual_negative_review_as_D": True,
+    # Volitelné: chyby zpoždění přeškálované podle χ²_red (výchozí vypnuto = surové chyby z fitu, jako dřív).
+    "rescale_errors": False,
 }
+ERROR_MODES = {False: "surové chyby", True: "přeškálované chyby (√χ²_red)"}
 
 # Upozornění z poznámek fitteru (starší fity nemají všechna čísla, jen tyto věty).
 NOTE_FLAGS = {
@@ -146,6 +149,8 @@ def validate_rules(rules):
                     raise ValueError(f"Neplatný práh {section}.{key}: {value!r}")
     if not isinstance(rules.get("manual_negative_review_as_D"), bool):
         raise ValueError("manual_negative_review_as_D musí být true/false.")
+    if not isinstance(rules.get("rescale_errors"), bool):
+        raise ValueError("rescale_errors musí být true/false.")
     if rules["A"]["delta_bic_min"] < rules["B"]["delta_bic_min"] or rules["A"]["x_snr_min"] < rules["B"]["x_snr_min"]:
         raise ValueError("Prahy třídy A nesmí být mírnější než prahy třídy B.")
     return rules
@@ -299,9 +304,24 @@ def model_comparison(payload):
     k0 = k1 - ORBIT_PARAMETERS
     dchi = chi0 - chi1
     dbic = dchi - (k1 - k0) * math.log(n)
+    # Pro gaussovské chyby se známou kovariancí je −2 ln L = χ² + konstanta (stejná pro oba modely):
+    # BIC = χ² + k ln N, AIC = χ² + 2k, AICc = AIC + 2k(k+1)/(N − k − 1). Absolutní hodnoty jen do společné konstanty.
+    corr = lambda k: 2 * k * (k + 1) / (n - k - 1) if n - k - 1 > 0 else None
+    aic0, aic1 = chi0 + 2 * k0, chi1 + 2 * k1
+    aicc0 = aic0 + corr(k0) if corr(k0) is not None else None
+    aicc1 = aic1 + corr(k1) if corr(k1) is not None else None
     out.update(available=True, k0=k0, dof_1=n - k1, dof_0=n - k0,
                reduced_chi2_1=chi1 / (n - k1) if n > k1 else None, reduced_chi2_0=chi0 / (n - k0) if n > k0 else None,
-               delta_chi2=dchi, delta_bic=dbic, penalty=(k1 - k0) * math.log(n))
+               delta_chi2=dchi, delta_bic=dbic, penalty=(k1 - k0) * math.log(n),
+               bic_0=chi0 + k0 * math.log(n), bic_1=chi1 + k1 * math.log(n), aic_0=aic0, aic_1=aic1,
+               delta_aic=aic0 - aic1, aic_penalty=2 * (k1 - k0),
+               aicc_0=aicc0, aicc_1=aicc1, delta_aicc=aicc0 - aicc1 if None not in (aicc0, aicc1) else None)
+    # Volitelné přeškálování chyb: σ → σ·√max(1, χ²_red,1) pro obě hypotézy (stejná data) ⇒ Δχ² / max(1, χ²_red,1).
+    # Chyby se nikdy nezmenšují. Ekvivalentně: práh ΔBIC škálovaný hvězdu po hvězdě, Δχ² > χ²_red·(práh + 5 ln N).
+    red1 = out["reduced_chi2_1"]
+    scale = max(1.0, red1) if red1 is not None else 1.0
+    out.update(chi2_scale=scale, sigma_factor=math.sqrt(scale), delta_chi2_scaled=dchi / scale,
+               delta_bic_scaled=dchi / scale - (k1 - k0) * math.log(n), delta_aic_scaled=dchi / scale - 2 * (k1 - k0))
     stored = out["stored_delta_bic"]
     out["stored_matches"] = None if stored is None else abs(stored - dbic) <= 1e-6 * max(1.0, abs(dbic))
     return out
@@ -323,24 +343,29 @@ def harmonic_of(f, others, tol):
     return ""
 
 
-def mode_table(payload, info, rules):
-    """Shoda módů: škála s_j společného zpoždění (podmíněná kontrola při fixní orbitě)."""
+def mode_table(payload, info, rules, rescale=False):
+    """Shoda módů: škála s_j společného zpoždění (podmíněná kontrola při fixní orbitě).
+    rescale: chyba σₛ módu × √max(1, χ²_red módu) – přesné pro tuto kontrolu (vážená regrese jednoho módu)."""
     sup, mrules, rmax = rules["support"], rules["modes"], rules["residuals"]["reduced_chi2_max"]
     rows = []
     for check in payload.get("mode_checks") or []:
         series = check.get("mode")
         meta = info.get(series, {})
-        s, ss = num(check.get("scale_of_common_delay")), num(check.get("sigma_scale_conditional"))
+        s, ss_raw = num(check.get("scale_of_common_delay")), num(check.get("sigma_scale_conditional"))
+        red = num(check.get("reduced_chi2"))
+        factor = math.sqrt(max(1.0, red)) if red is not None else 1.0
+        ss = ss_raw * factor if rescale and ss_raw is not None else ss_raw
         valid = s is not None and ss is not None and ss > 0
         snr = s / ss if valid else None
         dev = abs(s - 1) / ss if valid else None
         support = bool(valid and dev <= sup["scale_sigma_k"] and snr >= sup["scale_snr_min"])
         significant = bool(valid and abs(snr) >= sup["scale_snr_min"])
         antiphase = bool(valid and s + sup["scale_sigma_k"] * ss < 0)
-        red = num(check.get("reduced_chi2"))
         warnings = []
         if not valid:
             warnings.append("neplatná nebo chybějící chyba škály")
+        if rescale and red is None:
+            warnings.append("χ²_red módu chybí: chyba nepřeškálována")
         if red is not None and red > rmax:
             warnings.append(f"rezidua: χ²_red = {fmt(red, 2)} > {fmt(rmax)}")
         ref = meta.get("reference") or {}
@@ -374,7 +399,8 @@ def mode_table(payload, info, rules):
         status = ("podporuje" if support else "protifáze" if antiphase
                   else "neshoda" if significant else "slabý signál" if valid else "nelze vyhodnotit")
         rows.append(dict(series=series, cadence=meta.get("cadence") or str(payload.get("cadence")), mode=meta.get("mode") or series,
-                         frequency=f, n_segments=check.get("n_segments"), scale=s, sigma_scale=ss, scale_snr=snr,
+                         frequency=f, n_segments=check.get("n_segments"), scale=s, sigma_scale=ss_raw, sigma_scale_used=ss,
+                         error_factor=factor if rescale else 1.0, mode_error_factor=factor, rescaled=rescale, scale_snr=snr,
                          deviation_sigma=dev, reduced_chi2=red, supports=support, significant=significant,
                          antiphase=antiphase, close_peak=close, close_text=close_text, combination=combination,
                          reference_available=bool(ref), status=status, fitter_status=check.get("status", ""),
@@ -399,8 +425,11 @@ def mode_table(payload, info, rules):
     return rows, groups
 
 
-def orbit_quality(payload, comparison, rules):
+def orbit_quality(payload, comparison, rules, rescale=False):
     o = rules["orbit"]
+    # Přeškálování: kovariance parametrů × χ²_red (σ × √χ²_red), Δχ² konkurenčních period ÷ χ²_red.
+    chi_scale = comparison.get("chi2_scale", 1.0) if rescale and comparison.get("available") else 1.0
+    sig_f = math.sqrt(chi_scale)
     params = payload.get("parameters") or {}
     d = payload.get("diagnostics") or {}
     args = payload.get("arguments") or {}
@@ -413,9 +442,13 @@ def orbit_quality(payload, comparison, rules):
     if P is None or x is None:
         return dict(state="unknown", checks=[condition("orbit_params", "kvalita", "Parametry orbity", "chybí", "", UNKNOWN)],
                     warnings=["fit nemá parametry orbity"])
-    xsnr = x / sx if sx and sx > 0 else None
-    checks.append(condition("x_snr", "kvalita", "x = a₁ sin i / c je určené (x/σx)", fmt(xsnr, 2), f"≥ {fmt(rules['B']['x_snr_min'])}",
-                            UNKNOWN if xsnr is None else YES if xsnr >= rules["B"]["x_snr_min"] else NO))
+    xsnr_raw = x / sx if sx and sx > 0 else None
+    xsnr_scaled = xsnr_raw / math.sqrt(comparison["chi2_scale"]) if xsnr_raw is not None and comparison.get("available") else xsnr_raw
+    xsnr = xsnr_raw / sig_f if xsnr_raw is not None else None
+    checks.append(condition("x_snr", "kvalita", "x = a₁ sin i / c je určené (x/σx" + (", přeškálované chyby)" if rescale else ")"),
+                            fmt(xsnr, 2), f"≥ {fmt(rules['B']['x_snr_min'])}",
+                            UNKNOWN if xsnr is None else YES if xsnr >= rules["B"]["x_snr_min"] else NO,
+                            f"surové x/σx = {fmt(xsnr_raw, 2)}, σ × {fmt(sig_f, 3)}" if rescale and sig_f > 1 else ""))
     cycles = num(d.get("cycles_covered"))
     checks.append(condition("cycles", "kvalita", "Časová základna / perioda (počet orbit)", fmt(cycles, 2), f"≥ {fmt(o['cycles_min'])}",
                             UNKNOWN if cycles is None else YES if cycles >= o["cycles_min"] else NO))
@@ -423,11 +456,11 @@ def orbit_quality(payload, comparison, rules):
     checks.append(condition("phase_gap", "kvalita", "Největší mezera v orbitální fázi", fmt(gap, 2), f"≤ {fmt(o['phase_gap_max'])}",
                             UNKNOWN if gap is None else YES if gap <= o["phase_gap_max"] else NO))
     alts = [a for a in payload.get("alternatives") or [] if num(a.get("delta_chi2")) is not None]
-    rival = min((num(a["delta_chi2"]) for a in alts), default=None)
+    rival = min((num(a["delta_chi2"]) / chi_scale for a in alts), default=None)
     checks.append(condition("alternatives", "kvalita", "Konkurenční perioda (nejmenší Δχ² proti nejlepší)", fmt(rival, 2) if alts else "žádná",
                             f"≥ {fmt(o['alternative_delta_chi2_min'])}",
                             YES if rival is None or rival >= o["alternative_delta_chi2_min"] else NO,
-                            "; ".join(f"P = {fmt(num(a.get('P_orb_days')), 4)} d, Δχ² = {fmt(num(a.get('delta_chi2')), 2)}" for a in alts[:5])))
+                            ("Δχ² ÷ χ²_red = " + fmt(chi_scale, 3) + ". " if rescale and chi_scale > 1 else "") + "; ".join(f"P = {fmt(num(a.get('P_orb_days')), 4)} d, Δχ² = {fmt(num(a.get('delta_chi2')), 2)}" for a in alts[:5])))
     bounds = d.get("period_bounds_days") or []
     at_bound, bound_note = None, ""
     if len(bounds) == 2 and num(bounds[0]) and num(bounds[1]):
@@ -475,7 +508,8 @@ def orbit_quality(payload, comparison, rules):
     state = "ambiguous" if NO in results else "good" if UNKNOWN not in results else "unknown"
     if state == "unknown" and results.count(UNKNOWN) <= 2 and NO not in results:
         state = "good" if all(c["vysledek"] != UNKNOWN for c in checks if c["id"] in ("x_snr", "alternatives", "period_bound")) else "unknown"
-    return dict(state=state, checks=checks, warnings=warnings, P=P, sP=sP, x=x, sx=sx, xsnr=xsnr, e=e, se=se,
+    return dict(state=state, checks=checks, warnings=warnings, P=P, sP=sP, x=x, sx=sx, xsnr=xsnr, xsnr_raw=xsnr_raw,
+                xsnr_scaled=xsnr_scaled, rescaled=rescale, e=e, se=se,
                 omega=num((params.get("omega_rad") or {}).get("value")), somega=num((params.get("omega_rad") or {}).get("sigma")),
                 T0=num((params.get("T0_days") or {}).get("value")), sT0=num((params.get("T0_days") or {}).get("sigma")),
                 fm=num(((payload.get("derived") or {}).get("mass_function") or {}).get("value")),
@@ -488,26 +522,46 @@ def K_num(value):
 
 
 def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False, fit_rating=""):
-    """Důkazy pro společnou orbitu (třída) a kvalita orbity – odděleně. Nic se nepočítá znovu z dat."""
+    """Důkazy pro společnou orbitu (třída) a kvalita orbity – odděleně. Nic se nepočítá znovu z dat.
+    Vyhodnotí se v režimu chyb podle pravidel (rescale_errors) a pro srovnání i v druhém režimu (jen návrh)."""
     info = series_info(payload, star_analysis)
     comparison = model_comparison(payload)
-    modes, groups = mode_table(payload, info, rules)
-    quality = orbit_quality(payload, comparison, rules)
+    active = bool(rules.get("rescale_errors"))
+    ev = _evaluate(payload, info, comparison, rules, active, loo, review_negative, fit_rating)
+    other = _evaluate(payload, info, comparison, rules, not active, loo, review_negative, fit_rating)
+    ev["error_mode"] = ERROR_MODES[active]
+    ev["rescaled"] = active
+    ev["alternative"] = dict(rescaled=not active, error_mode=ERROR_MODES[not active], proposal=other["proposal"],
+                             reason=other["reason"], independent=other["independent"], supporting=other["supporting"],
+                             quality=other["quality"]["state"], xsnr=other["quality"].get("xsnr"))
+    return ev
+
+
+def _evaluate(payload, info, comparison, rules, rescale, loo, review_negative, fit_rating):
+    modes, groups = mode_table(payload, info, rules, rescale)
+    quality = orbit_quality(payload, comparison, rules, rescale)
     A, B = rules["A"], rules["B"]
     supporting = [g for g in groups if any(r["supports"] for r in g["rows"])]
     independent = [g for g in supporting if not any(r["combination"] for r in g["rows"])]
     freq_known = all(g["frequency"] is not None for g in supporting)
     antiphase_groups = [g for g in groups if any(r["antiphase"] for r in g["rows"])]
     conflicts = [r for r in modes if r["significant"] and not r["supports"]]
-    pb2 = bool(supporting and any(any(r["antiphase"] and r["sigma_scale"] and abs(r["scale"] + 1) <= rules["support"]["scale_sigma_k"] * r["sigma_scale"]
+    pb2 = bool(supporting and any(any(r["antiphase"] and r["sigma_scale_used"] and abs(r["scale"] + 1) <= rules["support"]["scale_sigma_k"] * r["sigma_scale_used"]
                                           for r in g["rows"]) for g in antiphase_groups))
     conds = []
-    dbic = comparison.get("delta_bic")
+    raw_dbic, scaled_dbic = comparison.get("delta_bic"), comparison.get("delta_bic_scaled")
+    dbic = scaled_dbic if rescale else raw_dbic
+    chi_scale = comparison.get("chi2_scale")
+    if rescale:
+        bic_text, bic_note = "ΔBIC s přeškálovanými chybami = Δχ²/χ²_red − 5 ln N", f"χ²_red = {fmt(chi_scale, 3)}; surové ΔBIC = {fmt(raw_dbic, 2)}"
+    else:
+        bic_text = "ΔBIC = BIC₀ − BIC₁"
+        bic_note = f"S přeškálovanými chybami (χ²_red = {fmt(chi_scale, 3)}): {fmt(scaled_dbic, 2)}" if chi_scale and chi_scale > 1 else ""
     for cls in ("A", "B"):
-        conds.append(condition(f"dbic_{cls}", "důkaz", f"ΔBIC = BIC₀ − BIC₁ (třída {cls})", fmt(dbic, 2), f"> {fmt(rules[cls]['delta_bic_min'])}",
-                               UNKNOWN if dbic is None else YES if dbic > rules[cls]["delta_bic_min"] else NO))
+        conds.append(condition(f"dbic_{cls}", "důkaz", f"{bic_text} (třída {cls})", fmt(dbic, 2), f"> {fmt(rules[cls]['delta_bic_min'])}",
+                               UNKNOWN if dbic is None else YES if dbic > rules[cls]["delta_bic_min"] else NO, bic_note))
         xs = quality.get("xsnr")
-        conds.append(condition(f"x_{cls}", "důkaz", f"x/σx (třída {cls})", fmt(xs, 2), f"≥ {fmt(rules[cls]['x_snr_min'])}",
+        conds.append(condition(f"x_{cls}", "důkaz", f"x/σx{' (přeškálované chyby)' if rescale else ''} (třída {cls})", fmt(xs, 2), f"≥ {fmt(rules[cls]['x_snr_min'])}",
                                UNKNOWN if xs is None else YES if xs >= rules[cls]["x_snr_min"] else NO))
         need = rules[cls]["independent_modes_min"]
         conds.append(condition(f"modes_{cls}", "důkaz", f"Nezávislé podporující módy (třída {cls})", str(len(independent)),
@@ -516,7 +570,8 @@ def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False,
     conds.append(condition("no_conflict", "důkaz", "Bez zásadního rozporu módů (protifáze, odlišná amplituda zpoždění)",
                            ", ".join(f"{r['series']} ({r['status']})" for r in conflicts) or "žádný", "žádný významný nesouhlasný mód",
                            (NO if conflicts else YES) if modes else UNKNOWN,
-                           "Dvě konzistentní skupiny v protifázi: možný systém se dvěma pulsujícími složkami (PB2) – k prověření." if pb2 else ""))
+                           ("Dvě konzistentní skupiny v protifázi: možný systém se dvěma pulsujícími složkami (PB2) – k prověření. " if pb2 else "")
+                           + ("σₛ každého módu × √max(1, χ²_red módu)." if rescale else "")))
     loo_state = (loo or {}).get("stable")
     conds.append(condition("loo", "důkaz", "Stabilní predikce při vynechání módu", (loo or {}).get("summary", "nespuštěno"),
                            "stabilní", UNKNOWN if loo_state is None else YES if loo_state else NO,
@@ -527,7 +582,8 @@ def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False,
     conds.append(condition("residuals", "důkaz", "Prověřená rezidua (celkové i po módech χ²_red)",
                            f"{fmt(red, 2)}" + (f"; vysoká: {', '.join(bad_res)}" if bad_res else ""), f"≤ {fmt(rules['residuals']['reduced_chi2_max'])}",
                            UNKNOWN if res_ok is None else YES if res_ok else NO,
-                           "Vysoké χ² samo binaritu nevylučuje (hlučný mód, podhodnocené chyby)."))
+                           "Vysoké χ² samo binaritu nevylučuje (hlučný mód, podhodnocené chyby)."
+                           + (" Hodnoceno vždy ze surových chyb: přeškálování nadbytek reziduí jen zohlední, nevysvětlí." if rescale else "")))
     sup_rows = [r for g in supporting for r in g["rows"] if r["supports"]]
     beat_known = sup_rows and all(r["close_peak"] is not None for r in sup_rows)
     beating = [r["series"] for r in sup_rows if r["close_peak"] or "blízký pík pod rozlišením reference" in r["warnings"]]
@@ -549,7 +605,7 @@ def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False,
         missing = [k for k in need_A if by[k] != YES]
         cls, why = "B", "Splněny podmínky třídy B; pro A zbývá: " + ", ".join(next(c["podminka"] for c in conds if c["id"] == k) for k in missing) + "."
     elif dbic is not None and dbic <= rules["D"]["delta_bic_max"] and not supporting:
-        cls, why = "D", f"Hledání provedeno, ΔBIC ≤ {fmt(rules['D']['delta_bic_max'])} a žádný podporující mód."
+        cls, why = "D", f"Hledání provedeno, ΔBIC{' (přeškálované chyby)' if rescale else ''} ≤ {fmt(rules['D']['delta_bic_max'])} a žádný podporující mód."
     else:
         failed = [c["podminka"] for c in conds if c["id"] in need_B and c["vysledek"] != YES]
         cls, why = "C", "Nejednoznačné: nesplněno " + "; ".join(failed) + "."
@@ -671,7 +727,7 @@ def classify_project(project, star_rows=None, rules=None):
                                                           "critical_delta_chi2_fap_1e3", "noise")}
                     mc[scenario].update(q_BH=K_num(q.get("q_BH")), family=q.get("rodina_testu"))
             row["mc"] = mc
-            row.update(proposal=ev["proposal"], proposal_reason=ev["reason"], evaluation=ev,
+            row.update(proposal=ev["proposal"], proposal_reason=ev["reason"], evaluation=ev, proposal_alt=ev["alternative"]["proposal"],
                        quality=ev["quality"]["state"], fit=dict(id=item["id"], folder=item["folder"], key=payload.get("key"),
                        created=payload.get("created_utc"), version=payload.get("version"), cadence=payload.get("cadence"),
                        kind=payload.get("fit_kind", "single_dataset"), rating=rating, rating_key=item["rating_key"],
@@ -706,6 +762,7 @@ def classify_project(project, star_rows=None, rules=None):
                 row.update(proposal="N", proposal_reason="Kandidát (K) bez orbitálního fitu – čeká na fit.")
             else:
                 row.update(proposal="N", proposal_reason="Bez orbitálního fitu a bez ručního rozhodnutí.")
+        row.setdefault("proposal_alt", row["proposal"])     # bez fitu režim chyb návrh nemění
         manual = verdicts.get(T)
         row["manual"] = manual
         row["final"] = manual["verdikt"] if manual else row["proposal"]
@@ -714,25 +771,31 @@ def classify_project(project, star_rows=None, rules=None):
             row["warnings"].append(f"Ruční verdikt {manual['verdikt']} se liší od návrhu {row['proposal']} (platí ruční).")
         result.append(row)
     return dict(rows=result, rules=rules, rules_version=version, offline=sorted(offline), project=str(project),
-                counts=dict(Counter(r["final"] for r in result)), proposals=dict(Counter(r["proposal"] for r in result)))
+                counts=dict(Counter(r["final"] for r in result)), proposals=dict(Counter(r["proposal"] for r in result)),
+                error_mode=ERROR_MODES[bool(rules.get("rescale_errors"))], alt_error_mode=ERROR_MODES[not rules.get("rescale_errors")],
+                proposals_alt=dict(Counter(r["proposal_alt"] for r in result)))
 
 
 # ------------------------------------------------------------------ export
 
 CLASS_FIELDS = ["tic", "navrh_tridy", "navrh_popis", "konecna_trida", "zdroj_verdiktu", "rucni_duvod", "rucni_metoda", "rucni_zmeneno",
                 "kvalita_orbity", "zduvodneni", "N", "k0", "k1", "dof0", "dof1", "chi2_0", "chi2_1", "chi2_red_0", "chi2_red_1",
-                "delta_chi2", "delta_BIC", "delta_BIC_ulozene", "trend", "kovariance",
+                "delta_chi2", "delta_BIC", "delta_BIC_ulozene", "delta_AIC", "delta_AICc", "BIC_0", "BIC_1", "AIC_0", "AIC_1",
+                "rezim_chyb", "chi2_red_faktor", "delta_BIC_preskalovane", "delta_AIC_preskalovane", "x_snr_preskalovane",
+                "navrh_surove_chyby", "navrh_preskalovane_chyby",
+                "trend", "kovariance",
                 "P_d", "sigma_P_d", "x_s", "sigma_x_s", "x_snr", "e", "sigma_e", "omega_rad", "sigma_omega_rad", "T0_btjd", "sigma_T0_d",
                 "f_M_Msun", "sigma_f_M_Msun", "alternativni_periody", "podporujici_mody", "nezavisle_podporujici_mody", "pb2_k_provereni",
                 "podminky_nesplnene", "podminky_nevyhodnocene", "FAP_bily", "B_bily", "q_BH_bily", "FAP_korelovany", "FAP_zazneje",
                 "FAP_vlastni", "varovani", "revize_PM", "revize_mody", "hodnoceni_fitu",
                 "fit", "fit_klic", "fit_vytvoren", "fit_verze", "fit_druh", "kadence_fitu", "dalsi_aktualni_fity", "verze_pravidel"]
 MODE_FIELDS = ["tic", "fit", "serie", "kadence", "mod", "frekvence_d_inv", "nezavisla_pulsace", "n_segmentu", "s", "sigma_s", "s_snr",
-               "odchylka_od_1_sigma", "chi2_red", "podporuje", "stav", "stav_fitteru", "harmonicka_kombinace", "blizky_pik", "varovani"]
+               "odchylka_od_1_sigma", "chi2_red", "faktor_chyb", "sigma_s_pouzita", "podporuje", "stav", "stav_fitteru", "harmonicka_kombinace", "blizky_pik", "varovani"]
 
 
 def export_rows(data):
     classes, modes = [], []
+    rescaled = bool(data["rules"].get("rescale_errors"))
     for r in data["rows"]:
         ev = r.get("evaluation") or {}
         c = ev.get("comparison") or {}
@@ -746,9 +809,14 @@ def export_rows(data):
             kvalita_orbity=QUALITY[r["quality"]], zduvodneni=r.get("proposal_reason", ""),
             N=c.get("N"), k0=c.get("k0"), k1=c.get("k1"), dof0=c.get("dof_0"), dof1=c.get("dof_1"), chi2_0=c.get("chi2_0"), chi2_1=c.get("chi2_1"),
             chi2_red_0=c.get("reduced_chi2_0"), chi2_red_1=c.get("reduced_chi2_1"), delta_chi2=c.get("delta_chi2"), delta_BIC=c.get("delta_bic"),
-            delta_BIC_ulozene=c.get("stored_delta_bic"), trend=("lineární trend každé série" if c.get("drift") else "bez trendu") if c else "",
+            delta_BIC_ulozene=c.get("stored_delta_bic"), delta_AIC=c.get("delta_aic"), delta_AICc=c.get("delta_aicc"),
+            BIC_0=c.get("bic_0"), BIC_1=c.get("bic_1"), AIC_0=c.get("aic_0"), AIC_1=c.get("aic_1"),
+            rezim_chyb=data["error_mode"], chi2_red_faktor=c.get("chi2_scale"), delta_BIC_preskalovane=c.get("delta_bic_scaled"),
+            delta_AIC_preskalovane=c.get("delta_aic_scaled"), x_snr_preskalovane=q.get("xsnr_scaled"),
+            navrh_surove_chyby=(r["proposal_alt"] if rescaled else r["proposal"]),
+            navrh_preskalovane_chyby=(r["proposal"] if rescaled else r["proposal_alt"]), trend=("lineární trend každé série" if c.get("drift") else "bez trendu") if c else "",
             kovariance=c.get("covariance", ""),
-            P_d=q.get("P"), sigma_P_d=q.get("sP"), x_s=q.get("x"), sigma_x_s=q.get("sx"), x_snr=q.get("xsnr"), e=q.get("e"), sigma_e=q.get("se"),
+            P_d=q.get("P"), sigma_P_d=q.get("sP"), x_s=q.get("x"), sigma_x_s=q.get("sx"), x_snr=q.get("xsnr_raw"), e=q.get("e"), sigma_e=q.get("se"),
             omega_rad=q.get("omega"), sigma_omega_rad=q.get("somega"), T0_btjd=q.get("T0"), sigma_T0_d=q.get("sT0"),
             f_M_Msun=q.get("fm"), sigma_f_M_Msun=q.get("sfm"),
             alternativni_periody="; ".join(f"{fmt(num(a.get('P_orb_days')), 5)} d (Δχ²={fmt(num(a.get('delta_chi2')), 2)})" for a in q.get("alternatives") or []),
@@ -768,7 +836,7 @@ def export_rows(data):
             modes.append(dict(tic=r["tic"], fit=f.get("id", ""), serie=m_["series"], kadence=m_["cadence"], mod=m_["mode"],
                               frekvence_d_inv=m_["frequency"], nezavisla_pulsace=m_.get("group"), n_segmentu=m_["n_segments"],
                               s=m_["scale"], sigma_s=m_["sigma_scale"], s_snr=m_["scale_snr"], odchylka_od_1_sigma=m_["deviation_sigma"],
-                              chi2_red=m_["reduced_chi2"], podporuje=YES if m_["supports"] else NO, stav=m_["status"],
+                              chi2_red=m_["reduced_chi2"], faktor_chyb=m_["error_factor"], sigma_s_pouzita=m_["sigma_scale_used"], podporuje=YES if m_["supports"] else NO, stav=m_["status"],
                               stav_fitteru=m_["fitter_status"], harmonicka_kombinace=m_["combination"],
                               blizky_pik=m_["close_text"], varovani="; ".join(m_["warnings"])))
     return classes, modes
@@ -791,12 +859,30 @@ ohodnocený jako dobrý, jinak ten s více kadencemi, jinak s vyšším ΔBIC (p
 H0: τ_j(t) = b_j + c_j (t − t_ref); H1: navíc společná Keplerova orbita τ_orb(t) průměrovaná přes délku segmentu.
 Obě hypotézy na stejných měřeních, se stejnou kovariancí (mezimódové kovariance segmentů) a stejnými trendy.
 Δχ² = χ²₀ − χ²₁; ΔBIC = BIC₀ − BIC₁ = Δχ² − (k₁ − k₀) ln N, k₁ − k₀ = 5. Kladné ΔBIC favorizuje orbitu.
+Pro srovnání (informativně, třídy se řídí ΔBIC): ΔAIC = AIC₀ − AIC₁ = Δχ² − 2(k₁ − k₀) = Δχ² − 10 a ΔAICc
+s opravou na konečný počet měření, AICc = AIC + 2k(k + 1)/(N − k − 1). BIC penalizuje 5 ln N (≈ 23 při N = 100,
+≈ 35 při N = 1000), AIC jen 10: BIC je pro rozhodnutí o detekci přísnější. Absolutní BIC a AIC jsou dány jen
+do konstanty společné oběma modelům (−2 ln L = χ² + konst.); smysl mají jen rozdíly.
 Nejde o pravděpodobnost binarity; Δχ² nemá při nulové amplitudě rozdělení χ²₅ (perioda a tvar nejsou určeny).
 Nejistoty jsou lokální a podmíněné referenčním fitem pulsací (bez mezisegmentové kovariance reference).
 
+## Režim chyb: {mode}
+Výchozí jsou surové chyby zpoždění z fitu. Volitelně (pravidlo rescale_errors) se chyby přeškálují podle
+reziduí modelu s orbitou, protože formální chyby fáze předpokládají bílý šum (červený šum, nerozlišené blízké
+frekvence a změny amplitudy uvnitř segmentu rozptyl zvětšují). Chyby se nikdy nezmenšují:
+- ΔBIC, ΔAIC a Δχ² konkurenčních period: Δχ² ÷ max(1, χ²_red,1) (stejný faktor pro H0 i H1 – stejná data).
+  Ekvivalentně: práh ΔBIC škálovaný hvězdu po hvězdě, Δχ² > χ²_red·(práh + 5 ln N).
+- x/σx: σx × √max(1, χ²_red,1) (kovariance parametrů × χ²_red).
+- Shoda módů: σₛ každého módu × √max(1, χ²_red módu) (přesné pro tuto váženou regresi jednoho módu).
+- Podmínka reziduí (χ²_red ≤ {red}) se hodnotí vždy ze surových chyb.
+Jde o přibližnou korekci (počet stupňů volnosti nelineárního modelu je jen přibližný, Andrae et al. 2010) a
+předpokládá správný model s orbitou; nepřesnost modelu v reziduích vede k nižší, ne vyšší významnosti.
+Orbita se znovu nefituje (váhy módů se nemění). Export obsahuje oba režimy: surové sloupce delta_BIC a x_snr,
+přeškálované *_preskalovane a návrhy tříd v obou režimech (navrh_surove_chyby, navrh_preskalovane_chyby).
+
 ## Shoda módů
 Pro každou sérii j: τ_j = b_j + c_j (t − t_ref) + s_j τ_orb při FIXNÍ společné orbitě (podmíněná kontrola).
-Podporující mód: |s_j − 1| ≤ {k}·σ_s a s_j/σ_s ≥ {snr}, s platnou kladnou chybou. Významný mód, který tuto
+Podporující mód: |s_j − 1| ≤ {k}·σ_s a s_j/σ_s ≥ {snr} (σ_s podle režimu chyb), s platnou kladnou chybou. Významný mód, který tuto
 podmínku nesplní, je rozpor (protifáze: s_j + {k}σ_s < 0). Dvě konzistentní skupiny v protifázi → možný PB2.
 Harmonické (2–4×) a kombinační frekvence (f_i ± f_j, tolerance {combo} d⁻¹) se nepočítají jako nezávislé módy.
 Blízký pík: jiná frekvence reference blíž než {rayleigh}/T segmentu (riziko záznějů).
@@ -820,7 +906,8 @@ segmenty ≤ {seg} % P. Při P_max = základna/2 je perioda na mezi vynucena nas
 mohou být ω a T₀ špatně určeny i při dobré periodě. Nejistá perioda sama nevyvrací společnou modulaci.
 
 Literatura: Murphy et al. 2018 (MNRAS 474, 4322); Dholakia et al. 2025 (MNRAS); Bowman et al. 2016
-(MNRAS 460, 1970); Baluev 2015 (arXiv:1409.6115).
+(MNRAS 460, 1970); Baluev 2015 (arXiv:1409.6115); Kass & Raftery 1995 (JASA 90, 773);
+Andrae, Schulze-Hartung & Melchior 2010 (arXiv:1012.3754).
 """
 
 
@@ -831,7 +918,7 @@ def export(project, star_rows=None, rules=None):
     classes, modes = export_rows(data)
     run = classification_dir(project) / "behy" / f"{knihovna.stamp()}_{data['rules_version'].split('/')[-1]}"
     r = data["rules"]
-    methods = METHODS.format(code=CODE_VERSION, rules=data["rules_version"], same=r["modes"]["same_mode_tolerance_d_inv"],
+    methods = METHODS.format(code=CODE_VERSION, rules=data["rules_version"], mode=data["error_mode"], same=r["modes"]["same_mode_tolerance_d_inv"],
                              k=r["support"]["scale_sigma_k"], snr=r["support"]["scale_snr_min"],
                              combo=r["modes"]["combination_tolerance_d_inv"], rayleigh=r["modes"]["close_peak_rayleigh_factor"],
                              a_bic=r["A"]["delta_bic_min"], a_x=r["A"]["x_snr_min"], a_m=r["A"]["independent_modes_min"],
@@ -841,6 +928,7 @@ def export(project, star_rows=None, rules=None):
                              alt=r["orbit"]["alternative_delta_chi2_min"], seg=r["orbit"]["segment_fraction_max"] * 100)
     settings = dict(verze_kodu=CODE_VERSION, verze_pravidel=data["rules_version"], pravidla=r, vytvoreno=datetime.now().astimezone().isoformat(timespec="seconds"),
                     projekt=str(project), pocet_TIC=len(classes), pocty_konecnych_trid=data["counts"], pocty_navrhu=data["proposals"],
+                    rezim_chyb=data["error_mode"], pocty_navrhu_druhy_rezim=dict(rezim=data["alt_error_mode"], pocty=data["proposals_alt"]),
                     nepripojene_orbity=data["offline"],
                     vstupy=[dict(tic=x["tic"], fit=x["fit"], fit_klic=x["fit_klic"], fit_vytvoren=x["fit_vytvoren"]) for x in classes if x["fit"]],
                     jednotky=dict(tau="s", P="d", x="s (a1 sin i / c)", T0="BTJD (BJD_TDB − 2457000)", omega="rad", f_M="M_sun",
@@ -865,8 +953,10 @@ def main(argv=None):
         print(f"[KLASIFIKACE] Uloženo: {run}", flush=True)
     else:
         data = classify_project(project)
-    print("[KLASIFIKACE] Hvězd: {} · konečné třídy: {}".format(
-        len(data["rows"]), ", ".join(f"{k} {v}" for k, v in sorted(data["counts"].items()))), flush=True)
+    print("[KLASIFIKACE] Hvězd: {} · režim: {} · konečné třídy: {}".format(
+        len(data["rows"]), data["error_mode"], ", ".join(f"{k} {v}" for k, v in sorted(data["counts"].items()))), flush=True)
+    print("[KLASIFIKACE] Návrhy v druhém režimu ({}): {}".format(
+        data["alt_error_mode"], ", ".join(f"{k} {v}" for k, v in sorted(data["proposals_alt"].items()))), flush=True)
     if data["offline"]:
         print(f"[KLASIFIKACE] Nepřipojené orbity: {len(data['offline'])} hvězd (nevyhodnoceno).", flush=True)
     return 0

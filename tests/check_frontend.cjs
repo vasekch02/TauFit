@@ -42,6 +42,25 @@ for(const k of ['modePm','modeFm','modeTrack']) inputs.get(k).checked=true;
 for(const [k,v] of Object.entries({plotLevel:'summary',downloadCadence:'all',reviewScope:'regular',reviewStyle:'manual',
   fitPmSource:'project',analysisOutputSource:'project',reviewSource:'project',fitSource:'selection',fitCombine:'joint'})) inputs.get(k).value=v;
 
+// Klasifikace: hvězda, kde přeškálování chyb mění návrh (C → B), a hvězda bez fitu.
+const classRules={popis:'x',A:{delta_bic_min:10,x_snr_min:5,independent_modes_min:2},B:{delta_bic_min:6,x_snr_min:3,independent_modes_min:2},
+  D:{delta_bic_max:2},support:{scale_sigma_k:3,scale_snr_min:3},residuals:{reduced_chi2_max:2},manual_negative_review_as_D:true,rescale_errors:false};
+const classSummary={rows:[
+  {tic:'TIC_1',proposal:'C',proposal_alt:'B',final:'C',manual:false,quality:'good',dbic:9000,dbic_s:2000,daic:9010,chi2r:4,xsnr:40,P:200,e:0.2,
+   independent:1,supporting:1,pb2:false,cadences:['120'],rating:'dobry',review:'',warnings:0,failed:1,unknown:0,reason:'rozpor'},
+  {tic:'TIC_2',proposal:'N',proposal_alt:'N',final:'N',manual:false,quality:'unknown',dbic:null,dbic_s:null,daic:null,chi2r:null,xsnr:null,P:null,e:null,
+   independent:null,supporting:null,pb2:false,cadences:[],rating:'',review:'',warnings:0,failed:0,unknown:0,reason:''}],
+  counts:{C:1,N:1},proposals:{C:1,N:1},proposals_alt:{B:1,N:1},rules:classRules,error_mode:'surové chyby',alt_error_mode:'přeškálované chyby (√χ²_red)',
+  rules_version:'klasifikace-1/abc',offline:[],classes:{A:'a',B:'b',C:'c',D:'d',E:'e',N:'n'},quality:{good:'dobře určená',ambiguous:'nejednoznačná',unknown:'nelze posoudit'}};
+const classStar={tic:'TIC_1',proposal:'C',final:'C',manual:null,quality:'good',proposal_reason:'rozpor',warnings:[],classes:classSummary.classes,quality_names:classSummary.quality,
+  fit:{id:'TIC_1/120/fit_a',cadences_used:['120']},orbits_dir:'/x',
+  evaluation:{error_mode:'surové chyby',rescaled:false,alternative:{error_mode:'přeškálované chyby (√χ²_red)',proposal:'B',reason:'Splněny podmínky třídy B'},
+    comparison:{available:true,N:100,k0:6,k1:11,dof_0:94,dof_1:89,chi2_0:9400,chi2_1:356,reduced_chi2_0:100,reduced_chi2_1:4,delta_chi2:9044,delta_bic:9021,
+      penalty:23,chi2_scale:4,sigma_factor:2,delta_chi2_scaled:2261,delta_bic_scaled:2238,delta_aic_scaled:2251,delta_aic:9034,aic_penalty:10},
+    conditions:[{podminka:'ΔBIC',hodnota:'9021',mez:'> 6',vysledek:'ano',poznamka:''}],
+    quality:{state:'good',checks:[],xsnr:40,xsnr_scaled:20,alternatives:[]},
+    modes:[{series:'F1',group:'P1',frequency:15,n_segments:20,scale:0.85,sigma_scale:0.03,sigma_scale_used:0.03,error_factor:1,rescaled:false,
+      scale_snr:28,deviation_sigma:5,reduced_chi2:6,status:'neshoda',warnings:[]}]}};
 const result=obj=>new Response(JSON.stringify(obj),{headers:{'Content-Type':'application/json'}});
 const req=async (url,opt)=>{
   const u=new URL(url,'http://127.0.0.1:8765/'),body=opt?.body?JSON.parse(opt.body):undefined;
@@ -59,6 +78,10 @@ const req=async (url,opt)=>{
     proj.targets=body.mode==='all'?[]:[...new Set(a.map(x=>x.replace(/^TIC[_ ]*/i,'')))];
     return result({targets:proj.targets});
   }
+  if(u.pathname==='/api/classification')return result(classSummary);
+  if(u.pathname==='/api/classification/rules'){classSummary.rules={...body.rules};return result({rules:classSummary.rules});}
+  if(u.pathname==='/api/classification/star')return result(classStar);
+  if(u.pathname==='/api/artifact')return new Response('',{status:404});
   if(u.pathname==='/api/start'){
     const j={id:'test',title:body.kind,project:body.id,status:'running',role:'job',age:0,log:[],output:''};
     running.splice(0,1,j);return result(j);
@@ -128,6 +151,31 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   await x('importStart').onclick();
   const imp=reqs.findLast(x=>x.route==='/api/start').body;
   assert.equal(imp.kind,'import');assert.deepEqual(imp.options,{source:'/media/disk/JIH',variability:true,link:true,orbits:''});
+  // Uložený výběr je vidět a jde zrušit (akce pak pracují s celým projektem)
+  assert.equal(x('starSaved').hidden,false);
+  await x('starClearSel').onclick();
+  assert.deepEqual(proj.targets,[]);assert.equal(x('starSaved').hidden,true);
+  // Klasifikace: přeškálování chyb je volitelné, druhý režim je vždy vidět, přepnutí zachová ostatní prahy
+  await vm.runInContext('loadClasses()',ctx);
+  assert.equal(x('classErrors').value,'raw');
+  assert.match(x('classAlt').textContent,/druhém režimu.*B 1.*liší u 1 hvězd/);
+  const table=x('classTable').children[0], heads=table.children[0].children[0].children.map(t=>t.textContent);
+  assert(heads.includes('ΔBIC přešk.') && heads.includes('χ²_red') && heads.includes('Druhý režim (přešk.)'),heads.join('|'));
+  const first=table.children[1].children[0].children;
+  assert.equal(first[heads.indexOf('Druhý režim (přešk.)')].textContent,'B');
+  assert.equal(table.children[1].children[1].children[heads.indexOf('Druhý režim (přešk.)')].textContent,'=');
+  x('classWarn').value='modediff';vm.runInContext('renderClasses()',ctx);
+  assert.equal(x('classTable').children[0].children[1].children.length,1);x('classWarn').value='';
+  await vm.runInContext("showClass('TIC_1')",ctx);
+  const detail=JSON.stringify(x('classBody').children.map(n=>n.textContent));
+  assert.match(detail,/chyby × 2.*ΔBIC = 2[\s ]?238.*druhém režimu.*návrh B/);
+  x('classErrors').value='rescaled';await x('classErrors').onchange();
+  const saved=reqs.findLast(r=>r.route==='/api/classification/rules').body.rules;
+  assert.equal(saved.rescale_errors,true);assert.equal(saved.B.delta_bic_min,6);assert.equal(saved.manual_negative_review_as_D,true);
+  assert.equal(x('classErrors').value,'rescaled');
+  x('classErrors').value='rescaled';await x('classErrors').onchange();
+  assert.equal(reqs.filter(r=>r.route==='/api/classification/rules').length,1,'stejný režim se znovu neukládá');
+  console.log('Frontend: klasifikace – volitelné přeškálování chyb, druhý režim, filtr a zrušení uloženého výběru ověřeny.');
   console.log('Frontend: knihovna hvězd – seznam, akce nad zaškrtnutými i napsanými hvězdami a import ověřeny.');
   console.log('Frontend: jedno TIC, automatické načtení TXT a volby analýzy ověřeny.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -42,6 +42,7 @@
           <p class="muted fine">Kandidáty na dvojhvězdu přidáváš a odebíráš v <b>03 Ruční revizi</b>: <b>K</b> přidá kadenci mezi kandidáty (vybereš i módy), <b>B</b> hvězdu vyřadí (její orbita se ve Výsledcích skryje, ale zůstane na disku), <b>P</b> = vrátit se později. Pak tady klikni na <b>Fitovat nové kandidáty</b>.</p>
           <div class="row wrap secondary-actions"><span class="muted fine">Starší grafy:</span><button data-staraction="pm_plots" class="outline tiny" title="Doplní ke grafům PM starších analýz třetí sloupec se spektrem okolí každé frekvence. Nic se nepřepočítává, původní grafy zůstanou.">Grafy PM: doplnit okolí frekvencí</button><button data-staraction="orbit_plots" class="outline tiny" title="Překreslí grafy starších orbitálních fitů tak, aby periodogram vpravo dole byl ve frekvenci. Nic se nefituje znovu, původní grafy zůstanou.">Grafy orbit: periodogram ve frekvenci</button></div>
           <p id="starTarget" class="muted fine"></p>
+          <p id="starSaved" class="notice" hidden><span id="starSavedText"></span> <button id="starClearSel" class="outline tiny">Zrušit výběr</button></p>
           <p class="muted fine">Akce se týká zaškrtnutých hvězd; když žádnou nezaškrtneš, hvězd napsaných v poli. Podrobné nastavení stahování je na kartě <b>Cíle a data</b>, analýzy na kartě <b>Analýza pulsací</b>. Nový výpočet hvězdy nic nesmaže: předchozí výsledek se přesune do jejího archivu.</p>
         </section>
         <section class="card">
@@ -247,13 +248,15 @@
           <div class="line"><h2>Klasifikace dvojhvězd</h2><span id="classVersion" class="muted fine"></span></div>
           <p class="muted fine">Návrh aplikace z hotových fitů podle <b>pracovních prahů</b> (nejsou to publikovaná kritéria ani kalibrace). Odděleně: <b>třída</b> = síla důkazů pro společný orbitální signál, <b>kvalita orbity</b> = spolehlivost parametrů. Dokončený fit sám nic nepotvrzuje. Ruční verdikt má přednost a změna prahů ho nemění. Přehled jen čte hotové výsledky – nic nefituje ani nestahuje.</p>
           <div id="classCounts" class="row wrap"></div>
+          <p id="classAlt" class="muted fine"></p>
           <div class="fields">
             <label>Najít TIC<input id="classQuery" type="search" placeholder="číslo TIC"></label>
             <label>Třída<select id="classFilter"><option value="">Všechny</option></select></label>
             <label>Kvalita orbity<select id="classQuality"><option value="">Všechny</option><option value="good">dobře určená</option><option value="ambiguous">nejednoznačná</option><option value="unknown">nelze posoudit</option></select></label>
             <label>Kadence<select id="classCadence"><option value="">Všechny</option></select></label>
             <label>Ruční kontrola<select id="classManual"><option value="">Vše</option><option value="manual">s ručním verdiktem</option><option value="differs">ruční ≠ návrh</option><option value="none">bez ručního verdiktu</option><option value="K">revize PM: kandidát</option><option value="B">revize PM: bez změny</option></select></label>
-            <label>Varování<select id="classWarn"><option value="">Vše</option><option value="yes">s varováním</option><option value="no">bez varování</option><option value="pb2">možný PB2</option></select></label>
+            <label>Varování<select id="classWarn"><option value="">Vše</option><option value="yes">s varováním</option><option value="no">bez varování</option><option value="pb2">možný PB2</option><option value="modediff">návrh závisí na režimu chyb</option></select></label>
+            <label title="Volitelné. Surové = chyby zpoždění přímo z fitu (výchozí, jako dřív). Přeškálované = chyby zvětšené podle rozptylu reziduí (√χ²_red), pokud je χ²_red > 1. Nic se nefituje znovu; druhý režim je vždy vidět ve sloupci „Druhý režim“ a v exportu.">Chyby zpoždění<select id="classErrors"><option value="raw">surové (výchozí)</option><option value="rescaled">přeškálované podle χ²_red</option></select></label>
           </div>
           <div class="row actions"><button id="classReload" class="outline">Obnovit</button><button id="classExport" class="primary">Exportovat CSV (nový běh)</button><button id="classRules" class="text-btn">Pracovní prahy…</button><button id="classLooAll" class="outline" title="Pro zobrazené hvězdy s návrhem B znovu najde orbitu bez každé nezávislé pulsace. Náročné: několik fitů na hvězdu.">Vynechání módu pro zobrazené B</button><button data-open="classification" class="text-btn">Otevřít složku exportů</button></div>
           <p id="classHint" class="muted fine"></p>

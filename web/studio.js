@@ -853,7 +853,7 @@ for(const k of ['orbitCadence','orbitScope','orbitRating']) $(k).onchange=()=>fi
 for(const b of document.querySelectorAll('[data-rtab]')) b.addEventListener('click',()=>resultTab(b.dataset.rtab));
 for(const k of ['classFilter','classQuality','classCadence','classManual','classWarn']) $(k).onchange=renderClasses;
 $('classQuery').oninput=renderClasses;
-$('classReload').onclick=guard(loadClasses);$('classExport').onclick=guard(exportClasses);$('classRules').onclick=guard(openRules);
+$('classErrors').onchange=guard(setErrorMode);$('classReload').onclick=guard(loadClasses);$('classExport').onclick=guard(exportClasses);$('classRules').onclick=guard(openRules);
 $('verdictSave').onclick=guard(saveVerdict);
 $('statReload').onclick=guard(loadStats);
 $('statRun').onclick=guard(()=>start('stats',{min_segments:Number(fieldValue('statMinSeg')),bootstrap:Number(fieldValue('statBoot')),seed:Number(fieldValue('statSeed'))}));
@@ -911,9 +911,14 @@ async function loadClasses() {
   const d=await api(endpoint('/api/classification'));
   if(gen!==classGeneration) return;
   classData=d;
-  $('classVersion').textContent='pravidla '+d.rules_version;
+  $('classVersion').textContent='pravidla '+d.rules_version+' · '+(d.error_mode||'surové chyby');
   const counts=$('classCounts');counts.replaceChildren();
   for(const k of Object.keys(d.classes)) counts.append(classPill(k,d.classes[k]+': '+human(d.counts[k]||0)));
+  $('classErrors').value=d.rules.rescale_errors?'rescaled':'raw';
+  const differ=d.rows.filter(r=>r.proposal_alt!==r.proposal).length;
+  $('classAlt').textContent='Třídy platí pro '+(d.error_mode||'surové chyby')+'. Pro srovnání návrhy v druhém režimu ('+(d.alt_error_mode||'')+'): '+
+    Object.keys(d.classes).filter(k=>d.proposals_alt?.[k]).map(k=>k+' '+human(d.proposals_alt[k])).join(' · ')+
+    ' · návrh se liší u '+human(differ)+' hvězd (filtr Varování → „návrh závisí na režimu chyb“).';
   const sel=$('classFilter'), keep=sel.value;sel.replaceChildren();option(sel,'','Všechny');
   for(const [k,v] of Object.entries(d.classes)) option(sel,k,k+' – '+v);
   sel.value=keep;
@@ -931,17 +936,23 @@ function renderClasses() {
     &&(!cad||r.cadences.includes(cad))
     &&(!man||man==='manual'&&r.manual||man==='differs'&&r.manual&&r.final!==r.proposal||man==='none'&&!r.manual
        ||man==='K'&&/kandidát/.test(r.review)||man==='B'&&/bez změny/.test(r.review))
-    &&(!warn||warn==='yes'&&r.warnings||warn==='no'&&!r.warnings||warn==='pb2'&&r.pb2));
+    &&(!warn||warn==='yes'&&r.warnings||warn==='no'&&!r.warnings||warn==='pb2'&&r.pb2||warn==='modediff'&&r.proposal_alt!==r.proposal));
   const table=el('table','', 'class-table'), head=el('tr');
-  for(const h of ['TIC','Návrh','Konečná','Kvalita orbity','ΔBIC','x/σx','P [d]','e','Nezáv. módy','Kadence','Ruční revize PM','⚠']) head.append(el('th',h));
+  const resc=!!classData.rules.rescale_errors;
+  const heads=['TIC','Návrh','Konečná',resc?'Druhý režim (surové)':'Druhý režim (přešk.)','Kvalita orbity','χ²_red','ΔBIC','ΔBIC přešk.','ΔAIC',resc?'x/σx přešk.':'x/σx','P [d]','e','Nezáv. módy','Kadence','Ruční revize PM','⚠'];
+  const tips={'χ²_red':'Redukované χ² modelu s orbitou; > 1 znamená, že rozptyl reziduí je větší, než udávají chyby.',
+    'ΔBIC přešk.':'Δχ²/max(1, χ²_red) − 5 ln N: ΔBIC s chybami zvětšenými podle reziduí.',
+    'Druhý režim (surové)':'Návrh třídy, kdyby se chyby nepřeškálovaly.','Druhý režim (přešk.)':'Návrh třídy, kdyby se chyby přeškálovaly podle χ²_red (jen pro srovnání).'};
+  for(const h of heads) {const th=el('th',h);if(tips[h])th.title=tips[h];head.append(th);}
   const thead=el('thead');thead.append(head);table.append(thead);
   const body=el('tbody');
   for(const r of rows.slice(0,3000)) {
     const tr=el('tr');tr.tabIndex=0;tr.className=r.tic===classShown?'chosen':'';
     tr.onclick=tr.onkeydown=e=>{if(e.type==='keydown'&&e.key!=='Enter')return;guard(()=>showClass(r.tic))();};
     const final=el('td');final.append(classPill(r.final,r.manual?'ručně':''));
-    tr.append(el('td',r.tic),el('td',r.proposal),final,el('td',classData.quality[r.quality]||r.quality),
-      el('td',human(r.dbic,4)),el('td',human(r.xsnr,3)),el('td',human(r.P,5)),el('td',human(r.e,3)),
+    const alt=el('td',r.proposal_alt===r.proposal?'=':r.proposal_alt, r.proposal_alt===r.proposal?'muted':'status-todo');
+    tr.append(el('td',r.tic),el('td',r.proposal),final,alt,el('td',classData.quality[r.quality]||r.quality),el('td',human(r.chi2r,3)),
+      el('td',human(r.dbic,4)),el('td',human(r.dbic_s,4)),el('td',human(r.daic,4)),el('td',human(r.xsnr,3)),el('td',human(r.P,5)),el('td',human(r.e,3)),
       el('td',r.independent==null?'—':String(r.independent)+(r.pb2?' (PB2?)':'')),el('td',r.cadences.join(', ')||'—'),
       el('td',r.review||'—'),el('td',r.warnings?String(r.warnings):''));
     tr.title=r.reason;
@@ -973,7 +984,8 @@ async function showClass(tic) {
   $('classDetail').hidden=false;
   $('classTitle').textContent=d.tic;
   $('classPills').replaceChildren(el('span','Návrh: '+d.proposal+' – '+d.classes[d.proposal],'pill'),
-    classPill(d.final,'konečná'+(d.manual?' (ručně)':'')), el('span','Orbita: '+d.quality_names[d.quality],'pill'+(d.quality==='good'?'':' warn')));
+    classPill(d.final,'konečná'+(d.manual?' (ručně)':'')), el('span','Orbita: '+d.quality_names[d.quality],'pill'+(d.quality==='good'?'':' warn')),
+    ...(d.evaluation?.alternative?[el('span',d.evaluation.alternative.error_mode+': '+d.evaluation.alternative.proposal,'pill'+(d.evaluation.alternative.proposal===d.proposal?'':' warn'))]:[]));
   $('classReason').textContent=d.proposal_reason||'';
   const warns=[...new Set(d.warnings||[])];
   $('classWarnings').replaceChildren(...(warns.length?[el('h3','Varování'),(()=>{const u=el('ul');for(const w of warns)u.append(el('li',w));return u;})()]:[]));
@@ -990,12 +1002,21 @@ async function showClass(tic) {
     const c=ev.comparison;
     body.append(el('h3','Porovnání modelů (stejná měření, kovariance a trendy)'));
     if(c.available) {
-      body.append(makeTable(['Model','χ²','N','parametry k','stupně volnosti','χ²_red'],[
-        {'Model':'H0: τⱼ = bⱼ'+(c.drift?' + cⱼ(t − t_ref)':''),'χ²':human(c.chi2_0,6),'N':c.N,'parametry k':c.k0,'stupně volnosti':c.dof_0,'χ²_red':human(c.reduced_chi2_0,4)},
-        {'Model':'H1: H0 + τ_orb(t)','χ²':human(c.chi2_1,6),'N':c.N,'parametry k':c.k1,'stupně volnosti':c.dof_1,'χ²_red':human(c.reduced_chi2_1,4)}]));
+      body.append(makeTable(['Model','χ²','N','parametry k','stupně volnosti','χ²_red','BIC','AIC','AICc'],[
+        {'Model':'H0: τⱼ = bⱼ'+(c.drift?' + cⱼ(t − t_ref)':''),'χ²':human(c.chi2_0,6),'N':c.N,'parametry k':c.k0,'stupně volnosti':c.dof_0,'χ²_red':human(c.reduced_chi2_0,4),'BIC':human(c.bic_0,6),'AIC':human(c.aic_0,6),'AICc':human(c.aicc_0,6)},
+        {'Model':'H1: H0 + τ_orb(t)','χ²':human(c.chi2_1,6),'N':c.N,'parametry k':c.k1,'stupně volnosti':c.dof_1,'χ²_red':human(c.reduced_chi2_1,4),'BIC':human(c.bic_1,6),'AIC':human(c.aic_1,6),'AICc':human(c.aicc_1,6)}]));
+      body.append(el('p','ΔAIC = AIC₀ − AIC₁ = Δχ² − 2(k₁−k₀) = '+human(c.delta_aic,6)+' (penalizace '+human(c.aic_penalty,3)+') · ΔAICc = '+human(c.delta_aicc,6)+
+        '. AIC je jen pro srovnání (penalizuje méně než BIC); třídy se řídí ΔBIC. Absolutní BIC a AIC platí jen do konstanty společné oběma modelům, smysl mají rozdíly.','muted fine'));
       body.append(el('p','Δχ² = χ²₀ − χ²₁ = '+human(c.delta_chi2,6)+' · ΔBIC = BIC₀ − BIC₁ = Δχ² − (k₁−k₀) ln N = '+human(c.delta_bic,6)+
         ' (penalizace '+human(c.penalty,4)+')'+(c.stored_matches===false?' · POZOR: uložené ΔBIC ve fitu se liší – použit přepočet':c.stored_matches?' · znaménko ověřeno proti fitu':'')+
         '. Kladné ΔBIC favorizuje orbitu; není to pravděpodobnost binarity a Δχ² nelze bez kalibrace testovat jako χ² s 5 stupni volnosti.','muted fine'));
+      const alt=ev.alternative||{};
+      body.append(el('p','Režim chyb: '+(ev.error_mode||'surové chyby')+'. χ²_red s orbitou = '+human(c.reduced_chi2_1,4)+
+        (c.chi2_scale>1?' → přeškálování: chyby × '+human(c.sigma_factor,4)+', Δχ²/χ²_red = '+human(c.delta_chi2_scaled,6)+
+          ', ΔBIC = '+human(c.delta_bic_scaled,6)+', ΔAIC = '+human(c.delta_aic_scaled,6)+', x/σx = '+human(ev.quality.xsnr_scaled,3)
+          :' ≤ 1: přeškálování nic nemění (chyby se nikdy nezmenšují)')+
+        '. V druhém režimu ('+(alt.error_mode||'')+') by byl návrh '+(alt.proposal||'—')+(alt.proposal&&alt.proposal!==d.proposal?' – '+alt.reason:'')+
+        ' Přeškálování mění jen odhad nejistot, měření i orbita zůstávají stejné.','notice'+(alt.proposal&&alt.proposal!==d.proposal?' warn':'')));
     } else body.append(el('p',c.reason||'Porovnání není k dispozici.','notice warn'));
     body.append(el('h3','Podmínky síly důkazů'),conditionTable(ev.conditions));
     body.append(el('h3','Kvalita orbitálního řešení: '+d.quality_names[ev.quality.state]),conditionTable(ev.quality.checks));
@@ -1006,8 +1027,10 @@ async function showClass(tic) {
       {'Parametr':'T₀ [BTJD]','Hodnota':human(q.T0,7),'Chyba':human(q.sT0,3)},{'Parametr':'f(M) [M☉]','Hodnota':human(q.fm,4),'Chyba':human(q.sfm,3)}]));
     if(q.alternatives?.length) body.append(el('h3','Alternativní periody'),makeTable(['P [d]','e','Δχ²'],q.alternatives.map(a=>({'P [d]':human(a.P_orb_days,6),'e':human(a.e,3),'Δχ²':human(a.delta_chi2,4)}))));
     body.append(el('h3','Shoda módů (podmíněná kontrola při fixní orbitě)'),
-      makeTable(['Série','Pulsace','f [d⁻¹]','segmenty','s','σₛ','s/σₛ','|s−1|/σₛ','χ²_red','stav','varování'],
-        ev.modes.map(m=>({'Série':m.series,'Pulsace':m.group,'f [d⁻¹]':human(m.frequency,7),'segmenty':m.n_segments,'s':human(m.scale,4),'σₛ':human(m.sigma_scale,3),
+      makeTable(['Série','Pulsace','f [d⁻¹]','segmenty','s','σₛ','faktor chyb','s/σₛ','|s−1|/σₛ','χ²_red','stav','varování'],
+        ev.modes.map(m=>({'Série':m.series,'Pulsace':m.group,'f [d⁻¹]':human(m.frequency,7),'segmenty':m.n_segments,'s':human(m.scale,4),
+          'σₛ':human(m.sigma_scale_used??m.sigma_scale,3)+(m.rescaled&&m.error_factor>1?' (surová '+human(m.sigma_scale,3)+')':''),
+          'faktor chyb':m.rescaled?'× '+human(m.error_factor,3):'—',
           's/σₛ':human(m.scale_snr,3),'|s−1|/σₛ':human(m.deviation_sigma,3),'χ²_red':human(m.reduced_chi2,3),'stav':m.status,'varování':m.warnings.join('; ')}))));
     if(d.loo?.groups?.length) {
       body.append(el('h3','Kontrola vynechání módu: '+d.loo.summary),
@@ -1034,6 +1057,7 @@ async function showClass(tic) {
             'správná perioda':human(c.period_correct_rate,2),'perioda 95%':human(c.period_ci95[0],2)+'–'+human(c.period_ci95[1],2)}))));
     }
     body.append(el('p','Podporující mód: |s − 1| ≤ '+classData.rules.support.scale_sigma_k+'σₛ a s/σₛ ≥ '+classData.rules.support.scale_snr_min+
+      (ev.rescaled?' (σₛ × √max(1, χ²_red módu))':'')+
       '. „Pulsace“ slučuje stejnou frekvenci v různých kadencích (není to nezávislé potvrzení). Rezidua po módech viz graf fitu níže.','muted fine'));
   }
   if(classUrl) {URL.revokeObjectURL(classUrl);classUrl='';}
@@ -1077,6 +1101,8 @@ function openRules() {
   }
   const l=el('label',undefined,'check'), c=el('input');c.type='checkbox';c.id='ruleManualD';c.checked=!!r.manual_negative_review_as_D;
   l.append(c,el('span',' Doložená negativní ruční revize PM (B) bez fitu se počítá jako D (s uvedením metody)'));form.append(l);
+  const l2=el('label',undefined,'check'), c2=el('input');c2.type='checkbox';c2.id='ruleRescale';c2.checked=!!r.rescale_errors;
+  l2.append(c2,el('span',' Přeškálovat chyby zpoždění podle χ²_red (volitelné; jinak surové chyby z fitu)'));form.append(l2);
   $('rulesError').hidden=true;$('rulesDialog').showModal();
 }
 async function saveRules(reset=false) {
@@ -1088,10 +1114,21 @@ async function saveRules(reset=false) {
       (rules[i.dataset.section] ||= {})[i.dataset.key]=v;
     }
     rules.manual_negative_review_as_D=checked('ruleManualD');
+    rules.rescale_errors=checked('ruleRescale');
   }
   try { await api('/api/classification/rules',{id:pid,rules}); }
   catch(e) {$('rulesError').hidden=false;$('rulesError').textContent=e.message;return;}
   $('rulesDialog').close();say('Prahy uloženy. Návrhy přepočteny, ruční verdikty zůstaly.');
+  await loadClasses();
+}
+async function setErrorMode() {
+  if(!classData) return;
+  const rescale=fieldValue('classErrors')==='rescaled';
+  if(rescale===!!classData.rules.rescale_errors) return;
+  try { await api('/api/classification/rules',{id:pid,rules:{...classData.rules,rescale_errors:rescale}}); }
+  catch(e) {$('classErrors').value=classData.rules.rescale_errors?'rescaled':'raw';throw e;}
+  say(rescale?'Třídy teď počítám s chybami přeškálovanými podle χ²_red. Nic se nefitovalo znovu; ruční verdikty zůstaly.'
+             :'Třídy teď počítám se surovými chybami z fitu (výchozí). Ruční verdikty zůstaly.');
   await loadClasses();
 }
 async function startLoo(tics) {
@@ -1248,6 +1285,17 @@ function updateStarTarget() {
   $('starTarget').textContent=n?'Akce proběhne pro '+human(n)+' zaškrtnut'+(n===1?'ou hvězdu':n<5?'é hvězdy':'ých hvězd')+'.'
     : typed?'Akce proběhne pro '+human(typed)+' napsan'+(typed===1?'ou hvězdu':typed<5?'é hvězdy':'ých hvězd')+'.'
     : 'Není nic zaškrtnuto ani napsáno: analýza a proměnnost proběhnou pro všechny hvězdy projektu.';
+  // výběr uložený z dřívější akce platí i pro tlačítka na kartách 02–05 (fit, katalog…) – ať je vidět a jde zrušit
+  const saved=(pid&&projects[pid]?.targets)||[];
+  $('starSaved').hidden=!saved.length;
+  $('starSavedText').textContent='Uložený výběr z poslední akce: '+human(saved.length)+(saved.length===1?' hvězda':saved.length<5?' hvězdy':' hvězd')+
+    (saved.length<=5?' ('+saved.join(', ')+')':'')+'. Tlačítka na kartách 02–05 (fit, katalog…) pracují jen s ním.';
+}
+async function clearSelection() {
+  const r=await api('/api/targets',{id:pid,mode:'all',text:''});
+  projects[pid].targets=r.targets;targetDirty=false;
+  hydrateSelection();await refreshState(false);updateStarTarget();
+  say('Výběr zrušen: akce teď pracují s celým projektem.');
 }
 async function starAction(kind) {
   if(!pid) throw new Error('Nejdřív vyber projekt.');
@@ -1341,6 +1389,7 @@ function showStarGroup() {
 for(const b of document.querySelectorAll('[data-staraction]')) b.addEventListener('click',guard(()=>starAction(b.dataset.staraction)));
 $('starsReload').onclick=guard(()=>loadStars(true));
 $('starsRemove').onclick=guard(removeStars);
+$('starClearSel').onclick=guard(clearSelection);
 $('starsRestore').onclick=guard(restoreStars);
 $('starFilter').oninput=renderStars;
 $('starKind').onchange=renderStars;

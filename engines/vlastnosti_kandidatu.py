@@ -214,6 +214,34 @@ def orbit_summary(path, limit, requested=None):
     return [item for item in observations if item[0] in selected], ids, skipped, invalid
 
 
+def fit_roots(root, tic):
+    """Kde mohou ležet složky fitů: vedle souhrnu (orbitalni_fity_*), a v knihovně hvězd
+    (prehled/orbity) ve složce orbita hvězdy – vlastní, nebo odkazem (odkaz.json) do staršího projektu."""
+    roots = [root]
+    if root.name == "orbity" and root.parent.name == "prehled":
+        orbit = root.parent.parent / "hvezdy" / tic_name_folder(tic) / "orbita"
+        pointer = orbit / "odkaz.json"
+        if pointer.is_file():
+            try:
+                info = json.loads(pointer.read_text(encoding="utf-8"))
+                for key in ("zdroj", "relativne"):
+                    if info.get(key):
+                        target = Path(info[key]) if key == "zdroj" else (orbit / info[key])
+                        if target.is_dir():
+                            roots.append(target.resolve())
+                            break
+            except (OSError, ValueError):
+                pass
+        elif orbit.is_dir():
+            roots.append(orbit.resolve())
+    return roots
+
+
+def tic_name_folder(tic):
+    m = re.fullmatch(r"(?:TIC[_ ]*)?(\d+)", str(tic).strip(), re.I)
+    return f"TIC_{int(m[1])}" if m else str(tic)
+
+
 def as_orbit_record(tic, row, root):
     out = {name: row[name] for name in ORBIT if name in row}
     out.update(tic="TIC_"+tic, fit_status=row["status"], fit_json_status="pouze_souhrn")
@@ -241,17 +269,20 @@ def as_orbit_record(tic, row, root):
     cadence = out["cadence"]
     folder_name = re.split(r"[/\\]", text_value(row.get("result_folder")).rstrip("/\\"))[-1]
     payload_path = None
+    base = root
     if (re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", cadence)
             and re.fullmatch(r"fit_[a-zA-Z0-9_-]+", folder_name)):
-        candidate = (root/out["tic"]/cadence/folder_name/"fit_result.json").resolve()
-        if candidate.is_relative_to(root) and candidate.is_file():
-            payload_path = candidate
+        for base in fit_roots(root, out["tic"]):
+            candidate = (base/out["tic"]/cadence/folder_name/"fit_result.json").resolve()
+            if candidate.is_relative_to(base) and candidate.is_file():
+                payload_path = candidate
+                break
     if payload_path is not None:
         try:
             raw = payload_path.read_bytes()
             fit = json.loads(raw)
             marker = payload_path.with_name("hotovo.json")
-            if marker.is_file() and marker.resolve().is_relative_to(root):
+            if marker.is_file() and marker.resolve().is_relative_to(base):
                 stamp = json.loads(marker.read_bytes())
                 if (stamp.get("key") != fit.get("key") or
                         stamp["files"]["fit_result.json"] != hashlib.sha256(raw).hexdigest()):

@@ -128,7 +128,55 @@ def unit_cases(base, work):
     p = copy.deepcopy(base); del p["diagnostics"]["null_ephemeris_chi2"]
     ev = K.evaluate_fit(p, star, RULES)
     assert ev["proposal"] == "N" and "starší" in ev["reason"]
-    print("[1] cases: orbit B/A, stable D, single mode C, beating blocks A, antiphase PB2 C, noisy mode B, case 3 not A, harmonic, old fit N, ΔBIC sign")
+    rescale_cases(base, star)
+    print("[1] cases: orbit B/A, stable D, single mode C, beating blocks A, antiphase PB2 C, noisy mode B, case 3 not A, harmonic, old fit N, ΔBIC sign, rescaled errors")
+
+
+def rescale_cases(base, star):
+    """Volitelné přeškálování chyb podle χ²_red: výchozí vypnuto (beze změny), oba režimy vždy spočtené."""
+    assert K.DEFAULT_RULES["rescale_errors"] is False
+    SCALED = K.validate_rules(K.merge(K.DEFAULT_RULES, {"rescale_errors": True}))
+    assert K.rules_id(SCALED) != K.rules_id(RULES)
+    try:
+        K.validate_rules(K.merge(K.DEFAULT_RULES, {"rescale_errors": 1}))
+        raise AssertionError("rescale_errors musí být true/false")
+    except ValueError:
+        pass
+    # χ²_red ≤ 1: přeškálování nic nemění (chyby se nikdy nezmenšují)
+    p = copy.deepcopy(base); p["chi2"] = 0.8 * p["dof"]
+    c = K.model_comparison(p)
+    assert c["chi2_scale"] == 1.0 and math.isclose(c["delta_bic_scaled"], c["delta_bic"])
+    # silný signál, ale módy formálně v rozporu jen kvůli podhodnoceným chybám (s = 0,85 ± 0,03, χ²_red módu 6):
+    # surové chyby → rozpor (C), přeškálované → σₛ × √6, |s − 1| ≈ 2σ → podporuje (B)
+    p = copy.deepcopy(base)
+    n, k1 = p["n_measurements"], p["diagnostics"]["n_parameters"]
+    p["chi2"] = 4.0 * (n - k1)
+    p["diagnostics"]["null_ephemeris_chi2"] = p["chi2"] + 4000.0
+    set_checks(p, {m: (0.85, 0.03, 6.0) for m in ("F1", "F2", "F3")})
+    raw = K.evaluate_fit(copy.deepcopy(p), star, RULES)
+    scaled = K.evaluate_fit(copy.deepcopy(p), star, SCALED)
+    c = raw["comparison"]
+    assert math.isclose(c["chi2_scale"], 4.0) and math.isclose(c["delta_bic_scaled"], 4000.0 / 4 - 5 * math.log(n))
+    assert math.isclose(c["delta_aic_scaled"], 1000.0 - 10) and math.isclose(c["sigma_factor"], 2.0)
+    assert raw["proposal"] == "C" and by_id(raw)["no_conflict"] == "ne" and not raw["rescaled"], raw["reason"]
+    assert scaled["proposal"] == "B" and by_id(scaled)["no_conflict"] == "ano" and scaled["rescaled"], scaled["reason"]
+    assert raw["alternative"]["proposal"] == "B" and scaled["alternative"]["proposal"] == "C"
+    m = scaled["modes"][0]
+    assert math.isclose(m["sigma_scale"], 0.03) and math.isclose(m["sigma_scale_used"], 0.03 * math.sqrt(6)) and m["supports"]
+    assert math.isclose(scaled["quality"]["xsnr"] * 2.0, raw["quality"]["xsnr"]) and math.isclose(raw["quality"]["xsnr_scaled"], scaled["quality"]["xsnr"])
+    assert by_id(scaled)["residuals"] == "ne"         # rezidua vždy ze surových chyb: A ne automaticky
+    # slabý signál, který obstojí jen díky podhodnoceným chybám: surově B, po přeškálování ne
+    p = copy.deepcopy(base)
+    p["chi2"] = 5.0 * (n - k1)
+    p["diagnostics"]["null_ephemeris_chi2"] = p["chi2"] + 5 * math.log(n) + 40.0
+    raw = K.evaluate_fit(copy.deepcopy(p), star, RULES)
+    scaled = K.evaluate_fit(copy.deepcopy(p), star, SCALED)
+    assert raw["comparison"]["delta_bic"] > 6 and raw["comparison"]["delta_bic_scaled"] < 0
+    assert by_id(raw)["dbic_B"] == "ano" and by_id(scaled)["dbic_B"] == "ne" and scaled["proposal"] != "B", scaled["reason"]
+    # konkurenční perioda: Δχ² se dělí stejným χ²_red
+    p["alternatives"] = [dict(P_orb_days=123.0, e=0.1, delta_chi2=20.0)]
+    assert by_id(K.evaluate_fit(copy.deepcopy(p), star, RULES))["alternatives"] == "ano"
+    assert by_id(K.evaluate_fit(copy.deepcopy(p), star, SCALED))["alternatives"] == "ne"
 
 
 def leave_one_out_cases():
@@ -229,9 +277,29 @@ def project_case(base, work):
     assert snapshot(P) == before, "vyhodnocení nesmí nic zapsat"
     got = {r["tic"]: r for r in data["rows"]}
     expect = {"TIC_1": "B", "TIC_2": "B", "TIC_3": "N", "TIC_4": "D", "TIC_5": "E", "TIC_6": "E", "TIC_7": "N"}
+    # AIC for comparison: ΔAIC = Δχ² − 2(k1 − k0) = Δχ² − 10; AICc with the small-sample correction
+    c = K.model_comparison(base)
+    assert math.isclose(c["delta_aic"], c["delta_chi2"] - 10) and c["delta_aicc"] < c["delta_aic"]
+    assert math.isclose(c["bic_0"] - c["bic_1"], c["delta_bic"]) and math.isclose(c["aic_0"] - c["aic_1"], c["delta_aic"])
     assert {t: got[t]["proposal"] for t in expect} == expect, {t: (got[t]["proposal"], got[t]["proposal_reason"]) for t in got}
     assert "nepřipojeném" in got["TIC_3"]["proposal_reason"] and "ruční revize" in got["TIC_4"]["proposal_reason"]
     assert got["TIC_2"]["fit"]["cadence"] == "120s" and any("2 aktuální fity" in w for w in got["TIC_2"]["warnings"])
+    # catalog step in the library: fit details (errors of f(M), K1) are found in the star's own orbit folder
+    # and through a pointer to an older project's orbit root
+    import vlastnosti_kandidatu as V
+    old = work / "stary_projekt" / "orbitalni_fity_spolecne"
+    pointed = put_fit(old, "TIC_8", "synthetic", base, "fit_dddddddddddd")
+    (stars / "TIC_8").mkdir(parents=True)
+    knihovna.make_pointer(old, stars / "TIC_8" / "orbita")
+    for row in (dict(knihovna.read_csv(stars / "TIC_1" / "orbita" / "souhrn_orbit.csv")[0]), pointed):
+        folder = Path(row["result_folder"])
+        raw = (folder / "fit_result.json").read_bytes()
+        fit = json.loads(raw)
+        (folder / "hotovo.json").write_text(json.dumps({"key": fit["key"], "files": {"fit_result.json": hashlib.sha256(raw).hexdigest()}}), encoding="utf-8")
+        row.update({k: fit["parameters"][k]["value"] for k in ("P_orb_days", "e", "a1_sini_c_s")}, status="fitted_requires_review",
+                   result_folder="/stary/disk/" + folder.name)      # absolutní cesta z jiného připojení
+        rec = V.as_orbit_record(row["tic"][4:], row, (P / "prehled" / "orbity").resolve())
+        assert rec["fit_json_status"] == "overeno_se_souhrnem" and rec.get("sigma_mass_function_Msun") not in (None, ""), rec
     # leave-one-out result for the used fit → A; for another fit → ignored as stale
     loo = P / "prehled" / "klasifikace" / "vynechani_modu"; loo.mkdir(parents=True)
     (loo / "TIC_1.json").write_text(json.dumps(dict(fit_key=got["TIC_1"]["fit"]["key"], stable=True, summary="stabilní")), encoding="utf-8")
@@ -260,6 +328,16 @@ def project_case(base, work):
     settings = json.loads((run / "nastaveni.json").read_text(encoding="utf-8"))
     assert settings["pocet_TIC"] == 7 and settings["verze_pravidel"].startswith(K.CODE_VERSION) and (run / "METODIKA.md").is_file()
     assert (P / "prehled" / "klasifikace" / "klasifikace_dvojhvezd.csv").is_file()
+    # oba režimy chyb v exportu; výchozí = surové chyby (navrh_tridy = navrh_surove_chyby)
+    assert all(r["rezim_chyb"] == "surové chyby" and r["navrh_tridy"] == r["navrh_surove_chyby"] for r in classes)
+    assert settings["rezim_chyb"] == "surové chyby" and "pocty" in settings["pocty_navrhu_druhy_rezim"]
+    assert {m["faktor_chyb"] for m in modes} == {"1.0"}
+    K.save_rules(P, {"rescale_errors": True})
+    run, data = K.export(P, rows)
+    classes = list(csv.DictReader((run / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
+    assert all(r["navrh_tridy"] == r["navrh_preskalovane_chyby"] and r["rezim_chyb"].startswith("přeškálované") for r in classes)
+    assert {r["tic"]: r["navrh_tridy"] for r in classes}["TIC_7"] == "N" and "Režim chyb: přeškálované" in (run / "METODIKA.md").read_text(encoding="utf-8")
+    K.save_rules(P, {})
     print("[2] project: read-only overview, one row per TIC, offline N, review-B D, few segments E, two fits → one row, leave-one-out → A, manual verdict kept after thresholds, export run")
 
 

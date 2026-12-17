@@ -815,9 +815,10 @@ def build_library(p, kind, o, url, target_file):
         return Command("knihovna.py", ["grafy-pm" if kind == "pm_plots" else "grafy-orbit", "--project", str(lib_root(p)),
                                        *(["--tic-list", str(target_file)] if selected and target_file else [])], stars)
     if kind == "review":
+        # Revize knihovny vždy pro celý projekt: výběr hvězd z jiné akce (např. fit jedné hvězdy) ji nesmí omezit.
         style = enum(o, "style", {"manual", "auto"}, "manual")
         (over / "revize").mkdir(parents=True, exist_ok=True)
-        cmd = [url, style, str(target_file or "-"), "--root", str(stars), "--out", str(over / "revize"),
+        cmd = [url, style, "-", "--root", str(stars), "--out", str(over / "revize"),
                "--port", "0", "--no-open"]
         return Command("review_worker.py", cmd, over / "revize", role="review")
     if kind == "demo":
@@ -1536,7 +1537,9 @@ def classification_summary(result):
         c, q, f = ev.get("comparison") or {}, ev.get("quality") or {}, r.get("fit") or {}
         conds = ev.get("conditions", []) + q.get("checks", [])
         rows.append(dict(tic=r["tic"], proposal=r["proposal"], final=r["final"], manual=bool(r.get("manual")),
-                         quality=r["quality"], dbic=c.get("delta_bic"), xsnr=q.get("xsnr"), P=q.get("P"), e=q.get("e"),
+                         quality=r["quality"], dbic=c.get("delta_bic"), daic=c.get("delta_aic"), dbic_s=c.get("delta_bic_scaled"),
+                         chi2r=c.get("reduced_chi2_1"), proposal_alt=r.get("proposal_alt", r["proposal"]),
+                         xsnr=q.get("xsnr"), P=q.get("P"), e=q.get("e"),
                          independent=ev.get("independent"), supporting=ev.get("supporting"), pb2=ev.get("pb2", False),
                          cadences=[str(x) for x in f.get("cadences_used") or []], rating=f.get("rating", ""),
                          review=r.get("review", ""), warnings=len(dict.fromkeys(r["warnings"])),
@@ -1544,6 +1547,8 @@ def classification_summary(result):
                          unknown=sum(1 for x in conds if x["vysledek"] == klasifikace.UNKNOWN),
                          reason=r.get("proposal_reason", "")))
     return dict(rows=rows, counts=result["counts"], proposals=result["proposals"], rules=result["rules"],
+                error_mode=result.get("error_mode", ""), alt_error_mode=result.get("alt_error_mode", ""),
+                proposals_alt=result.get("proposals_alt", {}),
                 folder=str(klasifikace.classification_dir(result.get("project", ""))) if result.get("project") else "",
                 rules_version=result["rules_version"], offline=result["offline"], classes=klasifikace.CLASSES,
                 quality=klasifikace.QUALITY, defaults=klasifikace.DEFAULT_RULES)
