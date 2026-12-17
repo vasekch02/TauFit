@@ -108,8 +108,12 @@ def series(rows, mode, value, sigma):
         v, e, tm = num(r.get(value)), num(r.get(sigma)), num(r.get("t_mid_btjd"))
         if v is None or e is None or e <= 0 or tm is None:
             continue
+        start, end = num(r.get("t_start_btjd")), num(r.get("t_end_btjd"))
+        if start is not None and end is not None and end < start:
+            continue
         t.append(tm); y.append(v); s.append(e)
-        a.append(num(r.get("t_start_btjd")) or tm); b.append(num(r.get("t_end_btjd")) or tm)
+        a.append(start if start is not None else tm)
+        b.append(end if end is not None else tm)
     order = np.argsort(t)
     arr = lambda x: np.asarray(x, float)[order]
     return arr(t), arr(y), arr(s), arr(a), arr(b)
@@ -495,7 +499,10 @@ def run(project, settings=None, log=print):
     settings = dict(SETTINGS, **(settings or {}))
     log("[STATISTIKA] Stav hvězd a klasifikace…")
     star_rows = knihovna.star_status(project)
-    classes = {r["tic"]: r for r in K.classify_project(project, star_rows)["rows"]}
+    classification = K.classify_project(project, star_rows)
+    if classification.get("problems"):
+        raise ValueError("Statistika zastavena – ruční záznamy klasifikace nejdou úplně přečíst: " + " | ".join(classification["problems"][:3]))
+    classes = {r["tic"]: r for r in classification["rows"]}
     log(f"[STATISTIKA] Čtu hotové PM/TRACK výsledky {len(star_rows)} hvězd…")
     modes, missing = collect(project, star_rows, settings, log)
     apply_bh(modes, settings)
@@ -511,10 +518,14 @@ def run(project, settings=None, log=print):
     summ = summary(stars, modes, settings)
     scales = timescales(modes, stars, settings)
     sim = beating_simulation(settings["seed"])
-    folder = knihovna.overview_dir(project) / "statistika" / "behy" / knihovna.stamp()
+    if len({r["tic"] for r in stars}) != len(stars):
+        raise ValueError("Duplicitní TIC ve statistice. Export zastaven.")
+    folder = knihovna.new_run(knihovna.overview_dir(project) / "statistika" / "behy")
     figures = plots(folder / "grafy", modes, stars, scales, sim, catalog)
     clean = [{k: v for k, v in m.items() if not k.startswith("_")} for m in modes]
-    meta = dict(verze_kodu=CODE_VERSION, vytvoreno=datetime.now().astimezone().isoformat(timespec="seconds"), nastaveni=settings,
+    meta = dict(verze_kodu=CODE_VERSION, verze_pravidel=classification["rules_version"],
+                rezim_chyb_klasifikace=classification["error_mode"], pravidla_klasifikace=classification["rules"],
+                vytvoreno=datetime.now().astimezone().isoformat(timespec="seconds"), nastaveni=settings,
                 pocet_TIC=len(stars), pocet_rad_modu=len(clean), chybi_pm=len(missing), jednotky=UNITS,
                 katalog=str(catalog_path) if catalog else "nedostupný (Parametry z katalogů zatím jen pro hvězdy s orbitou)",
                 katalog_hvezd=len(catalog), souhrn=summ, grafy=figures, simulace_zaznezu=sim,
@@ -527,12 +538,12 @@ def run(project, settings=None, log=print):
         knihovna.write_csv(target / "statistika_modu.csv", clean, MODE_FIELDS)
         knihovna.write_csv(target / "statistika_hvezd.csv", stars)
         knihovna.write_csv(target / "statistika_casovych_skal.csv", scales)
-        (target / "souhrn.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
-    current = knihovna.overview_dir(project) / "statistika" / "grafy"
-    current.mkdir(parents=True, exist_ok=True)
-    for name in figures:
-        (current / name).write_bytes((folder / "grafy" / name).read_bytes())
-    assert len({r["tic"] for r in stars}) == len(stars), "TIC ve statistice hvězd není unikátní"
+        if target != folder:
+            for name in figures:
+                with knihovna.atomic_output(target / "grafy" / name, binary=True) as stream:
+                    stream.write((folder / "grafy" / name).read_bytes())
+        with knihovna.atomic_output(target / "souhrn.json") as stream:
+            json.dump(meta, stream, ensure_ascii=False, indent=1, default=float, allow_nan=False)
     log(f"[STATISTIKA] Hotovo: {len(stars)} hvězd, {len(clean)} řádků módů. Uloženo: {folder}")
     for s in summ:
         log(f"  {s['vzorek']}: {s['TIC']} TIC, použitelné A {s['pouzitelne_A']}, A i f {s['pouzitelne_f']}, dosud nevyhodnoceno {s['dosud_nevyhodnoceno']}")
@@ -545,7 +556,11 @@ def main(argv=None):
     p.add_argument("--settings", default="{}", help="JSON: min_segments, q_alpha, low_snr, dfdt_min_segments, dfdt_min_span_days, bootstrap, seed")
     a = p.parse_args(argv)
     settings = {k: v for k, v in json.loads(a.settings).items() if k in SETTINGS}
-    run(a.project, settings, log=lambda m: print(m, flush=True))
+    try:
+        run(a.project, settings, log=lambda m: print(m, flush=True))
+    except ValueError as exc:
+        print(f"[STATISTIKA] {exc}", file=sys.stderr, flush=True)
+        return 2
     return 0
 
 

@@ -60,6 +60,13 @@ def main():
             ost = get(f"/api/state?id={oid}")
             assert not ost["library"] and "vysledky_vyberu" in ost["analysis_used"] and "seznam_2_hvezd_" in ost["analysis_used"], ost
             assert get(f"/api/stars?id={oid}") == {"library": False, "stars": []}
+            saved = post("/api/rating", {"id": oid, "key": "TIC_1/120s/fit_a", "value": "dobry"})
+            assert Path(saved["file"]).is_file() and state in Path(saved["file"]).parents
+            post("/api/start", {"id": pid, "kind": "stats", "options": {"seed": -1}}, 400)
+            post("/api/start", {"id": pid, "kind": "mc", "options": {"tics": ["TIC_1"], "params": {"inj_e": []}}}, 400)
+            post("/api/start", {"id": pid, "kind": "inventory", "expected_targets": ["1"]}, 409)
+            post("/api/classification/rules", {"id": pid, "rules": {}, "expected_rules": "old"}, 409)
+            post("/api/classification/rules", {"id": pid, "rules": None}, 400)
             outside = http(url + "/api/open", "POST", hj, {"id": pid, "path": str(base)})
             assert outside[0] == 403, outside
             job = post("/api/start", {"id": pid, "kind": "inventory", "options": {

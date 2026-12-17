@@ -28,7 +28,6 @@ import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
-import webbrowser
 
 BASE = Path(__file__).resolve().parent
 ENGINES = BASE / "engines"
@@ -260,7 +259,7 @@ class Projects:
         self.state = state
         self.path = state / "projekty.json"
         if self.path.is_file():
-            self.rows = json_file(self.path, 1024 * 1024)
+            self.rows = json_file(self.path, 64 * 1024 * 1024)
         else:
             # Předvolby JIH/SEVER jen tam, kde je původní disk; jinak začíná průvodce prvním projektem.
             disk = disk or (DEFAULT_DISK if DEFAULT_DISK.is_dir() else None)
@@ -305,6 +304,8 @@ class Projects:
         if main["data"] == main["analysis"] or main["review"] in (main["data"], main["analysis"], main["pm"]) or main["orbits"] in (main["data"], main["analysis"], main["pm"], main["review"]):
             raise Problem("Analýza, revize a orbitální výstupy musí mít vlastní složky.")
         with self.lock:
+            if pid in self.rows:
+                profile["targets"] = self.rows[pid].get("targets", [])
             rows = {**self.rows, pid: profile}
             atomic_json(self.path, rows)
             self.rows = rows
@@ -838,15 +839,8 @@ def build_library(p, kind, o, url, target_file):
         return Command("vynechani_modu.py", ["--project", str(lib_root(p)), "--tic", *names],
                        klasifikace.classification_dir(lib_root(p)) / "vynechani_modu")
     if kind == "stats":
-        settings = {}
-        for key in ("min_segments", "bootstrap", "seed"):
-            try:
-                if o.get(key) not in (None, ""):
-                    settings[key] = int(o[key])
-            except (TypeError, ValueError) as exc:
-                raise Problem("Neplatné nastavení statistiky.") from exc
-        if not (2 <= settings.get("min_segments", 6) <= 1000 and 10 <= settings.get("bootstrap", 1000) <= 100000):
-            raise Problem("Neplatné nastavení statistiky.")
+        limits = {"min_segments": (2, 1000), "bootstrap": (10, 100000), "seed": (0, 2**32-1)}
+        settings = {key: int_value(o, key, *bounds) for key, bounds in limits.items() if o.get(key) not in (None, "")}
         return Command("statistika_vzorku.py", ["--project", str(lib_root(p)), "--settings", json.dumps(settings)],
                        lib_overview(p) / "statistika")
     if kind == "sensitivity":
@@ -871,22 +865,14 @@ def build_library(p, kind, o, url, target_file):
         scenario = enum(o, "scenario", {"bily", "korelovany", "zazneje", "vlastni", "citlivost"}, "bily")
         try:
             names = sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))
-            n, seed, workers, pilot = (int(o.get(k, d)) for k, d in (("n", 1000), ("seed", 1), ("workers", 1), ("pilot", 0)))
+            n = int_value(o, "n", 1, 1_000_000, 1000)
+            seed = int_value(o, "seed", 0, 2**32-1, 1)
+            workers = int_value(o, "workers", 1, 256, 1)
+            pilot = int_value(o, "pilot", 0, 100, 0)
+            import kalibrace_mc
+            clean = kalibrace_mc.validated_params(o.get("params", {}))
         except (ValueError, TypeError) as exc:
-            raise Problem("Neplatné nastavení simulací.") from exc
-        if not (1 <= n <= 1_000_000 and 1 <= workers <= 256 and 0 <= pilot <= 100 and 0 <= seed < 2**32):
-            raise Problem("Neplatný počet realizací, pracovníků, pilotních realizací nebo semínko.")
-        params = o.get("params") if isinstance(o.get("params"), dict) else {}
-        clean = {}
-        for key, value in params.items():
-            if key not in klasifikace_mc_defaults():
-                continue
-            if key == "inj_noise":
-                clean[key] = "korelovany" if value == "korelovany" else "bily"
-            elif isinstance(value, list):
-                clean[key] = [float(v) for v in value if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0][:20]
-            elif value not in (None, "") and isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
-                clean[key] = float(value)
+            raise Problem(str(exc)) from exc
         return Command("kalibrace_mc.py", ["--project", str(lib_root(p)), "--tic", *names, "--scenario", scenario, "--n", str(n),
                                            "--seed", str(seed), "--workers", str(workers), "--pilot", str(pilot),
                                            "--params", json.dumps(clean)], lib_overview(p) / "kalibrace")
@@ -1281,7 +1267,10 @@ class Job:
                                 self.address = match[1] + "/"
         finally:
             code = self.process.wait()
-            self.stop_file.unlink(missing_ok=True)
+            try:
+                self.stop_file.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"Nelze uklidit soubor pro zastavení úlohy: {exc}", file=sys.stderr)
             with self.lock:
                 self.code, self.ended = code, time.time()
             StarCache.changed()
@@ -1458,7 +1447,7 @@ class StarCache:
     trvá jeho výpočet desítky sekund. Přepočítá se po každé dokončené úloze, při „Obnovit“, a po startu
     aplikace na pozadí (do té doby se ukáže uložený seznam)."""
     lock = threading.Lock()
-    rows, stamp, generation, running = {}, {}, 0, set()
+    rows, stamp, generation, scans = {}, {}, 0, {}
 
     @classmethod
     def changed(cls):
@@ -1470,39 +1459,59 @@ class StarCache:
         return Path(root) / ".taufit" / "hvezdy_cache.json"
 
     @classmethod
-    def _compute(cls, root, key, generation):
-        rows = knihovna.star_status(root)
+    def _compute(cls, root, key, force=False):
+        # Souběžné čtení téhož disku sjednotíme. Pomalý výpočet nesmí vrátit
+        # stará data, pokud mezitím doběhla úloha či uživatel odebral hvězdy.
         with cls.lock:
-            cls.rows[key], cls.stamp[key] = rows, generation
-            cls.running.discard(key)
-        try:
-            cls._file(root).parent.mkdir(parents=True, exist_ok=True)
-            atomic_json(cls._file(root), rows)
-        except OSError:
-            pass
-        return rows
+            scan = cls.scans.setdefault(key, threading.Lock())
+        with scan:
+            while True:
+                with cls.lock:
+                    generation = cls.generation
+                    if not force and cls.stamp.get(key) == generation:
+                        return cls.rows[key]
+                rows = knihovna.star_status(root)
+                with cls.lock:
+                    if cls.generation != generation:
+                        continue
+                    cls.rows[key], cls.stamp[key] = rows, generation
+                try:
+                    cls._file(root).parent.mkdir(parents=True, exist_ok=True)
+                    atomic_json(cls._file(root), rows)
+                except OSError:
+                    pass  # projekt jen pro čtení
+                return rows
 
     @classmethod
-    def get(cls, root, force=False):
+    def _background(cls, root, key):
+        try:
+            cls._compute(root, key)
+        except (OSError, ValueError, csv.Error) as exc:
+            print(f"Obnova seznamu hvězd selhala: {exc}", file=sys.stderr)
+
+    @classmethod
+    def get(cls, root, force=False, *, preview=False):
         key = _norm(root)
+        if force:
+            cls.changed()
         with cls.lock:
-            generation, rows, fresh = cls.generation, cls.rows.get(key), cls.stamp.get(key) == cls.generation
-        if rows is not None and fresh and not force:
-            return rows
-        if rows is None and not force:   # po startu: uložený seznam hned, čerstvý na pozadí
+            cached = cls.rows.get(key)
+            if not force and cls.stamp.get(key) == cls.generation:
+                return cached
+        # Uložený seznam je jen pro první náhled. Nikdy z něj neklasifikujeme.
+        if preview and cached is None and not force:
             try:
                 saved = json.loads(cls._file(root).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 saved = None
-            if isinstance(saved, list):
+            if isinstance(saved, list) and all(isinstance(r, dict) and isinstance(r.get("tic"), str) for r in saved):
                 with cls.lock:
-                    cls.rows[key], cls.stamp[key] = saved, -1
-                    start = key not in cls.running
-                    cls.running.add(key)
-                if start:
-                    threading.Thread(target=cls._compute, args=(root, key, generation), daemon=True).start()
-                return saved
-        return cls._compute(root, key, generation)
+                    if key not in cls.rows:
+                        cls.rows[key], cls.stamp[key] = saved, -1
+                        threading.Thread(target=cls._background, args=(root, key), daemon=True).start()
+                        return saved
+        return cls._compute(root, key, force)
+
 
 
 def same_dir(a, b):
@@ -1519,15 +1528,22 @@ class ClassCache:
     lock = threading.Lock()
     data = {}
 
+    @classmethod
+    def invalidate(cls, root):
+        with cls.lock:
+            cls.data.pop(_norm(root), None)
+
     @staticmethod
     def _key(root):
         folder = klasifikace.classification_dir(root)
         stamps = []
-        for path in (klasifikace.rules_path(root), klasifikace.verdicts_path(root), knihovna.ratings_file(root),
+        review = knihovna.overview_dir(root) / "revize" / "revize.sqlite3"
+        for path in (review, review.with_name(review.name + "-wal"), klasifikace.rules_path(root), klasifikace.verdicts_path(root), knihovna.ratings_file(root),
                      folder / "vynechani_modu", knihovna.overview_dir(root) / "kalibrace" / "kalibrace_fap.csv",
                      knihovna.overview_dir(root) / "kalibrace"):
             try:
-                stamps.append(path.stat().st_mtime_ns)
+                stat = path.stat()
+                stamps.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
             except OSError:
                 stamps.append(None)
         return (StarCache.generation, tuple(stamps))
@@ -1541,7 +1557,8 @@ class ClassCache:
             return hit[1]
         result = klasifikace.classify_project(root, StarCache.get(root))
         with cls.lock:
-            cls.data[name] = (key, result)
+            if key == cls._key(root):
+                cls.data[name] = (key, result)
         return result
 
 
@@ -1552,7 +1569,8 @@ def classification_summary(result):
         c, q, f = ev.get("comparison") or {}, ev.get("quality") or {}, r.get("fit") or {}
         conds = ev.get("conditions", []) + q.get("checks", [])
         rows.append(dict(tic=r["tic"], proposal=r["proposal"], final=r["final"], manual=bool(r.get("manual")),
-                         quality=r["quality"], dbic=c.get("delta_bic"), daic=c.get("delta_aic"), dbic_s=c.get("delta_bic_scaled"),
+                         quality=r["quality"], dbic=c.get("delta_bic"), daic=c.get("delta_aic"), daic_s=c.get("delta_aic_scaled"),
+                         factor=c.get("sigma_factor"), dbic_s=c.get("delta_bic_scaled"),
                          chi2r=c.get("reduced_chi2_1"), proposal_alt=r.get("proposal_alt", r["proposal"]),
                          xsnr=q.get("xsnr"), P=q.get("P"), e=q.get("e"),
                          independent=ev.get("independent"), supporting=ev.get("supporting"), pb2=ev.get("pb2", False),
@@ -1563,6 +1581,7 @@ def classification_summary(result):
                          reason=r.get("proposal_reason", "")))
     return dict(rows=rows, counts=result["counts"], proposals=result["proposals"], rules=result["rules"],
                 error_mode=result.get("error_mode", ""), alt_error_mode=result.get("alt_error_mode", ""),
+                problems=result.get("problems", []),
                 proposals_alt=result.get("proposals_alt", {}),
                 folder=str(klasifikace.classification_dir(result.get("project", ""))) if result.get("project") else "",
                 rules_version=result["rules_version"], offline=result["offline"], classes=klasifikace.CLASSES,
@@ -1605,21 +1624,19 @@ def library_gallery(p):
                 generated=datetime.now().astimezone().strftime("%d. %m. %Y %H:%M %Z"))
 
 
-def klasifikace_mc_defaults():
-    import kalibrace_mc
-    return kalibrace_mc.DEFAULTS
-
-
-def ratings_path(p, pid):
+def ratings_path(p, pid, state):
     """Ruční hodnocení fitů: v knihovně prehled/orbity/hodnoceni_fitu.csv, jinak v nastavení aplikace
     (do složek starších projektů se nezapisuje)."""
     if is_library(p):
         return knihovna.ratings_file(lib_root(p))
-    return server.projects.state / "hodnoceni_fitu" / f"{pid}.csv"
+    return state / "hodnoceni_fitu" / f"{pid}.csv"
 
 
 def with_ratings(d, path):
-    ratings = knihovna.load_ratings(path)
+    problems = []
+    ratings = knihovna.load_ratings(path, problems)      # jen čtení; zápis hodnocení dál kontroluje přísně
+    if problems:
+        d.setdefault("issues", [])[:0] = ["Hodnocení fitů: " + p for p in problems[:5]]
     for row in d["items"]:
         if "/fit_" in row["id"]:
             key = knihovna.fit_key(row.get("tic"), row.get("cadence"), row["id"].rsplit("/", 1)[-1])
@@ -1689,6 +1706,7 @@ def file_picker(start, kind):
 
 
 class StudioServer(ThreadingHTTPServer):
+    classification_lock = threading.Lock()
     daemon_threads = True
 
     def __init__(self, port, projects, jobs):
@@ -1801,8 +1819,12 @@ class Handler(BaseHTTPRequestHandler):
                 if any(j["status"] in {"running", "stopping"} and j["role"] != "review"
                        for j in server.jobs.summaries(None)) and body.get("force") is not True:
                     raise Problem("Běží výpočetní úloha. Zastav ji, nebo potvrď ukončení.", 409)
-                threading.Thread(target=server.shutdown, daemon=True).start()
-                return self.obj({"ok": True})
+                try:
+                    self.obj({"ok": True})
+                    self.wfile.flush()
+                finally:
+                    server.shutdown()
+                return
             if route == "/api/targets":
                 mode = enum(body, "mode", {"single", "txt", "all"}, "single")
                 if any(j["project"] == body.get("id") and j["role"] == "review" and j["status"] in {"running", "stopping"}
@@ -1815,6 +1837,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem("Neplatný krok aplikace.")
                 profile = server.projects.get(pid)
                 ids = profile.get("targets") or []
+                if "expected_targets" in body and body["expected_targets"] != ids:
+                    raise Problem("Výběr hvězd se mezitím změnil. Obnov projekt a zkontroluj výběr.", 409)
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
                 if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots", "complete"}
@@ -1827,39 +1851,45 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_library(profile):
                     raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
                 root = lib_root(profile)
-                try:
+                with server.classification_lock:
+                    if "expected_rules" in body and body["expected_rules"] != klasifikace.rules_id(klasifikace.load_rules(root)):
+                        raise Problem("Pravidla se mezitím změnila. Obnov klasifikaci.", 409)
                     if route == "/api/classification/verdict":
                         result = ClassCache.get(root)
                         tic = knihovna.tic_name(str(body.get("tic", "")))
                         row = next((r for r in result["rows"] if r["tic"] == tic), None)
                         if row is None:
                             raise Problem("Hvězda v projektu není.", 404)
+                        if "expected_manual" in body and body["expected_manual"] != row.get("manual"):
+                            raise Problem("Verdikt se mezitím změnil. Obnov detail a zkontroluj změny.", 409)
+                        if "expected_fit" in body and body["expected_fit"] != (row.get("fit") or {}).get("id", ""):
+                            raise Problem("Vybraný orbitální fit se změnil. Obnov klasifikaci.", 409)
                         saved = klasifikace.save_verdict(root, tic, str(body.get("verdict") or ""), str(body.get("reason") or ""),
                                                          str(body.get("method") or ""), row["proposal"],
                                                          (row.get("fit") or {}).get("id", ""), result["rules_version"])
+                        ClassCache.invalidate(root)
                         return self.obj({"tic": tic, "manual": saved})
                     if route == "/api/classification/rules":
-                        values = body.get("rules") if isinstance(body.get("rules"), dict) else {}
+                        values = body.get("rules")
+                        if not isinstance(values, dict):
+                            raise Problem("Chybí pravidla klasifikace.")
                         rules = klasifikace.save_rules(root, values)
+                        ClassCache.invalidate(root)
                         return self.obj({"rules": rules, "rules_version": klasifikace.rules_id(rules)})
                     run, data = klasifikace.export(root, StarCache.get(root))
                     return self.obj({"run": str(run), "rows": len(data["rows"]), "counts": data["counts"]})
-                except ValueError as exc:
-                    raise Problem(str(exc)) from exc
             if route == "/api/rating":
                 profile = server.projects.get(body.get("id"))
                 value = body.get("value") or ""
                 note = body.get("note")
                 if not isinstance(body.get("key"), str) or not isinstance(value, str) or note is not None and not isinstance(note, str):
                     raise Problem("Neplatné hodnocení fitu.")
-                path = ratings_path(profile, body.get("id"))
-                try:
-                    knihovna.save_rating(path, body["key"], value, note)
-                except ValueError as exc:
-                    raise Problem(str(exc)) from exc
-                if is_library(profile):
-                    knihovna.apply_ratings(lib_root(profile))
-                    StarCache.changed()
+                path = ratings_path(profile, body.get("id"), server.projects.state)
+                with knihovna.manual_lock:
+                    ratings = knihovna.save_rating(path, body["key"], value, note)
+                    if is_library(profile):
+                        StarCache.changed()
+                        knihovna.apply_ratings(lib_root(profile), ratings)
                 return self.obj({"key": body["key"], "rating": value, "file": str(path)})
             if route in {"/api/stars/remove", "/api/stars/restore"}:
                 profile = server.projects.get(body.get("id"))
@@ -1949,7 +1979,12 @@ class Handler(BaseHTTPRequestHandler):
             if not is_library(p):
                 return self.obj({"library": False, "stars": []})
             removed = sum(1 for _ in (lib_root(p) / "odebrane").glob("*/TIC_*"))
-            return self.obj({"library": True, "stars": StarCache.get(lib_root(p), q.get("refresh") == "1"),
+            root = lib_root(p)
+            rows = StarCache.get(root, q.get("refresh") == "1", preview=q.get("preview") == "1")
+            with StarCache.lock:
+                key = _norm(root)
+                preview = rows is not StarCache.rows.get(key) or StarCache.stamp.get(key) != StarCache.generation
+            return self.obj({"library": True, "stars": rows, "preview": preview,
                              "removed_count": removed,
                              "selected": p.get("targets") or [], "root": str(lib_root(p))})
         if route == "/api/star":
@@ -1994,6 +2029,8 @@ class Handler(BaseHTTPRequestHandler):
         if route in {"/api/classification", "/api/classification/star"}:
             if not is_library(p):
                 raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
+            if route == "/api/classification" and q.get("refresh") == "1":
+                StarCache.changed()
             result = ClassCache.get(lib_root(p))
             if route == "/api/classification":
                 return self.obj(classification_summary(result))
@@ -2010,7 +2047,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj({"runs": list_runs(p)})
         if route == "/api/gallery":
             root = normalized_fit_dir(p, q)
-            rated = ratings_path(p, pid)
+            rated = ratings_path(p, pid, server.projects.state)
             if is_library(p) and same_dir(root, library_all_orbits(p)):
                 return self.obj(with_ratings(library_gallery(p), rated) | {"directory": str(root), "exported": False})
             source = orbit_source(root)

@@ -1010,14 +1010,15 @@ def neighbourhood_panels(axes,modes,curve,reference):
                 ax.axvline(other-f0,color="#285f8f",ls=":",lw=.8)
                 ax.text(other-f0,ax.get_ylim()[1]*.92,f"F{j+1}",fontsize=7,color="#285f8f",ha="center")
         res=1/span
-        ax.axvspan(-res/2,res/2,color="#285f8f",alpha=.08,lw=0)
+        ax.axvspan(-res/2,res/2,color="#285f8f",alpha=.16,lw=0)
+        for edge in (-res/2,res/2): ax.axvline(edge,color="#285f8f",lw=.6,alpha=.45)
         ax.set(xlim=(-half,half),xlabel=f"f − {f0:.5f} [d⁻¹]  (pás = rozlišení 1/T)",ylabel=f"{identity}\nAmplitude [ppm]")
         ax.legend(fontsize=7,loc="upper right")
 
 
 def evolution_plot(rows,mode,output,title,curve=None,reference=None):
     spectrum=curve is not None and reference is not None and mode=="pm"
-    key=digest([rows,mode,"evolution_v2",
+    key=digest([rows,mode,"evolution_v3",
                 [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None])
     if figure_cached(output,key): return str(output)
     plt=plot_modules(); modes=list(dict.fromkeys(row["mode"] for row in rows))

@@ -30,6 +30,8 @@ import re
 import shutil
 import sqlite3
 from contextlib import contextmanager
+import tempfile
+import threading
 import subprocess
 import sys
 
@@ -128,16 +130,78 @@ def read_csv(path):
         return []
 
 
-def write_csv(path, rows, fields=None):
+# Serializace celého cyklu načíst → změnit → uložit v lokálním serveru.
+manual_lock = threading.RLock()
+
+
+def manual_rows(path, fields, problems=None):
+    """Ruční záznamy (verdikty, hodnocení). Jen chybějící soubor znamená prázdný seznam.
+
+    problems=None (před zápisem): poškozený soubor vyvolá chybu a nic se nepřepíše.
+    problems=[] (jen čtení pro zobrazení): poškozené řádky se přeskočí a do seznamu se zapíše varování,
+    aby jeden vadný řádek nezablokoval celou stránku. Soubor se nemění."""
+    try:
+        stream = Path(path).open(encoding="utf-8-sig", newline="")
+    except FileNotFoundError:
+        return []
+    with stream:
+        try:
+            reader = csv.DictReader(stream, strict=True)
+            if sorted(reader.fieldnames or []) != sorted(fields):
+                raise ValueError(f"Nesouhlasí hlavička souboru {path}. Zkontroluj původní CSV.")
+            rows = list(reader)
+        except (ValueError, csv.Error) as exc:
+            if problems is None:
+                raise ValueError(str(exc)) from exc
+            problems.append(f"{exc} Čtu jen použitelné řádky; soubor se nezmění, dokud ho neopravíš.")
+            return [{k: (r.get(k) or "") for k in fields} for r in read_csv(path) if isinstance(r, dict) and r.get(fields[0])]
+    bad = [i for i, r in enumerate(rows) if None in r or None in r.values()]
+    if bad:
+        if problems is None:
+            raise ValueError(f"Neúplný řádek v souboru {path}. Zápis zastaven.")
+        problems.append(f"{path}: přeskočeno {len(bad)} neúplných řádků (řádek {bad[0] + 2}…). Soubor se nezměnil.")
+        rows = [r for i, r in enumerate(rows) if i not in set(bad)]
+    return rows
+
+
+@contextmanager
+def atomic_output(path, binary=False):
+    """Unikátní dočasný soubor na stejném disku, uzavřený před výměnou i ve Windows."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = fields or list(dict.fromkeys(k for r in rows for k in r))
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8", newline="") as stream:
+    options = dict(mode="wb") if binary else dict(mode="w", encoding="utf-8", newline="")
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, **options)
+    try:
+        with stream:
+            yield stream
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stream.name, path)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+
+
+def write_csv(path, rows, fields=None):
+    if not fields:
+        rows = list(rows)
+        fields = list(dict.fromkeys(k for r in rows for k in r))
+    with atomic_output(path) as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
-    os.replace(tmp, path)
+
+
+def new_run(parent, suffix=""):
+    """Každý běh má vlastní adresář i při dvou exportech v jedné sekundě."""
+    base = stamp() + suffix
+    for i in range(10000):
+        folder = Path(parent) / (base if i == 0 else f"{base}_{i:04d}")
+        try:
+            folder.mkdir(parents=True)
+            return folder
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"Nelze vytvořit nový běh v {parent}")
 
 
 def run_engine(script, args):
@@ -204,7 +268,7 @@ def star_status(project, variability=None, reviews=None):
     auto_path = overview_dir(project) / "revize_automaticka" / "kandidati_automaticky.csv"
     auto_time = _mtime(auto_path)
     auto = {(_tic_upper(r.get("tic", "")), r.get("cadence", "")) for r in read_csv(auto_path)} if auto_time else set()
-    ratings = load_ratings(ratings_file(project))
+    ratings = load_ratings(ratings_file(project), [])      # jen čtení: vadný řádek nesmí zastavit seznam hvězd
     rated = defaultdict(set)
     for r in ratings.values():
         rated[r["tic"].upper()].add(RATINGS[r["hodnoceni"]])
@@ -430,11 +494,21 @@ def ratings_file(project):
     return overview_dir(project) / "orbity" / "hodnoceni_fitu.csv"
 
 
-def load_ratings(path):
+def load_ratings(path, problems=None):
+    """problems=None: přísně (před zápisem). Se seznamem: vadné řádky přeskočí a nahlásí (jen čtení)."""
     out = {}
-    for r in read_csv(path):
-        if r.get("hodnoceni") in RATINGS:
-            out[fit_key(r.get("tic"), r.get("cadence"), r.get("fit"))] = r
+    for r in manual_rows(path, RATING_FIELDS, problems):
+        try:
+            key = fit_key(r["tic"], r["cadence"], r["fit"])
+        except ValueError:
+            key = None
+        if key is None or key in out or not all((r["tic"], r["cadence"], r["fit"])) or r["hodnoceni"] not in RATINGS:
+            message = f"Neplatné nebo duplicitní hodnocení {key or r.get('tic')} v {path}."
+            if problems is None:
+                raise ValueError(message)
+            problems.append(message + " Řádek přeskočen.")
+            continue
+        out[key] = r
     return out
 
 
@@ -445,6 +519,11 @@ def save_rating(path, key, value, note=None):
     tic, cadence, fit = (key.split("/", 2) + ["", ""])[:3]
     if not tic or not cadence or not fit.startswith("fit_"):
         raise ValueError("Neplatný fit.")
+    with manual_lock:
+        return _update_rating(path, key, value, note, tic, cadence, fit)
+
+
+def _update_rating(path, key, value, note, tic, cadence, fit):
     rows = load_ratings(path)
     old = rows.pop(key, None) or {}
     if value:
@@ -459,7 +538,7 @@ def save_rating(path, key, value, note=None):
 def apply_ratings(project, ratings=None):
     """Sloupec „hodnoceni“ v prehled/orbity/souhrn_orbit.csv a výběry podle hodnocení
     (souhrn_orbit_dobre.csv, souhrn_orbit_ke_kontrole.csv, souhrn_orbit_spatne.csv) – bez procházení hvězd."""
-    ratings = load_ratings(ratings_file(project)) if ratings is None else ratings
+    ratings = load_ratings(ratings_file(project), []) if ratings is None else ratings
     folder = overview_dir(project) / "orbity"
     rows = read_csv(folder / "souhrn_orbit.csv")
     if not rows:

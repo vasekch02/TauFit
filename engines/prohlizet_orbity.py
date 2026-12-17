@@ -31,7 +31,12 @@ def tic(x):
     m = re.fullmatch(r'(?:TIC[_ ]*)?(\d+)', str(x), re.I)
     return 'TIC_' + str(int(m[1])) if m else str(x or '?')
 def link(path, out):
-    return quote(Path(os.path.relpath(path, out.parent)).as_posix(), safe='/')
+    try:
+        relative = os.path.relpath(path, out.parent)
+    except ValueError:
+        # Windows neumí relativní cestu mezi dvěma jednotkami.
+        return Path(path).resolve().as_uri()
+    return quote(Path(relative).as_posix(), safe='/')
 def csv_rows(path, issues):
     if not path.is_file(): return []
     try:
@@ -51,7 +56,13 @@ def collect(root, out, stars=None):
         error, d = '', {}
         try:
             d = json.loads((folder/'fit_result.json').read_text(encoding='utf-8-sig'))
-            if not isinstance(d, dict) or not isinstance(d.get('parameters'), dict):
+            if (not isinstance(d, dict) or not isinstance(d.get('parameters'), dict)
+                    or any(v is not None and not isinstance(v, dict) for v in d['parameters'].values())
+                    or any(not isinstance(d.get(k) or {}, dict) for k in ('diagnostics', 'arguments', 'joint_cadences', 'derived'))
+                    or not isinstance(d.get('modes') or [], list)
+                    or not all(isinstance(m, str) for m in d.get('modes') or [])
+                    or not isinstance(d.get('mode_checks') or [], list)
+                    or not all(isinstance(m, dict) for m in d.get('mode_checks') or [])):
                 raise ValueError('Neplatná struktura fit_result.json.')
         except (OSError, UnicodeError, ValueError) as e: error, d = str(e), {}
         t, c = tic(d.get('target', folder.parent.parent.name)), str(d.get('cadence', folder.parent.name))
@@ -68,7 +79,7 @@ def collect(root, out, stars=None):
     summaries = csv_rows(root/'souhrn_orbit.csv', issues)
     seen = set()
     for i, s in enumerate(summaries):
-        t, c = tic(s.get('tic')), s.get('cadence', '?')
+        t, c = tic(s.get('tic')), s.get('cadence') or '?'
         seen.add((t,c))
         r = by_fit.get((t,c,Path(s.get('result_folder') or '').name))
         if s.get('status') != 'not_fitted' and r is not None:
@@ -82,7 +93,7 @@ def collect(root, out, stars=None):
                  parameters={k:{'value':num(s.get(k)), 'sigma':num(s.get('sigma_'+k))} for k in PARAMS})
         items.append(r)
     for i, e in enumerate(csv_rows(root/'chyby.csv', issues)):
-        t, c = tic(e.get('tic')), e.get('cadence','?')
+        t, c = tic(e.get('tic')), e.get('cadence') or '?'
         if (t,c) in seen: continue
         seen.add((t,c))
         items.append(dict(id=f'chyba:{i}', tic=t, cadence=c, current=True, kind='failed',

@@ -24,7 +24,6 @@ import copy
 from datetime import datetime
 import json
 import math
-import os
 from pathlib import Path
 import sys
 
@@ -101,9 +100,6 @@ def alias_of(P, ref):
 
 def run_fit(F, data, args, rules, groups, full_payload):
     """Vlastní kontrola na načtených datech (TimingData) – testovatelné i na syntetických datech."""
-    loo = rules.get("loo", {})
-    need, kmax = loo.get("prediction_delta_chi2_min", 9.0), loo.get("parameter_sigma_max", 3.0)
-    ksig = rules["support"]["scale_sigma_k"]; snr_min = rules["support"]["scale_snr_min"]
     params = full_payload["parameters"]
     P0, sP0 = params["P_orb_days"]["value"], params["P_orb_days"]["sigma"]
     x0, sx0 = params["a1_sini_c_s"]["value"], params["a1_sini_c_s"]["sigma"]
@@ -141,31 +137,13 @@ def run_fit(F, data, args, rules, groups, full_payload):
         except np.linalg.LinAlgError as exc:
             entry.update(state="nelze vyhodnotit", reason="předpověď: " + str(exc))
             out["groups"].append(entry); continue
-        consistent = abs(pred["scale"] - 1) <= ksig * pred["sigma_scale"]
-        informative = abs(pred["scale"]) / pred["sigma_scale"] >= snr_min if pred["sigma_scale"] > 0 else False
-        predicted = consistent and informative and pred["delta_chi2_pred"] >= need
-        params_ok = dP <= kmax and dx <= kmax
-        state = ("předpověď potvrzena" if predicted and params_ok else
-                 "v rozporu" if (informative and not consistent) or (informative and not params_ok) else
-                 "nestabilní parametry" if not params_ok else "neinformativní (slabá série)")
-        rivals = [a for a in result.alternatives if a["delta_chi2"] < 9]
-        entry.update(state=state, P=P, sigma_P=float(err[0]), x=x, sigma_x=float(err[1]), e=float(theta[2]),
-                     delta_P_sigma=dP, delta_x_sigma=dx, alias=alias_of(P, P0), competing_periods=rivals,
+        rivals = [a for a in result.alternatives if a["delta_chi2"] < rules["orbit"]["alternative_delta_chi2_min"]]
+        entry.update(P=P, sigma_P=K.num(err[0]), x=x, sigma_x=K.num(err[1]), e=float(theta[2]),
+                     delta_P_sigma=K.num(dP), delta_x_sigma=K.num(dx), alias=alias_of(P, P0), competing_periods=rivals,
                      chi2=result.chi2, dof=result.dof, n_used=len(rest.rows), **pred)
+        entry["state"] = K.prediction_state(entry, rules)
         out["groups"].append(entry)
-    supporting = [e for e in out["groups"] if e["supports"]]
-    if any(e["state"] in ("v rozporu", "nestabilní parametry") for e in out["groups"]):
-        stable = False
-    elif not supporting or any(e["state"] == "nelze vyhodnotit" for e in supporting):
-        stable = None
-    else:
-        stable = all(e["state"] == "předpověď potvrzena" for e in supporting)
-    counts = {}
-    for e in out["groups"]:
-        counts[e["state"]] = counts.get(e["state"], 0) + 1
-    out.update(stable=stable, summary=("stabilní" if stable else "nestabilní" if stable is False else "nelze vyhodnotit")
-               + " (" + ", ".join(f"{k}: {v}" for k, v in counts.items()) + ")")
-    return out
+    return K.summarize_loo(out)
 
 
 def run_star(project, tic, rules=None, star_rows=None):
@@ -184,9 +162,8 @@ def run_star(project, tic, rules=None, star_rows=None):
         result["note"] += " Soubory podkladů byly od fitu znovu zapsány; měření ověřena shodou χ² s uloženými parametry."
     folder = K.classification_dir(project) / "vynechani_modu"
     folder.mkdir(parents=True, exist_ok=True)
-    tmp = folder / f"{tic}.json.tmp"
-    tmp.write_text(json.dumps(result, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
-    os.replace(tmp, folder / f"{tic}.json")
+    with knihovna.atomic_output(folder / f"{tic}.json") as stream:
+        json.dump(result, stream, ensure_ascii=False, indent=1, default=float, allow_nan=False)
     return result
 
 

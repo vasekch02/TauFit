@@ -933,6 +933,7 @@ def fit_orbit(data, args, progress=None, extra_guess=None):
     delta_bic = (null_chi2+nuisance.shape[1]*np.log(len(data.time))) - (score+len(theta)*np.log(len(data.time)))
     diagnostics = dict(period_bounds_days=[pmin,pmax], period_seeds_days=seeds,
         cycles_covered=cycles_covered, maximum_orbital_phase_gap=phase_gap,
+        maximum_segment_days=float(np.max(data.widths)),
         null_ephemeris_chi2=null_chi2, delta_BIC_null_minus_orbit=delta_bic,
         covariance_rank=rank, n_parameters=len(theta), converged_starts=len(solutions),
         maximum_quadrature_difference_sigma=quadrature_error_sigma,
@@ -1078,6 +1079,51 @@ def plot_fit(data, result, output, title, show=False):
         plt.close(fig)
 
 
+REJECTION_TEXT = {
+    "mode_not_selected": "mód nevybrán (ruční revize nebo --modes)",
+    "not_pm": "není měření PM",
+    "missing_or_invalid_measurement": "chybějící nebo neplatné měření",
+    "invalid_segment_interval": "neplatné hranice segmentu",
+    "phase_outside_safe_wrapped_interval": "fáze mimo bezpečný rozsah (riziko přeskoku o cyklus)",
+    "phase_delay_sign_or_units_mismatch": "nesoulad fáze a zpoždění v exportu",
+    "low_segment_coverage": "malé pokrytí segmentu daty",
+    "low_pulsation_amplitude_significance": "slabá amplituda pulsace v segmentu",
+    "mode_has_too_few_good_segments": "mód má po kontrole kvality málo segmentů",
+    "joint_overlap_prefer_shorter_cadence": "překryv s kratší kadencí (stejné fotony)",
+    "joint_mode_too_few_segments_after_overlap_selection": "po vyřazení překryvů málo segmentů módu",
+    "weak_amplitude_formal_significance": "příznak analýzy: slabá amplituda",
+    "phase_poorly_constrained": "příznak analýzy: špatně určená fáze",
+}
+REJECTION_FIELDS = ["kadence", "mod", "segment", "t_start_btjd", "t_mid_btjd", "t_end_btjd", "duvod", "duvod_kod", "prekryv_s"]
+
+
+def save_rejections(output, data, job):
+    """Úsporně: vyřazená měření PM s důvodem (vyrazena_pm.csv) a přehled kadencí společného fitu
+    (kontrola_kadenci.csv). Nevybrané módy jsou jedním řádkem za kadenci a mód, ne po segmentech."""
+    rows, unselected = [], {}
+    for r in data.rejected:
+        cadence = str(r.get('source_cadence') or job.get('cadence') or '')
+        mode = str(r.get('source_mode') or r.get('mode') or '')
+        codes = [c for c in str(r.get('rejection_reason') or '').split(';') if c]
+        if codes == ['mode_not_selected']:
+            unselected[(cadence, mode)] = unselected.get((cadence, mode), 0) + 1
+            continue
+        rows.append(dict(kadence=cadence, mod=mode, segment=r.get('source_segment') or r.get('segment', ''),
+                         t_start_btjd=r.get('t_start_btjd', ''), t_mid_btjd=r.get('t_mid_btjd', ''), t_end_btjd=r.get('t_end_btjd', ''),
+                         duvod='; '.join(REJECTION_TEXT.get(c, c) for c in codes), duvod_kod=';'.join(codes),
+                         prekryv_s=r.get('overlap_with', '')))
+    rows.sort(key=lambda r: (r['kadence'], r['mod'], number(r['t_mid_btjd'], 0)))
+    rows = [dict(kadence=c, mod=m, segment=f"všech {n} segmentů", duvod=REJECTION_TEXT['mode_not_selected'],
+                 duvod_kod='mode_not_selected') for (c, m), n in sorted(unselected.items())] + rows
+    save_csv(output/'vyrazena_pm.csv', rows, REJECTION_FIELDS)
+    if data.joint_info:
+        fields = ['cadence', 'cadence_s', 'status', 'used_segments', 'used_measurements', 'excluded_overlap_segments',
+                  'excluded_low_count_segments', 'good_segments_before_overlap', 'used_modes', 'modes_below_minimum_after_overlap']
+        save_csv(output/'kontrola_kadenci.csv',
+                 [{k: (' '.join(map(str, s.get(k))) if isinstance(s.get(k), list) else s.get(k, '')) for k in fields}
+                  for s in data.joint_info['sources']], fields)
+
+
 def save_outputs(data, result, output, job, args, snapshot, key):
     output.mkdir(parents=True, exist_ok=True)
     diagnostics = mode_diagnostics(data, result)
@@ -1118,6 +1164,7 @@ def save_outputs(data, result, output, job, args, snapshot, key):
             cadence_checks.append(dict(source, chi2_contribution=float(np.sum(whitened[mask]**2)), weighted_residual_rms_s=rms))
         payload['cadence_checks'] = cadence_checks
     plot_fit(data, result, output/'orbita.png', f"{job['tic']} / {job['cadence']}", args.show)
+    save_rejections(output, data, job)
     snapshot.verify()
     save_json(output/'fit_result.json', payload)
     names = ['fit_result.json', 'orbita.png']

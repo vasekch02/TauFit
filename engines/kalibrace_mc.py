@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import copy
 import csv
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
@@ -279,6 +278,12 @@ def _work(index):
     return realization(_STATE, index)
 
 
+def mean_seconds(rows):
+    """Průměrné trvání jedné realizace z jejího vlastního měření (souběžní pracovníci se pak dělí zvlášť)."""
+    vals = [float(r["seconds"]) for r in rows if K.num(r.get("seconds")) is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
 # ------------------------------------------------------------------ statistika
 
 def clopper_pearson(k, n, level=0.95):
@@ -296,7 +301,7 @@ def fap_summary(rows, observed):
     B = len(ok)
     r = sum(1 for x in ok if float(x["delta_chi2"]) >= observed)
     lo, hi = clopper_pearson(r, B)
-    failed = sum(1 for x in rows if x["status"] != "ok")
+    failed = len(rows) - B
     return dict(B=B, r=r, failed=failed, FAP=(r + 1) / (B + 1),
                 FAP_if_failed_exceed=(r + failed + 1) / (B + failed + 1),
                 failed_fraction=failed / len(rows) if rows else None,
@@ -361,6 +366,90 @@ def calibration_dir(project):
     return knihovna.overview_dir(project) / "kalibrace"
 
 
+def validated_params(params):
+    """Stejné meze v rozhraní i v příkazové řádce, bez tichého krácení seznamů."""
+    if not isinstance(params, dict):
+        raise ValueError("Chybí parametry simulace.")
+    clean = {}
+    for key, value in params.items():
+        if key not in DEFAULTS:
+            raise ValueError(f"Neznámý parametr simulace {key}.")
+        if value is None and key == "red_amplitude_s":
+            continue
+        if key == "inj_noise":
+            if value not in ("bily", "korelovany"):
+                raise ValueError("Neznámý druh šumu.")
+            clean[key] = value
+            continue
+        multiple = isinstance(DEFAULTS[key], list)
+        values = value if multiple else [value]
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"Zadej neprázdný seznam hodnot pro {key}.")
+        if any(type(x) not in (int, float) or K.num(x) is None or x < 0 for x in values):
+            raise ValueError(f"Parametr {key} musí obsahovat konečná nezáporná čísla.")
+        if multiple and len(set(values)) != len(values):
+            raise ValueError(f"Duplicitní hodnoty v {key}. Použij desetinnou tečku.")
+        clean[key] = [float(x) for x in values] if multiple else float(value)
+    p = dict(DEFAULTS, **clean)
+    if p["red_common_fraction"] > 1 or p["red_timescale_d"] <= 0:
+        raise ValueError("Společná složka musí být mezi 0 a 1 a časová škála musí být kladná.")
+    if p["beat_ratio_min"] > p["beat_ratio_max"] or not 0 < p["am_period_min_d"] <= p["am_period_max_d"]:
+        raise ValueError("Zkontroluj pořadí mezí amplitud a period modulace.")
+    if any(x >= 1 for x in p["inj_e"]):
+        raise ValueError("Excentricita musí být v rozsahu 0 ≤ e < 1.")
+    if any(p[k] < 1 or p[k] % 1 for k in ("inj_periods", "points_per_segment")):
+        raise ValueError("Počty period a bodů musí být kladná celá čísla.")
+    if p["inj_periods"] * len(p["inj_x_factors"]) * len(p["inj_e"]) > 1_000_000:
+        raise ValueError("Počet buněk přesahuje limit jednoho milionu realizací.")
+    return clean
+
+
+def read_checkpoint(path, n, injection=None):
+    """Změna délky běhu nesmí do souhrnu přimíchat další indexy ani jinou mřížku."""
+    if not path.exists() or path.stat().st_size == 0:
+        return {}
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        if reader.fieldnames != FIELDS:
+            raise ValueError(f"Nesouhlasí hlavička simulací v {path}. Soubor zůstal beze změny.")
+        done = {}
+        for r in reader:
+            if None in r or None in r.values() or not r["index"].isdigit() or r["status"] not in ("ok", "failed"):
+                raise ValueError(f"Poškozené simulace v {path} na řádku {reader.line_num}.")
+            i = int(r["index"])
+            if i >= n:
+                continue
+            if i in done:
+                raise ValueError(f"Duplicitní realizace {i} v {path}.")
+            if r["status"] == "ok":
+                if any(K.num(r[k]) is None for k in ("delta_chi2", "delta_bic", "P")):
+                    raise ValueError(f"Neplatný výsledek simulace {i} v {path}.")
+                if injection is not None and tuple(K.num(r[k]) for k in ("inj_P", "inj_x", "inj_e")) != injection[i]:
+                    raise ValueError(f"Realizace {i} patří k jiné injekci v {path}.")
+            done[i] = r
+    return done
+
+
+def white_reference(project, tic, settings):
+    """Jediný kompatibilní běh. Nesčítat opakování se stejným semínkem ani různé fity."""
+    candidates = []
+    for path in (calibration_dir(project) / "bily" / tic).glob("*/souhrn.json"):
+        rec = K._json(path)
+        if not isinstance(rec, dict) or rec.get("scenario") != "bily" or rec.get("tic") != tic:
+            continue
+        if not settings.get("fit_key") or rec.get("fit_key") != settings["fit_key"]:
+            continue
+        if any((rec.get("settings") or {}).get(k) != settings.get(k) for k in ("search", "code")):
+            continue
+        if rec.get("B") and rec.get("planned"):
+            candidates.append((rec["B"], rec.get("created", ""), path, rec))
+    if not candidates:
+        return [], None
+    _, _, path, rec = max(candidates, key=lambda x: x[:3])
+    rows = read_checkpoint(path.with_name("realizace.csv"), rec["planned"])
+    return list(rows.values()), rec["run"]
+
+
 def run_star(project, tic, scenario, n, seed, workers, params, pilot=0, star_rows=None, log=print):
     project = Path(project)
     rules = K.load_rules(project)
@@ -372,7 +461,7 @@ def run_star(project, tic, scenario, n, seed, workers, params, pilot=0, star_row
     row = data_row[0]
     F, payload, args, data, _ = knihovna.load_fit_data(row["fit"]["folder"], knihovna.stars_dir(project) / tic)
     args.quiet = True
-    p = dict(DEFAULTS, **{k: v for k, v in (params or {}).items() if v is not None})
+    p = dict(DEFAULTS, **validated_params(params if params is not None else {}))
     drift = not getattr(args, "no_drift", False)
     observed = float(payload["diagnostics"]["null_ephemeris_chi2"] - payload["chi2"])
     base = h0_mean(F, data, drift)
@@ -395,11 +484,15 @@ def run_star(project, tic, scenario, n, seed, workers, params, pilot=0, star_row
     settings = dict(scenario=scenario, seed=seed, params=p, fit_key=payload.get("key"), code=CODE_VERSION,
                     search={k: getattr(args, k, None) for k in ("period_min", "period_max", "period_peaks", "samples_per_peak",
                                                                  "starts_per_period", "max_nfev", "e_max", "no_drift", "window", "covariance")})
+    if injection is not None:
+        # Index i označuje jinou buňku, pokud se změní počet opakování na buňku.
+        settings["grid_repetitions"] = per
+        settings["grid"] = grid
     run_id = hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()[:12]
     folder = calibration_dir(project) / scenario / tic / run_id
     folder.mkdir(parents=True, exist_ok=True)
     results = folder / "realizace.csv"
-    done = {int(r["index"]): r for r in knihovna.read_csv(results)}
+    done = read_checkpoint(results, n, injection)
     todo = [i for i in range(n) if i not in done]
     if pilot:
         todo = todo[:pilot]
@@ -407,8 +500,12 @@ def run_star(project, tic, scenario, n, seed, workers, params, pilot=0, star_row
         + (f"; Δχ²_obs = {observed:.3f}" if scenario != "citlivost" else f"; mřížka {len(set(injection))} buněk"))
     state = (F, data, args, scenario, p, seed, base, injection)
     new = []
-    started = time.perf_counter()
-    new_file = not results.is_file()
+    new_file = not results.is_file() or results.stat().st_size == 0
+    if not new_file and todo:
+        with results.open("rb") as stream:
+            stream.seek(-1, 2)
+            if stream.read(1) not in (b"\n", b"\r"):
+                raise ValueError(f"Nedokončený poslední řádek simulací v {results}. Zápis zastaven.")
     with results.open("a", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS, extrasaction="ignore")
         if new_file:
@@ -420,43 +517,40 @@ def run_star(project, tic, scenario, n, seed, workers, params, pilot=0, star_row
                 writer.writerow(r); stream.flush()
                 new.append(r)
                 if k % max(1, min(50, len(todo) // 20 or 1)) == 0 or k == len(todo):
-                    rate = (time.perf_counter() - started) / k
-                    left = (n - len(done) - k) * rate
+                    left = (n - len(done) - k) * mean_seconds(new) / max(1, workers)
                     log(f"  [{len(done) + k}/{n}] {k} nových; zbývá odhadem {left / 3600:.1f} h" if left > 600 else
                         f"  [{len(done) + k}/{n}] {k} nových; zbývá odhadem {left / 60:.1f} min")
         finally:
             if pool:
                 pool.shutdown(cancel_futures=True)
     all_rows = list(done.values()) + new
-    elapsed = time.perf_counter() - started
-    per = elapsed / len(new) if new else None
+    per = mean_seconds(new)      # trvání jedné realizace; celý běh ≈ per · n / pracovníci
     summary = dict(tic=tic, fit=row["fit"]["id"], fit_key=payload.get("key"), scenario=scenario, scenario_text=SCENARIOS[scenario],
                    run=run_id, seed=seed, planned=n, settings=settings, created=datetime.now().astimezone().isoformat(timespec="seconds"),
                    seconds_per_realization=per, estimate_hours_all=(per * n / max(1, workers) / 3600) if per else None,
                    conditional="FAP je podmíněná na ručním výběru módů (nereprodukuje se) a na nastavení hledání shodném s fitem.",
                    inputs_identical=payload.get("_inputs_identical", True))
     if scenario == "citlivost":
-        white_rows = []
-        for f in (calibration_dir(project) / "bily" / tic).glob("*/realizace.csv"):
-            white_rows += knihovna.read_csv(f)
+        white_rows, summary["white_run"] = white_reference(project, tic, settings)
         crit = critical_delta_chi2(white_rows)
         summary.update(critical_delta_chi2_fap_1e3=crit, criterion=f"ΔBIC > {rules['B']['delta_bic_min']}" + (f" a Δχ² ≥ {crit:.2f} (FAP 0,001 z bílého šumu)" if crit else " (kalibrovaná mez Δχ² zatím není – málo realizací bílého šumu)"),
                        table=sensitivity_table(all_rows, rules, crit, float(np.ptp(data.time)), p["period_tolerance"]),
                        noise=p["inj_noise"])
     else:
         summary.update(fap_summary(all_rows, observed))
-    (folder / "souhrn.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+    with knihovna.atomic_output(folder / "souhrn.json") as stream:
+        json.dump(summary, stream, ensure_ascii=False, indent=1, default=float, allow_nan=False)
     write_overview(project)
     return summary
 
 
-def latest_summaries(project):
+def latest_summaries(project, *, by_fit=False):
     out = {}
     for path in calibration_dir(project).glob("*/TIC_*/*/souhrn.json"):
         s = K._json(path)
-        if not s:
+        if not isinstance(s, dict) or not s.get("tic") or s.get("scenario") not in SCENARIOS:
             continue
-        key = (s["tic"], s["scenario"])
+        key = (s["tic"], s["scenario"], s.get("fit_key")) if by_fit else (s["tic"], s["scenario"])
         if key not in out or (s.get("B", 0), s.get("created", "")) > (out[key].get("B", 0), out[key].get("created", "")):
             out[key] = dict(s, path=str(path))
     return out

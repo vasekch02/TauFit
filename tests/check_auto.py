@@ -168,6 +168,8 @@ def main():
             assert len(summary["rows"]) == 1 and summary["rows"][0]["proposal"] in ("A", "B"), summary["rows"]
             detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
             assert detail["evaluation"]["comparison"]["stored_matches"] is True and detail["evaluation"]["independent"] >= 2, detail["proposal_reason"]
+            rejected = list(csv.DictReader((Path(detail["fit"]["folder"]) / "vyrazena_pm.csv").open(encoding="utf-8-sig")))
+            assert all(r["duvod"] and r["duvod_kod"] for r in rejected), rejected[:3]
             assert not (project / "prehled" / "klasifikace").exists(), "opening the overview must not write anything"
             loo = call("/api/start", {"id": pid, "kind": "loo", "options": {"tics": [f"TIC_{ck.TIC}"]}})
             while time.time() < deadline + 1200:

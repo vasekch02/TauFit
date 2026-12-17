@@ -909,6 +909,7 @@ def fit_orbit(data, args, progress=None, extra_guess=None):
     delta_bic = (null_chi2+nuisance.shape[1]*np.log(len(data.time))) - (score+len(theta)*np.log(len(data.time)))
     diagnostics = dict(period_bounds_days=[pmin,pmax], period_seeds_days=seeds,
         cycles_covered=cycles_covered, maximum_orbital_phase_gap=phase_gap,
+        maximum_segment_days=float(np.max(data.widths)),
         null_ephemeris_chi2=null_chi2, delta_BIC_null_minus_orbit=delta_bic,
         covariance_rank=rank, n_parameters=len(theta), converged_starts=len(solutions),
         maximum_quadrature_difference_sigma=quadrature_error_sigma,

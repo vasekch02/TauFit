@@ -234,6 +234,13 @@ def _work(index):
     return realization(_STATE, index)
 
 
+def mean_seconds(rows):
+    """Průměrné trvání jedné realizace z jejího vlastního měření. Pracovníci běží souběžně, proto se
+    odhad zbývajícího času dělí jejich počtem (dřív se paralelní běh započítal dvakrát nebo vůbec)."""
+    vals = [float(r["seconds"]) for r in rows if K.num(r.get("seconds")) is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
 # ------------------------------------------------------------------ vyhodnocení
 
 def wilson(k, n, z=1.96):
@@ -469,7 +476,6 @@ def run(project, params=None, seed=1, workers=1, pilot=0, log=print):
         f"{len(p['q_grid'])} Q × {p['reps']}), hotovo {len(done)}, teď {len(todo)}, pracovníků {workers}; detekce ΔBIC > {threshold:g}")
     state = (F, templates, cells, args, seed, p)
     new = []
-    started = time.perf_counter()
     fresh = not results.is_file()
     with results.open("a", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS, extrasaction="ignore")
@@ -483,13 +489,13 @@ def run(project, params=None, seed=1, workers=1, pilot=0, log=print):
                 writer.writerow(r); stream.flush()
                 new.append(r)
                 if k % max(1, min(50, len(todo) // 20 or 1)) == 0 or k == len(todo):
-                    left = (len(cells) - len(done) - k) * (time.perf_counter() - started) / k
+                    left = (len(cells) - len(done) - k) * mean_seconds(new) / max(1, workers)
                     log(f"  [{len(done) + k}/{len(cells)}] zbývá odhadem " + (f"{left / 3600:.1f} h" if left > 600 else f"{left / 60:.1f} min"))
         finally:
             if pool:
                 pool.shutdown(cancel_futures=True)
     rows = [dict(r) for r in done.values()] + new
-    per = (time.perf_counter() - started) / len(new) if new else None
+    per = mean_seconds(new)      # trvání jedné realizace (měřené v pracovníkovi); celý běh = per · počet / pracovníci
     det_map = detection_map(rows, threshold, p["period_tolerance"])
     qtab = q_table(det_map, templates, p)
     data = K.classify_project(project, None, rules)
