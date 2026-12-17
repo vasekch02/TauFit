@@ -262,6 +262,21 @@
           <p id="classHint" class="muted fine"></p>
           <div id="classTable" class="table-wrap"></div>
         </section>
+        <section class="card">
+          <details class="advanced" id="sensBox"><summary>Obecná citlivost metody – simulace na umělých datech (volitelné, náročné)</summary>
+            <p class="muted fine">Jak velkou orbitu metoda spolehlivě najde – obecně, ne jen u jedné hvězdy. Simuluje se v bezrozměrných veličinách: <b>Q = x·√(N/2)/σ_τ</b> (síla signálu vůči šumu zpoždění; očekávané Δχ² ≈ Q²) a <b>P/T</b> (perioda vůči délce pozorování). Šablony pozorování (základna, délka segmentu, počet módů, pokrytí dat) se odvodí ze vzorku. Do umělých dat se vloží orbita a proběhne stejné hledání jako u fitu; detekce = ΔBIC nad prahem třídy B. Výsledek: mapa úspěšnosti detekce a pro každou hvězdu limit <b>x₉₀</b> – nejmenší orbita, kterou by metoda u jejích dat našla v 90 % případů (podle jejího N, σ_τ, základny a pokrytí; v režimu přeškálovaných chyb s σ_τ·√χ²_red).</p>
+            <p class="muted fine">Jedna realizace trvá zhruba jako jeden orbitální fit; výchozí nastavení je asi 1300 realizací. Nejdřív spusť <b>pilot</b> (odhad času). Přerušený běh se stejným nastavením pokračuje; když jsou simulace hotové, nové spuštění jen přepočítá limity hvězd (např. po změně režimu chyb nebo po nových analýzách). Ověř to simulací citlivosti na datech 2–3 konkrétních hvězd (Monte Carlo v detailu hvězdy).</p>
+            <div class="fields">
+              <label>Opakování v každé buňce mřížky<input id="sensReps" type="number" min="1" max="200" value="6"></label>
+              <label>Pracovníci (jádra)<input id="sensWorkers" type="number" min="1" value="1"></label>
+              <label>Semínko<input id="sensSeed" type="number" min="0" value="1"></label>
+              <label class="check"><input id="sensEcc" type="checkbox" checked> i výstředné orbity (e = 0,5)</label>
+            </div>
+            <div class="row actions"><button id="sensPilot" class="outline tiny">Pilot: odhad času (3 realizace)</button><button id="sensRun" class="primary tiny">Spustit simulace</button><button id="sensReload" class="outline tiny">Načíst výsledky</button><button data-open="sensitivity" class="text-btn">Otevřít složku výstupů</button></div>
+            <p id="sensHint" class="muted fine"></p>
+            <div id="sensBody"></div>
+          </details>
+        </section>
         <section id="classDetail" class="card" hidden>
           <div class="line"><h2 id="classTitle"></h2><span id="classPills" class="row"></span></div>
           <p id="classReason"></p>

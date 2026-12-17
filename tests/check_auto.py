@@ -218,6 +218,23 @@ def main():
             png = urlopen(Request(url + f"/api/statistics/figure?id={pid}&name={stats['grafy'][0]}", headers=h), timeout=60).read()
             assert png[:4] == b"\x89PNG"
             print("Sample statistics through the app:", stats["pocet_rad_modu"], "mode rows,", len(stats["grafy"]), "figures")
+            # generic sensitivity (synthetic data): pilot through the app reads the real PM data of the sample
+            job = call("/api/start", {"id": pid, "kind": "sensitivity", "options": {"reps": 1, "workers": 1, "pilot": 1, "eccentric": False}})
+            while time.time() < deadline + 3600:
+                v = call(f"/api/job?job={job['id']}")
+                if v["code"] is not None: break
+                time.sleep(2)
+            text = "\n".join(v["log"])
+            assert v["code"] == 1 and v["status"] == "attention" and "neúplné" in text and "Vlastnosti dat" in text, text[-3000:]
+            sens = call(f"/api/sensitivity?id={pid}")["summary"]
+            assert sens["done"] == 1 and sens["sample"]["pouzitelnych"] >= 1 and sens["sample"]["hvezd"] == 1 and sens["grafy"], sens["sample"]
+            data_rows = list(csv.DictReader((Path(sens["folder"]) / "vlastnosti_dat.csv").open(encoding="utf-8")))
+            ok_rows = [r for r in data_rows if r["status"] == "ok"]
+            assert ok_rows and all(int(r["N"]) >= 12 and float(r["sigma_med_s"]) > 0 for r in ok_rows), data_rows
+            assert len(sens["templates"]) == 1 and abs(sens["templates"][0]["baseline_d"] - float(ok_rows[0]["span_d"])) <= 25, (sens["templates"], ok_rows)
+            png = urlopen(Request(url + f"/api/sensitivity/figure?id={pid}&name={sens['grafy'][0]}", headers=h), timeout=60).read()
+            assert png[:4] == b"\x89PNG"
+            print("Generic sensitivity pilot through the app:", sens["templates"][0]["label"])
             print("Chain status, 'dopočítat' with nothing to do, remove/restore through the app verified.")
         finally:
             server.kill(); log.close()

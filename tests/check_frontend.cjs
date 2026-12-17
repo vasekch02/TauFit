@@ -82,6 +82,11 @@ const req=async (url,opt)=>{
   if(u.pathname==='/api/classification/rules'){classSummary.rules={...body.rules};return result({rules:classSummary.rules});}
   if(u.pathname==='/api/classification/star')return result(classStar);
   if(u.pathname==='/api/artifact')return new Response('',{status:404});
+  if(u.pathname==='/api/sensitivity')return result({folder:'/k/prehled/kalibrace/obecna/abc',summary:{run:'abc',created:'dnes',done:10,planned:12,complete:false,
+    threshold:6,rescale_errors:true,sample:{hvezd:5},seconds_per_realization:20,estimate_hours_all:1.5,grafy:[],
+    templates:[{id:'t1',coverage:1,label:'pokrytí 100 %'},{id:'t2',coverage:0.25,label:'pokrytí 25 %'}],
+    q_table:[{template:'t1',PT:0.1,e:0,Q90:6.2,Q90_flag:''},{template:'t2',PT:0.1,e:0,Q90:16,Q90_flag:'>'}],
+    classes:[{trida:'D',hvezd:4,x90_P100d_median_s:21.5,x90_P100d_kvartily_s:[15,30],x90_P200d_median_s:25,x90_P200d_kvartily_s:[18,35]}]}});
   if(u.pathname==='/api/start'){
     const j={id:'test',title:body.kind,project:body.id,status:'running',role:'job',age:0,log:[],output:''};
     running.splice(0,1,j);return result(j);
@@ -175,6 +180,15 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(x('classErrors').value,'rescaled');
   x('classErrors').value='rescaled';await x('classErrors').onchange();
   assert.equal(reqs.filter(r=>r.route==='/api/classification/rules').length,1,'stejný režim se znovu neukládá');
+  // Obecná citlivost: výsledky a spuštění s volbami
+  await vm.runInContext('loadSensitivity()',ctx);
+  assert.match(x('sensHint').textContent,/10 z 12.*neúplné.*ΔBIC > 6.*přeškálované/);
+  const sens=JSON.stringify(x('sensBody').children.map(n=>JSON.stringify(n,(k,v)=>k==='attributes'?undefined:v)));
+  assert(sens.includes('6,2')&&sens.includes('>16')&&sens.includes('21,5'),sens.slice(0,400));
+  x('sensReps').value='4';x('sensWorkers').value='3';x('sensSeed').value='2';x('sensEcc').checked=false;
+  await x('sensPilot').onclick();
+  const sj=reqs.findLast(r=>r.route==='/api/start').body;
+  assert.equal(sj.kind,'sensitivity');assert.deepEqual(sj.options,{reps:4,workers:3,seed:2,eccentric:false,pilot:3});
   console.log('Frontend: klasifikace – volitelné přeškálování chyb, druhý režim, filtr a zrušení uloženého výběru ověřeny.');
   console.log('Frontend: knihovna hvězd – seznam, akce nad zaškrtnutými i napsanými hvězdami a import ověřeny.');
   console.log('Frontend: jedno TIC, automatické načtení TXT a volby analýzy ověřeny.');

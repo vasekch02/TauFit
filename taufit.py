@@ -60,6 +60,7 @@ ACTIONS = {
     "loo": "Kontrola vynechání módu",
     "mc": "Monte Carlo kalibrace",
     "stats": "Statistika vzorku",
+    "sensitivity": "Obecná citlivost metody",
 }
 
 
@@ -848,6 +849,20 @@ def build_library(p, kind, o, url, target_file):
             raise Problem("Neplatné nastavení statistiky.")
         return Command("statistika_vzorku.py", ["--project", str(lib_root(p)), "--settings", json.dumps(settings)],
                        lib_overview(p) / "statistika")
+    if kind == "sensitivity":
+        # Volitelné simulace na umělých datech (bezrozměrně); nic se nespouští samo.
+        try:
+            reps, seed, workers, pilot = (int(o.get(k, d)) for k, d in (("reps", 6), ("seed", 1), ("workers", 1), ("pilot", 0)))
+        except (ValueError, TypeError) as exc:
+            raise Problem("Neplatné nastavení simulací.") from exc
+        if not (1 <= reps <= 200 and 1 <= workers <= 256 and 0 <= pilot <= 100 and 0 <= seed < 2**32):
+            raise Problem("Neplatný počet opakování, pracovníků, pilotních realizací nebo semínko.")
+        params = dict(reps=reps)
+        if o.get("eccentric") is False:
+            params["e_grid"] = [0.0]
+        return Command("citlivost_obecna.py", ["--project", str(lib_root(p)), "--seed", str(seed), "--workers", str(workers),
+                                               "--pilot", str(pilot), "--params", json.dumps(params)],
+                       lib_overview(p) / "kalibrace" / "obecna")
     if kind == "mc":
         # Volitelné simulace; nic se nespouští automaticky. Pilot jen odhadne čas (a jeho realizace se započtou).
         tics = o.get("tics")
@@ -959,7 +974,7 @@ def build_library(p, kind, o, url, target_file):
 
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
-    if kind in {"loo", "mc", "stats"} and not is_library(p):
+    if kind in {"loo", "mc", "stats", "sensitivity"} and not is_library(p):
         raise Problem("Kontrola vynechání módu je v knihovně hvězd.")
     if is_library(p) and kind not in {"catalog", "gallery_export"}:   # ty pracují s libovolnou složkou orbit
         return build_library(p, kind, o, url, target_file)
@@ -1292,7 +1307,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots", "loo", "mc"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots", "loo", "mc", "sensitivity"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1954,6 +1969,17 @@ class Handler(BaseHTTPRequestHandler):
                 variability=[{k: r.get(k, "") for k in ("cadence", "mode", "frequency_d_inv", "amp_modulation_index",
                                                          "delay_rms_s", "labels")} for r in variability],
                 orbit=str(orbit) if (orbit / "souhrn_orbit.csv").is_file() else "", archive=archive))
+        if route in {"/api/sensitivity", "/api/sensitivity/figure"}:
+            if not is_library(p):
+                raise Problem("Obecná citlivost je v knihovně hvězd.")
+            import citlivost_obecna
+            meta, folder = citlivost_obecna.latest(lib_root(p))
+            if route == "/api/sensitivity":
+                return self.obj({"summary": meta, "folder": str(folder)})
+            name = q.get("name", "")
+            if not meta or name not in (meta.get("grafy") or []):
+                raise Problem("Graf neexistuje.", 404)
+            return self.send(200, limited(folder / name, 32 * 1024 * 1024), "image/png")
         if route in {"/api/statistics", "/api/statistics/figure"}:
             if not is_library(p):
                 raise Problem("Statistika vzorku je v knihovně hvězd.")

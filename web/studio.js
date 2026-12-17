@@ -389,6 +389,7 @@ async function poll() {
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.',
           stats:'Statistika vzorku je spočtená. Najdeš ji na kartě Výsledky → Statistika vzorku.',
           mc:'Monte Carlo kalibrace doběhla. Výsledek (FAP, odhad času) je v detailu hvězdy v klasifikaci a v prehled/kalibrace.',
+          sensitivity:'Obecná simulace citlivosti doběhla. Výsledky jsou ve Výsledcích → Klasifikace dvojhvězd → Obecná citlivost metody (pilot jen odhadne čas).',
           loo:'Kontrola vynechání módu je hotová. Výsledek je v detailu hvězdy v klasifikaci a promítá se do návrhu třídy.'};
         if(j.kind==='fit') messages.fit='Orbitální fit nových kandidátů je hotový. Nové orbity najdeš v detailu hvězdy i na kartě Výsledky (Všechny hvězdy).';
         say(j.status==='stopped'?j.title+': přerušeno.':(messages[j.kind]||j.title+': '+states[j.status]+'.')+
@@ -398,6 +399,7 @@ async function poll() {
         if(starShown) showStar(starShown).catch(()=>{});
         if(classData) loadClasses().catch(()=>{});
         if(j.kind==='stats') loadStats().catch(()=>{});
+        if(j.kind==='sensitivity') {$('sensBox').open=true;loadSensitivity().catch(()=>{});}
       }
       else if(j.kind==='auto' && ['done','attention'].includes(j.status) && j.output) {
         lastJobOut=j.output; outputPreferences[pid]=j.output; $('resultDir').value=j.output;
@@ -629,7 +631,7 @@ async function loadRuns(prefer) {
 async function openFolder(which) {
   const st=projectState||{};
   const path={data:st.paths?.data, project:st.paths?.data, analysis:st.analysis_used, results:fieldValue('resultDir'),
-    classification:classData?.folder, statistics:statFolder}[which];
+    classification:classData?.folder, statistics:statFolder, sensitivity:sensFolder}[which];
   if(!path) throw new Error('Složka zatím neexistuje.');
   await api('/api/open',{id:pid,path});
 }
@@ -856,6 +858,9 @@ $('classQuery').oninput=renderClasses;
 $('classErrors').onchange=guard(setErrorMode);$('classReload').onclick=guard(loadClasses);$('classExport').onclick=guard(exportClasses);$('classRules').onclick=guard(openRules);
 $('verdictSave').onclick=guard(saveVerdict);
 $('statReload').onclick=guard(loadStats);
+$('sensPilot').onclick=guard(()=>startSensitivity(3));$('sensRun').onclick=guard(()=>startSensitivity(0));$('sensReload').onclick=guard(loadSensitivity);
+$('sensBox').addEventListener('toggle',()=>{if($('sensBox').open&&!sensLoaded) loadSensitivity().catch(error);});
+try { $('sensWorkers').value=String(Math.max(1,(navigator.hardwareConcurrency||2)-2)); } catch(e) {}
 $('statRun').onclick=guard(()=>start('stats',{min_segments:Number(fieldValue('statMinSeg')),bootstrap:Number(fieldValue('statBoot')),seed:Number(fieldValue('statSeed'))}));
 $('classLoo').onclick=guard(()=>startLoo(classShown?[classShown]:[]));
 $('mcPilot').onclick=guard(()=>startMc(3));$('mcRun').onclick=guard(()=>startMc(0));
@@ -1180,6 +1185,53 @@ async function loadStats() {
     } catch(e) {}
   }
   const notes=el('ul');for(const n of m.poznamky||[]) notes.append(el('li',n));body.append(el('h3','Poznámky k metodě'),notes);
+}
+// ---------- Obecná citlivost metody ----------
+let sensFolder='', sensUrls=[], sensLoaded=false;
+function sensOptions(pilot) {
+  return {reps:Number(fieldValue('sensReps')),workers:Number(fieldValue('sensWorkers')),seed:Number(fieldValue('sensSeed')),
+          eccentric:checked('sensEcc'),pilot};
+}
+async function startSensitivity(pilot) {
+  const o=sensOptions(pilot);
+  if(!(o.reps>=1)||!(o.workers>=1)) throw new Error('Zadej počet opakování a pracovníků.');
+  if(!pilot&&!window.confirm('Spustit obecnou simulaci citlivosti ('+o.workers+' pracovníků)?\n\nJedna realizace trvá zhruba jako jeden orbitální fit; výchozí běh má asi 1300 realizací a může trvat hodiny. Odhad dá pilot. Přerušený běh lze se stejným nastavením dokončit později.')) return;
+  await start('sensitivity',o);
+}
+async function loadSensitivity() {
+  const d=await api(endpoint('/api/sensitivity'));
+  sensLoaded=true;sensFolder=d.folder;
+  const body=$('sensBody');body.replaceChildren();
+  for(const u of sensUrls) URL.revokeObjectURL(u);sensUrls=[];
+  const m=d.summary;
+  if(!m) {$('sensHint').textContent='Simulace zatím neproběhla. Začni pilotem.';return;}
+  $('sensHint').textContent='Běh '+m.run+' · '+m.created+' · '+human(m.done)+' z '+human(m.planned)+' realizací'+
+    (m.complete?'':' (neúplné – spusť znovu se stejným nastavením, pokračuje)')+' · detekce ΔBIC > '+human(m.threshold,3)+
+    ' · chyby '+(m.rescale_errors?'přeškálované podle χ²_red':'surové')+' · limity pro '+human(m.sample.hvezd)+' hvězd'+
+    (m.seconds_per_realization?' · '+human(m.seconds_per_realization,3)+' s na realizaci, celý běh ≈ '+human(m.estimate_hours_all,2)+' h':'');
+  for(const w of m.warnings||[]) body.append(el('p',w,'notice warn'));
+  body.append(el('h3','Šablony pozorování (odvozené ze vzorku)'),makeTable(['Šablona'],m.templates.map(t=>({'Šablona':t.label}))));
+  const pts=[...new Set(m.q_table.map(r=>r.PT))].sort((a,b)=>a-b);
+  for(const e of [...new Set(m.q_table.map(r=>r.e))]) {
+    const cols=['P/T',...m.templates.map(t=>'pokrytí '+Math.round(100*t.coverage)+' %')];
+    body.append(el('h3','Potřebné Q pro 90% detekci (e = '+human(e,2)+')'),makeTable(cols,pts.map(pt=>Object.fromEntries([['P/T',human(pt,3)],
+      ...m.templates.map((t,i)=>{const r=m.q_table.find(x=>x.template===t.id&&x.PT===pt&&x.e===e);
+        return [cols[i+1],!r||r.Q90==null?'—':(r.Q90_flag||'')+human(r.Q90,3)];})]))));
+  }
+  body.append(el('p','Q = x·√(N/2)/σ_τ, limit hvězdy x₉₀ = Q₉₀ · σ_τ / √(N/2). „>“ = 90 % nedosaženo ani při největším Q (typicky perioda mimo rozsah hledání, P > T/2); „≤“ = dosaženo už při nejmenším Q. Neúspěšné hledání se počítá jako nenalezená orbita.','muted fine'));
+  const fmtIqr=v=>v?human(v[0],3)+' – '+human(v[1],3):'—';
+  body.append(el('h3','Nejmenší spolehlivě detekovatelná orbita podle tříd (nejcitlivější kadence každé hvězdy)'),
+    makeTable(['Třída','hvězd','x₉₀ při P = 100 d: medián [s]','kvartily [s]','x₉₀ při P = 200 d: medián [s]','kvartily [s] '],
+      m.classes.map(c=>({'Třída':c.trida,'hvězd':c.hvezd,'x₉₀ při P = 100 d: medián [s]':human(c.x90_P100d_median_s,3),'kvartily [s]':fmtIqr(c.x90_P100d_kvartily_s),
+        'x₉₀ při P = 200 d: medián [s]':human(c.x90_P200d_median_s,3),'kvartily [s] ':fmtIqr(c.x90_P200d_kvartily_s)}))));
+  for(const name of m.grafy||[]) {
+    try {
+      const blob=await (await request(endpoint('/api/sensitivity/figure',{name}))).blob();
+      const u=URL.createObjectURL(blob);sensUrls.push(u);
+      const img=el('img');img.src=u;img.className='science-plot';img.alt=name;body.append(img);
+    } catch(e) {}
+  }
+  body.append(el('p','Tabulky ve složce výstupů: limity_hvezd.csv (hvězda, nejcitlivější kadence, x₉₀ pro P/T a pro P = 50–400 d), limity_hvezd_kadence.csv, prahy_Q.csv, mapa_detekce.csv, vlastnosti_dat.csv. Bílý šum: v korelovaném šumu bývá citlivost horší.','muted fine'));
 }
 async function exportClasses() {
   say('Exportuji klasifikaci…');
