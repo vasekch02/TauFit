@@ -45,6 +45,8 @@ jobs:
       - run: python -X utf8 tests/check_statistika.py
       - run: python -X utf8 tests/check_citlivost.py
       - run: python -X utf8 tests/check_robustness.py
+      - run: python -X utf8 tests/check_modely.py
+      - run: python -X utf8 tests/check_anglicky.py
       - if: runner.os == 'Linux'
         run: node tests/check_frontend.cjs
 

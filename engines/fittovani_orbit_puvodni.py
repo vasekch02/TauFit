@@ -1000,6 +1000,7 @@ def plot_fit(data, result, output, title, show=False):
     import matplotlib
     if not show: matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import anglicky
     p = result.parameters; offset = data.nuisance_design(result.drift)@p[5:]
     observed = data.tau-offset; averaged = result.predict(data)-offset
     grid = np.linspace(np.min(data.time), np.max(data.time), 3000)
@@ -1017,21 +1018,21 @@ def plot_fit(data, result, output, title, show=False):
             axs[0, 0].errorbar(data.time[mask], observed[mask], yerr=data.sigma[mask], label=mode, **style)
             axs[0, 1].errorbar(phases[mask], observed[mask], yerr=data.sigma[mask], **style)
             axs[1, 0].errorbar(data.time[mask], (data.tau-result.predict(data))[mask], yerr=data.sigma[mask], **style)
-        axs[0, 0].plot(grid, exact, "k-", lw=1.2, label="Okamžitá orbita")
-        axs[0, 0].plot(data.time, averaged, "kx", ms=3, alpha=.5, label="Model PM segmentů")
-        axs[0, 0].set(xlabel="Čas [původní dny, pipeline BTJD]", ylabel="Zpoždění − nulový bod a trend [s]")
+        axs[0, 0].plot(grid, exact, "k-", lw=1.2, label="Instantaneous orbit")
+        axs[0, 0].plot(data.time, averaged, "kx", ms=3, alpha=.5, label="PM segment model")
+        axs[0, 0].set(xlabel="Time [input days, pipeline BTJD]", ylabel="Delay − zero point and trend [s]")
         axs[0, 0].legend(fontsize=7 if len(data.modes)>8 else 8, ncol=3 if len(data.modes)>8 else 2)
         axs[0, 1].plot(pg, ltte_model(p[4]+pg*p[0], *p[:5], 0., t_ref=data.t_ref), "k-", lw=1.2)
-        axs[0, 1].set(xlabel="Orbitální fáze od periastra", ylabel="Zpoždění − nulový bod a trend [s]", xlim=(0, 1))
+        axs[0, 1].set(xlabel="Orbital phase from periastron", ylabel="Delay − zero point and trend [s]", xlim=(0, 1))
         axs[1, 0].axhline(0, color="k", lw=.8, ls="--")
-        axs[1, 0].set(xlabel="Čas [původní dny]", ylabel="Pozorování − model segmentu [s]")
+        axs[1, 0].set(xlabel="Time [input days]", ylabel="Observed − segment model [s]")
         order = np.argsort(1/result.frequency)
         axs[1, 1].plot((1/result.frequency)[order], result.power[order], color="#176b91", lw=1)
-        axs[1, 1].axvline(p[0], color="#cb4a25", lw=1.2, label="Nejlepší orbitální perioda")
-        axs[1, 1].set(xlabel="Zkoušená perioda [d]", ylabel="LS power (pouze inicializace)")
+        axs[1, 1].axvline(p[0], color="#cb4a25", lw=1.2, label="Best orbital period")
+        axs[1, 1].set(xlabel="Trial period [d]", ylabel="LS power (initialisation only)")
         axs[1, 1].legend(fontsize=8)
         for ax in axs.flat: ax.grid(alpha=.18)
-        fig.savefig(output, dpi=170)
+        fig.savefig(output, dpi=170, metadata=anglicky.png_metadata())
         if show: plt.show()
         plt.close(fig)
 
@@ -1089,18 +1090,19 @@ def save_outputs(data, result, output, job, args, snapshot, key):
     save_csv(output/'periodogram.csv', [dict(frequency_d_inv=f, period_days=1/f, ls_power=p)
                                         for f, p in zip(result.frequency, result.power)])
     save_csv(output/'alternativni_periody.csv', result.alternatives, ['P_orb_days', 'e', 'delta_chi2'])
-    lines = [f"{job['tic']} / {job['cadence']}", "Keplerův PM/LTTE fit — pracovní výsledek, vyžaduje kontrolu.",
-             f"Segmentů: {data.n_segments}; měření: {len(data.rows)}; módy: {', '.join(data.modes)}",
+    import anglicky
+    lines = [f"{job['tic']} / {job['cadence']}", "Keplerian PM/LTTE fit — working result, needs review.",
+             f"Segments: {data.n_segments}; measurements: {len(data.rows)}; modes: {', '.join(data.modes)}",
              f"chi2/dof = {result.chi2:.3f}/{result.dof} = {result.chi2/result.dof:.3f}",
-             f"t_ref = {result.t_ref:.9f} (původní dny); T0 = periastron nejblíže t_ref modulo P.", ""]
+             f"t_ref = {result.t_ref:.9f} (input days); T0 = periastron closest to t_ref modulo P.", ""]
     for name, item in payload['parameters'].items():
         if name == 'omega_rad':
             lines.append(f"omega_deg = {np.degrees(item['value']):.8g} +/- {np.degrees(item['sigma']):.5g}")
         else: lines.append(f"{name} = {item['value']:.10g} +/- {item['sigma']:.5g} {item['unit']}")
     for name, item in derived.items(): lines.append(f"{name} = {item['value']:.9g} +/- {item['sigma']} {item['unit']}")
-    lines += ["", "f(M) není hmotnost průvodce. Skutečné hmotnosti ani sklon orbity PM samotné neurčí.",
-              "Chyby jsou lokální a podmíněné na referenci; uvedené +/- nepokrývá všechny systematiky."]
-    lines += ["POZNÁMKA: "+v for v in result.notes]
+    lines += ["", "f(M) is not the companion mass. PM alone determines neither the true masses nor the orbital inclination.",
+              "Errors are local and conditional on the reference; the quoted +/- does not cover all systematics."]
+    lines += ["NOTE: "+anglicky.translate(v) for v in result.notes]
     atomic_bytes(output/'shrnuti.txt', ('\n'.join(lines)+'\n').encode('utf-8'))
     plot_fit(data, result, output/'orbita.png', f"{job['tic']} / {job['cadence']}", args.show)
     snapshot.verify()

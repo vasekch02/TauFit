@@ -61,10 +61,10 @@ def main():
             print(f"{label:9s} {r['mode']} f={float(r['frequency_d_inv']):.4f} | amp idx {r['amp_modulation_index']} "
                   f"P_amp {r['amp_period_d']} | rho {r['coupling_rho']} | side {r['side_peak_offset_d_inv']} "
                   f"snr {r['side_peak_snr']} sym {r['side_peak_symmetry']} | {r['labels']}")
-        assert "zázněj" in beating["labels"], beating
+        assert "beating" in beating["labels"], beating
         assert abs(abs(float(beating["side_peak_offset_d_inv"])) - 0.012) < 0.002, beating
-        assert "periodická modulace amplitudy" in modulated["labels"] and abs(float(modulated["amp_period_d"]) - 120) < 15, modulated
-        assert stable["labels"] == "stabilní", stable
+        assert "periodic amplitude modulation" in modulated["labels"] and abs(float(modulated["amp_period_d"]) - 120) < 15, modulated
+        assert stable["labels"] == "stable", stable
         group = next(csv.DictReader((analysis / "promennost" / "charakteristiky_skupin.csv").open(encoding="utf-8")))
         assert group["common_delay"] == "0", group          # nothing here is a binary
         assert (analysis / f"TIC_{ck.TIC}" / "1765s" / "graphs" / "promennost.png").is_file()

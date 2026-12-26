@@ -60,7 +60,15 @@ const classStar={tic:'TIC_1',proposal:'C',final:'C',manual:null,quality:'good',p
     conditions:[{podminka:'ΔBIC',hodnota:'9021',mez:'> 6',vysledek:'ano',poznamka:''}],
     quality:{state:'good',checks:[],xsnr:40,xsnr_scaled:20,alternatives:[]},
     modes:[{series:'F1',group:'P1',frequency:15,n_segments:20,scale:0.85,sigma_scale:0.03,sigma_scale_used:0.03,error_factor:1,rescaled:false,
-      scale_snr:28,deviation_sigma:5,reduced_chi2:6,status:'neshoda',warnings:[]}]}};
+      scale_snr:28,deviation_sigma:5,reduced_chi2:6,status:'neshoda',warnings:[]}],
+    models_state:'aktuální',long_period:true,
+    models:{scaled:false,best_poly:'polynom 2',kepler_vs_poly:-12.5,long_period:true,created:'dnes',
+      table:[{model:'přímka',popis:'posuny a trendy',k:6,chi2:9400,delta_bic_vs_H0:0,h0:true},{model:'polynom 2',popis:'společná parabola',k:7,chi2:300,delta_bic_vs_H0:9095},
+             {model:'Kepler',popis:'orbita',k:11,chi2:356,delta_bic_vs_H0:9021}],
+      periodogram:{P_LS:400,P_fit:200,relation:'2P',resolution_d_inv:0.001,window_at_orbit:0.3,top:[{P:400},{P:133}],window_peaks:[{P:365.3,window:0.8}],
+        per_mode:[{series:'F1',P_LS:401,power:0.9,relation:'2P'}]}}},
+  loo:{summary:'stabilní',created:'dnes',full:{P:200,x:60,e:0.2,delta_bic:9021,N:100,reduced_chi2:4},
+    groups:[{group:'P1',series:['F1'],state:'předpověď potvrzena',P:201,x:59,e:0.21,delta_bic:4000,N:60,reduced_chi2:3.5,delta_P_sigma:0.5}]}};
 const result=obj=>new Response(JSON.stringify(obj),{headers:{'Content-Type':'application/json'}});
 const req=async (url,opt)=>{
   const u=new URL(url,'http://127.0.0.1:8765/'),body=opt?.body?JSON.parse(opt.body):undefined;
@@ -109,6 +117,7 @@ const globals={console,URL,URLSearchParams,TextDecoder,fetch:req,setTimeout,clea
   }
 };
 const ctx=vm.createContext(globals);
+const text=n=>typeof n==='string'?n:(n.textContent||'')+(n.children||[]).map(text).join(' ');
 const delay=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   await vm.runInContext(code,ctx);
@@ -164,7 +173,11 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   await vm.runInContext('loadClasses()',ctx);
   assert.equal(x('classErrors').value,'raw');
   assert.match(x('classAlt').textContent,/druhém režimu.*B 1.*liší u 1 hvězd/);
-  const table=x('classTable').children[0], heads=table.children[0].children[0].children.map(t=>t.textContent);
+  // základní tabulka má jen rozhodující sloupce, zbytek zapne volba „všechny sloupce“
+  const headsOf=()=>x('classTable').children[0].children[0].children[0].children.map(t=>text(t).trim());
+  assert(!headsOf().includes('Druhý režim (přešk.)') && headsOf().includes('ΔBIC') && headsOf().includes('Orbita − polynom'),headsOf().join('|'));
+  x('classAllCols').checked=true;x('classAllCols').onchange();
+  const table=x('classTable').children[0], heads=headsOf();
   assert(heads.includes('ΔBIC přešk.') && heads.includes('χ²_red') && heads.includes('Druhý režim (přešk.)'),heads.join('|'));
   const first=table.children[1].children[0].children;
   assert.equal(first[heads.indexOf('Druhý režim (přešk.)')].textContent,'B');
@@ -172,8 +185,26 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   x('classWarn').value='modediff';vm.runInContext('renderClasses()',ctx);
   assert.equal(x('classTable').children[0].children[1].children.length,1);x('classWarn').value='';
   await vm.runInContext("showClass('TIC_1')",ctx);
-  const detail=JSON.stringify(x('classBody').children.map(n=>n.textContent));
+  const detail=JSON.stringify(text(x('classBody')));
+  // souhrn nahoře: hodnoty podle chyby, nesplněné a nevyhodnocené podmínky; sekce jsou rozbalovací
+  const facts=text(x('classFacts'));
+  assert(facts.includes('ΔBIC orbity') && facts.includes('Vynechání módu stabilní') && facts.includes('2P (400 d)'),facts);
+  assert(text(x('classFails')).includes('Všechny podmínky'),text(x('classFails')));
+  assert(x('classBody').children.filter(n=>n.tagName==='DETAILS').length>=7);
+  assert(detail.includes('1 z 1 splněno'),detail.slice(0,400));
   assert.match(detail,/chyby × 2.*ΔBIC = 2[\s ]?238.*druhém režimu.*návrh B/);
+  // porovnání modelů (přímka, polynomy, orbita), periodogram, vynechání módu s ΔBIC
+  assert.match(detail,/Porovnání modelů zpoždění.*polynom 2.*ΔBIC = −?-?12[,.]5.*dlouhoperiodickou/);
+  assert.match(detail,/P_LS = 400 d \(2P s fitem.*365[,.]3 d/);
+  assert.doesNotMatch(detail,/přeskok|Odlehlé/i);
+  assert(JSON.stringify(x('classBody').children).includes('přímka (H0)'),'řádek H0 v tabulce modelů');
+  assert.match(detail,/Kontrola vynechání módu *stabilní/);
+  const looTable=x('classBody').children.find(n=>n.tagName==='DETAILS'&&text(n).includes('úplný fit'));
+  assert(looTable && /4.?000 \(60\)/u.test(JSON.stringify(looTable)) && JSON.stringify(looTable).includes('úplný fit'),JSON.stringify(looTable).match(/.{40}\(60\).{10}/));
+  await x('classModels').onclick();
+  {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'models');assert.deepEqual(b.options,{tics:['TIC_1']});}
+  await x('classModelsAll').onclick();
+  assert.deepEqual(reqs.findLast(r=>r.route==='/api/start').body.options,{tics:'all'});
   x('classErrors').value='rescaled';await x('classErrors').onchange();
   const saved=reqs.findLast(r=>r.route==='/api/classification/rules').body.rules;
   assert.equal(saved.rescale_errors,true);assert.equal(saved.B.delta_bic_min,6);assert.equal(saved.manual_negative_review_as_D,true);
@@ -197,8 +228,12 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(sj.kind,'sensitivity');assert.deepEqual(sj.options,{reps:4,workers:3,seed:2,eccentric:false,pilot:3});
   classSummary.rows=Array.from({length:3010},(_,i)=>({...classSummary.rows[0],tic:'TIC_'+(i+1),chi2r:i}));
   await vm.runInContext('loadClasses()',ctx);
-  x('classSort').value='chi2r';
-  vm.runInContext('filterClasses()',ctx);
+  // řazení kliknutím na záhlaví: největší první, pak obráceně, pak původní pořadí
+  const sortBy=name=>x('classTable').children[0].children[0].children[0].children.find(t=>text(t).includes(name)).children[0].onclick();
+  const firstTic=()=>x('classTable').children[0].children[1].children[0].children[0].textContent;
+  sortBy('χ²_red');sortBy('χ²_red');assert.equal(firstTic(),'TIC_1');
+  sortBy('χ²_red');assert.equal(vm.runInContext('classSort.key',ctx),'');
+  sortBy('χ²_red');
   assert.equal(x('classTable').children[0].children[1].children.length,150);
   assert.equal(x('classTable').children[0].children[1].children[0].children[0].textContent,'TIC_3010');
   vm.runInContext('classPage=20;renderClasses()',ctx);
@@ -208,6 +243,35 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(vm.runInContext('classData',ctx),null);
   assert.equal(x('classDetail').hidden,true);
   console.log('Frontend: klasifikace – volitelné přeškálování chyb, druhý režim, filtr a zrušení uloženého výběru ověřeny.');
+  // Překreslení hotových grafů: vlastní úloha jen pro vybrané hvězdy, bez voleb výpočtu
+  vm.runInContext("starChecked=new Set(['TIC_22'])",ctx);
+  await vm.runInContext("starAction('replot')",ctx);
+  {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'replot');assert.deepEqual(Object.keys(b.options),[]);assert.deepEqual(proj.targets,['22']);}
+  // Přehled nahoře, doporučený krok, řazení a pole Přidat hvězdy
+  vm.runInContext(`starRows=[{tic:'TIC_1',next:'rate',next_text:'ohodnotit fit',issues:'',orbits:1,P_orb_days:300},{tic:'TIC_22',next:'review',next_text:'posoudit',issues:'',orbits:0},
+    {tic:'TIC_3',next:'review',next_text:'posoudit',issues:'',orbits:1,P_orb_days:20}];starChecked=new Set();renderStars()`,ctx);
+  assert.match(text(x('starCounts')),/2 čeká na revizi +1 fit k ohodnocení/);
+  assert.match(x('starHintText').textContent,/Na ruční revizi čeká 2 hvězdy/);assert.equal(x('starHintNext').hidden,false);
+  assert.equal(x('badge-review').textContent,'2');assert.equal(x('badge-fit').hidden,true);
+  x('starCounts').children[0].onclick();
+  assert.equal(x('starKind').value,'next_review');assert.equal(vm.runInContext('visibleStars.length',ctx),2);
+  x('starsReset').onclick();
+  const starHead=()=>x('starTable').children[0].children[0].children[0].children.find(t=>text(t).includes('Orbita')).children[0];
+  starHead().onclick();
+  assert.deepEqual(vm.runInContext('visibleStars.map(r=>r.tic)',ctx).join(),'TIC_3,TIC_1,TIC_22');      // bez orbity na konci
+  x('starsReset').onclick();
+  vm.runInContext("starChecked.add('TIC_22');renderStars()",ctx);
+  assert.equal(x('starHintNext').hidden,true);
+  x('starInput').value='555';                       // tlačítka v panelu Přidat berou napsané hvězdy, ne zaškrtnuté
+  await vm.runInContext("starAction('download','typed')",ctx);
+  assert.deepEqual(proj.targets,['555']);assert.equal(x('scopeClear').hidden,false);assert.equal(x('starInput').value,'');
+  await vm.runInContext("starAction('complete',['TIC_3'])",ctx);assert.deepEqual(proj.targets,['3']);
+  await x('scopeClear').onclick();assert.deepEqual(proj.targets,[]);assert.equal(x('scopeClear').hidden,true);
+  // Zaokrouhlení podle chyby a trvání úlohy
+  const m=v=>vm.runInContext(v,ctx);
+  assert.equal(m('measured(260.249,0.315)'),'260,25 ± 0,32');assert.equal(m('measured(161.165,1.12)'),'161,2 ± 1,1');
+  assert.equal(m('measured(5,null)'),'5');assert.equal(m('measured(null,1)'),'—');assert.equal(m('duration(5025)'),'1 h 23 min');
+  await vm.runInContext('loadStars()',ctx);
   // Odebrání hvězd: potvrzení upozorní na zaškrtnuté hvězdy mimo filtr (dřív chyba „hidden is not defined“)
   vm.runInContext("starChecked=new Set(['TIC_1','TIC_22'])",ctx);
   x('starFilter').value='22';vm.runInContext('renderStars()',ctx);

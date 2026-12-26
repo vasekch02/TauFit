@@ -917,9 +917,10 @@ def scatter_sample(x,y,limit=10000):
 
 
 def save_figure(fig,path,key):
+    import anglicky
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(path.name+f".tmp.{os.getpid()}")
-    fig.savefig(temp,format="png",dpi=140,facecolor="white")
+    fig.savefig(temp,format="png",dpi=140,facecolor="white",metadata=anglicky.png_metadata())
     os.replace(temp,path)
     record(path.with_suffix(".json"),key,dict(sha256=file_hash(path)))
 
@@ -1003,7 +1004,7 @@ def neighbourhood_panels(axes,modes,curve,reference):
         rest=amplitude_spectrum(curve.t,residual,grid)*1e6
         offset=grid-f0
         ax.plot(offset,data,color="#9aa5a2",lw=.8,label="data")
-        ax.plot(offset,rest,color="#cb4a25",lw=.9,label="rezidua (bez všech módů)")
+        ax.plot(offset,rest,color="#cb4a25",lw=.9,label="residuals (all modes removed)")
         ax.axvline(0,color="#285f8f",ls="--",lw=.9)
         for j,other in enumerate(freqs):
             if j!=k and abs(other-f0)<half:
@@ -1012,13 +1013,13 @@ def neighbourhood_panels(axes,modes,curve,reference):
         res=1/span
         ax.axvspan(-res/2,res/2,color="#285f8f",alpha=.16,lw=0)
         for edge in (-res/2,res/2): ax.axvline(edge,color="#285f8f",lw=.6,alpha=.45)
-        ax.set(xlim=(-half,half),xlabel=f"f − {f0:.5f} [d⁻¹]  (pás = rozlišení 1/T)",ylabel=f"{identity}\nAmplitude [ppm]")
+        ax.set(xlim=(-half,half),xlabel=f"f − {f0:.5f} [d⁻¹]  (band = resolution 1/T)",ylabel=f"{identity}\nAmplitude [ppm]")
         ax.legend(fontsize=7,loc="upper right")
 
 
 def evolution_plot(rows,mode,output,title,curve=None,reference=None):
     spectrum=curve is not None and reference is not None and mode=="pm"
-    key=digest([rows,mode,"evolution_v3",
+    key=digest([rows,mode,"evolution_v5",
                 [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None])
     if figure_cached(output,key): return str(output)
     plt=plot_modules(); modes=list(dict.fromkeys(row["mode"] for row in rows))
@@ -1027,26 +1028,39 @@ def evolution_plot(rows,mode,output,title,curve=None,reference=None):
     fig,axes=plt.subplots(len(modes),columns,figsize=(6*columns,max(3,2.5*len(modes))),squeeze=False,constrained_layout=True)
     for index,identity in enumerate(modes):
         selected=sorted([r for r in rows if r["mode"]==identity],key=lambda r:r["t_mid_btjd"])
+        # amplituda jako relativní změna vůči vážené střední hodnotě módu – módy různé síly jsou srovnatelné
+        good=[(r["amplitude"],r["sigma_amplitude"]) for r in selected
+              if np.isfinite(r["amplitude"]) and np.isfinite(r["sigma_amplitude"]) and r["sigma_amplitude"]>0]
+        mean_amp=(sum(a/e**2 for a,e in good)/sum(1/e**2 for a,e in good)) if good else float("nan")
+        if not (np.isfinite(mean_amp) and mean_amp>0): mean_amp=float("nan")
         for row in selected:
             color="#b84a37" if row["flags"] else "#285f8f"
             xerr=np.array([[row["t_mid_btjd"]-row["t_start_btjd"]],[row["t_end_btjd"]-row["t_mid_btjd"]]])
             if mode=="pm":
-                value=row["time_delay_wrapped_s"]; error=row["sigma_time_delay_conditional_s"]; ylabel="Wrapped delay [s]"
+                value=row["time_delay_wrapped_s"]; error=row["sigma_time_delay_conditional_s"]; ylabel="Time delay [s]"
             else:
-                value=row["delta_f_d_inv"]; error=row["sigma_frequency_d_inv"]; ylabel="f - f_reference [cycles/day]"
+                value=row["delta_f_d_inv"]; error=row["sigma_frequency_d_inv"]; ylabel="f − f_ref [d⁻¹]"
             axes[index,0].errorbar(row["t_mid_btjd"],value,yerr=error,xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
-            axes[index,1].errorbar(row["t_mid_btjd"],row["amplitude"]*1e6,yerr=row["sigma_amplitude"]*1e6,
-                                  xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
+            if np.isfinite(mean_amp):
+                axes[index,1].errorbar(row["t_mid_btjd"],100*(row["amplitude"]/mean_amp-1),yerr=100*row["sigma_amplitude"]/mean_amp,
+                                      xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
+            else:
+                axes[index,1].errorbar(row["t_mid_btjd"],row["amplitude"]*1e6,yerr=row["sigma_amplitude"]*1e6,
+                                      xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
         axes[index,0].axhline(0,color="gray",ls=":",lw=.7)
         axes[index,0].set(ylabel=f"{identity}\n{ylabel}",xlabel="BTJD (TDB)")
-        axes[index,1].set(ylabel=f"{identity}\nAmplitude [ppm]",xlabel="BTJD (TDB)")
+        if np.isfinite(mean_amp):
+            axes[index,1].axhline(0,color="gray",ls=":",lw=.7)
+            axes[index,1].set(ylabel=f"{identity}\nΔA / Ā [%]\n(Ā = {mean_amp*1e6:.0f} ppm)",xlabel="BTJD (TDB)")
+        else:
+            axes[index,1].set(ylabel=f"{identity}\nAmplitude [ppm]",xlabel="BTJD (TDB)")
         for ax in axes[index]: ax.grid(alpha=.2)
     if spectrum:
         try: neighbourhood_panels(axes,modes,curve,reference)
         except Exception as exc:
             for index in range(len(modes)):
-                axes[index,2].text(.5,.5,f"Spektrum okolí nelze spočítat:\n{exc}",ha="center",va="center",fontsize=8,transform=axes[index,2].transAxes)
-    fig.suptitle(f"{title} | {mode.upper()} | red = diagnostic flag; reference requires review\nError bars: local formal errors; reference and correlated noise not fully propagated",fontsize=11)
+                axes[index,2].text(.5,.5,f"Neighbourhood spectrum not available:\n{exc}",ha="center",va="center",fontsize=8,transform=axes[index,2].transAxes)
+    fig.suptitle(f"{title} | {mode.upper()} | red = point with a diagnostic flag\nDelays are defined modulo the pulsation period; error bars = formal segment errors (no correlated noise or reference error)",fontsize=11)
     save_figure(fig,output,key); plt.close(fig); return str(output)
 
 
@@ -1799,30 +1813,30 @@ def main(argv=None):
         if tics is not None: manifest["studio_tics"] = tics
         atomic_json(out/"run.json",manifest)
         start_here=(
-            "TESS LOMB–SCARGLE — VÝSLEDKY\n\nprehled.csv: stav všech hvězd/kadencí.\n"
-            "PRUBEH.txt: aktuální celkový přehled, pracovníci, etapy a počty fitů (obnovuje se přibližně po 5 s).\n"
-            "Souhrn v terminálu: --progress-every 30; procenta znamenají počet zpracovaných dvojic, ne čas.\n"
-            "reference.json: reference z celé stitched. pm.csv a exports_state.json: podklad revize a orbit.\n"
-            "track.csv: frekvence/amplitudy po segmentech. fm.csv: diagnostika multipletů.\n"
-            "graphs/: souhrnné grafy PM, TRACK a FM. Detailní grafy jen s --plot-level all.\n"
-            "mezivysledky.sqlite3: jen používané checkpointy včetně PM kovariancí a stav běhu.\n"
-            "Nepoužívané pomocné tabulky a historie se nevytvářejí ani v databázi.\n"
-            "Bloky periodogramů se standardně neukládají. Přerušení uprostřed spektra může tento krok zopakovat.\n\n"
+            "TESS LOMB–SCARGLE — RESULTS\n\nprehled.csv: status of all stars/cadences.\n"
+            "PRUBEH.txt: current overall progress, workers, stages and fit counts (refreshed about every 5 s).\n"
+            "Terminal summary: --progress-every 30; percentages are the number of processed pairs, not time.\n"
+            "reference.json: reference from the whole stitched curve. pm.csv and exports_state.json: input of the review and orbits.\n"
+            "track.csv: frequencies/amplitudes per segment. fm.csv: multiplet diagnostics.\n"
+            "graphs/: summary PM, TRACK and FM plots. Detailed plots only with --plot-level all.\n"
+            "mezivysledky.sqlite3: only the checkpoints in use, including PM covariances and the run state.\n"
+            "Unused auxiliary tables and history are not created, not even in the database.\n"
+            "Periodogram blocks are not stored by default. An interruption within a spectrum may repeat that step.\n\n"
         )
         if execution["results_in_tic"]:
             start_here+=(
-                "Při --results-in-tic jsou výsledky jednotlivých dvojic v\n"
-                "TIC_.../tess_ls_results/<kadence>/; tento adresář obsahuje globální přehled.\n\n"
+                "With --results-in-tic the results of the individual pairs are in\n"
+                "TIC_.../tess_ls_results/<cadence>/; this directory contains the global overview.\n\n"
             )
         start_here+=(
-            "completed značí dokončený výpočet, ne potvrzenou dvojhvězdu.\n"
-            "LS power ani amplitude_significance nejsou S/N z Period04.\n"
-            "Chyby jsou lokální/formální; časově korelovaný šum není plně zahrnut.\n"
-            "PM frekvence jsou pevné. Fáze se přes mezery automaticky nerozbalují.\n"
-            "FM odhad zpoždění je jen pro kompatibilní kruhovou orbitu a alpha<1.\n"
-            "V CSV hodnoty fáze v cyklech; frekvence v d^-1, čas BTJD/TDB ze vstupu.\n"
-            "Při rozšíření --limit zkontroluj run.json; souhrny obsahují právě vybrané segmenty.\n"
-            f"\nObnovení: python3 \"{Path(__file__).resolve()}\" --resume \"{out}\"\n"
+            "completed means a finished computation, not a confirmed binary.\n"
+            "Neither LS power nor amplitude_significance is the S/N of Period04.\n"
+            "Errors are local/formal; time-correlated noise is not fully included.\n"
+            "PM frequencies are fixed. Phases are not automatically unwrapped across gaps.\n"
+            "The FM delay estimate is only for a compatible circular orbit and alpha<1.\n"
+            "In the CSV files phases are in cycles, frequencies in d^-1, time is BTJD/TDB from the input.\n"
+            "When extending --limit check run.json; the summaries contain exactly the selected segments.\n"
+            f"\nResume: python3 \"{Path(__file__).resolve()}\" --resume \"{out}\"\n"
         )
         atomic_bytes(out/"START_HERE.txt",start_here.encode("utf-8"))
         log("RUN",f"Výstup: {out}; režimy {execution['mode']}; pracovníků {execution['workers']}")

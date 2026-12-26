@@ -76,7 +76,7 @@ def main():
         assert (star / "analyza" / "1765s" / "pm.csv").is_file()
         run(["charakterizace_pm.py", "--root", str(P / "hvezdy"), "--out", str(P / "prehled" / "promennost")], env, 600)
         labels = [r["labels"] for r in csv.DictReader((P / "prehled/promennost/charakteristiky_modu.csv").open(encoding="utf-8"))]
-        assert labels and all("dvojhvězda" in l for l in labels), labels
+        assert labels and all("binary" in l for l in labels), labels
         assert (star / "analyza" / "1765s" / "graphs" / "promennost.png").is_file()
         auto = P / "prehled" / "revize_automaticka"
         run(["trideni_pm_kompaktni.py", "--root", str(P / "hvezdy"), "--out", str(auto), "--jen-trideni", "--no-open",
@@ -225,6 +225,24 @@ def main():
         entry = review.scan(R / "hvezdy", R / "prehled/revize")[0][key]
         assert entry.view == new_plot and entry.stamp == row[2], "review decision must stay current"
         assert "už překresleno: 1" in run(["knihovna.py", "grafy-pm", "--project", str(R)], env, 600)
+        # --znovu: překreslí i hotové grafy (nový vzhled), rozhodnutí revize zůstává platné
+        assert "překresleno: 1" in run(["knihovna.py", "grafy-pm", "--project", str(R), "--znovu"], env, 600)
+        assert review.scan(R / "hvezdy", R / "prehled/revize")[0][key].stamp == row[2]
+        # překreslení anglicky: starý graf (bez značky) se vykreslí znovu, jinak se nezmění ani jeden soubor
+        import anglicky, hashlib
+        snap = lambda: {str(f.relative_to(R)): hashlib.md5(f.read_bytes()).hexdigest() for f in R.rglob("*") if f.is_file() and ".taufit" not in f.parts}
+        run(["knihovna.py", "prekreslit", "--project", str(R)], env, 900)
+        state = snap()
+        run(["knihovna.py", "prekreslit", "--project", str(R)], env, 900)
+        assert snap() == state, "podruhé už není co překreslit"
+        redrawn = next(R.rglob("pm_okoli.png"))
+        redrawn.write_bytes(redrawn.read_bytes().replace(anglicky.STYLE.encode(), b"X" * len(anglicky.STYLE)))
+        state = snap()
+        run(["knihovna.py", "grafy-pm", "--project", str(R)], env, 600)
+        assert snap() == state, "bez vyžádání se hotový graf nemění"
+        run(["knihovna.py", "prekreslit", "--project", str(R)], env, 900)
+        changed = {k for k, v in snap().items() if state.get(k) != v}
+        assert anglicky.is_english_plot(redrawn) and changed and all("/graphs/" in k.replace("\\", "/") for k in changed), changed
         # the "external disk" is mounted elsewhere (Ubuntu /media/… vs Windows E:\): relative pointers still work
         disk = work / "jiny_disk"; disk.mkdir()
         old = Path(shutil.move(str(old), str(disk / old.name))); R = Path(shutil.move(str(R), str(disk / R.name)))

@@ -130,8 +130,8 @@ def gallery_html(items):
                             source=Path(i["source"]).as_uri()) for i in items],ensure_ascii=True)
     payload=payload.replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
     return ("""<!doctype html>
-<html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PM grafy všech TICů</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PM plots of all TICs</title>
 <style>
 body{font:16px system-ui,sans-serif;margin:0;background:#eef1f5;color:#17243a}
 header{padding:16px 22px;background:#fff;border-bottom:1px solid #cbd4df}
@@ -141,14 +141,14 @@ button{cursor:pointer;background:white}select{min-width:230px}#info{margin:10px 
 main{padding:14px}img{display:block;max-width:100%;height:auto;margin:0 auto;background:white}
 footer{padding:0 22px 18px;color:#455570}a{color:#164c99}#empty{padding:30px;text-align:center}
 </style>
-<header><h1>PM grafy všech TICů</h1><nav>
-<input id="query" type="search" placeholder="TIC nebo kadence" aria-label="Filtrovat TIC nebo kadenci">
-<button id="prev">← Předchozí</button><select id="list" aria-label="Vybrat graf"></select><button id="next">Další →</button>
-<a id="full" target="_blank" rel="noopener">Otevřít PNG</a> · <a id="source">Původní graf</a>
+<header><h1>PM plots of all TICs</h1><nav>
+<input id="query" type="search" placeholder="TIC or cadence" aria-label="Filter by TIC or cadence">
+<button id="prev">← Previous</button><select id="list" aria-label="Select plot"></select><button id="next">Next →</button>
+<a id="full" target="_blank" rel="noopener">Open PNG</a> · <a id="source">Original plot</a>
 </nav><p id="info" aria-live="polite"></p></header>
-<main><p id="empty" hidden>Žádný odpovídající graf.</p><img id="image" alt="Souhrnný PM graf" hidden></main>
-<footer>Šipky ← a → přepínají grafy. Po novém sběru obnov stránku klávesou F5.
-Zobrazuje se vždy jeden obrázek; žádná data se neodesílají.</footer>
+<main><p id="empty" hidden>No matching plot.</p><img id="image" alt="Summary PM plot" hidden></main>
+<footer>The ← and → keys switch plots. Reload the page (F5) after a new collection.
+One image is shown at a time; no data are sent anywhere.</footer>
 <script>
 const all=__ITEMS__,q=document.getElementById('query'),list=document.getElementById('list');
 const image=document.getElementById('image'),info=document.getElementById('info');
@@ -160,7 +160,7 @@ function show(){
   image.hidden=!item;document.getElementById('empty').hidden=!!item;
   prev.disabled=i<=0;next.disabled=i<0||i>=filtered.length-1;
   full.hidden=source.hidden=!item;
-  info.textContent=item?`${i+1} / ${filtered.length} vybraných grafů (${all.length} celkem) — ${item.tic} / ${item.cadence}`:`0 / ${all.length} grafů`;
+  info.textContent=item?`${i+1} / ${filtered.length} selected plots (${all.length} in total) — ${item.tic} / ${item.cadence}`:`0 / ${all.length} plots`;
   if(item){image.src=item.file;image.alt=`PM: ${item.tic} / ${item.cadence}`;full.href=item.file;source.href=item.source;}
   else image.removeAttribute('src');
 }

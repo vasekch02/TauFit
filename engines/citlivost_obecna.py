@@ -41,6 +41,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anglicky as EN                   # noqa: E402
 import knihovna                         # noqa: E402
 import klasifikace_dvojhvezd as K       # noqa: E402
 from portable import read_folder        # noqa: E402
@@ -401,9 +402,9 @@ def figures(folder, templates, det_map, qtab, best, p):
                 if np.isfinite(v):
                     ax.text(j, i, f"{round(100 * v)}", ha="center", va="center", fontsize=7, color="k" if v > 0.6 else "w")
             ax.set_xticks(range(len(PTs)), [f"{x:g}" for x in PTs]); ax.set_yticks(range(len(Qs)), [f"{q:g}" for q in Qs])
-            ax.set(xlabel="P / T", ylabel="Q = x·√(N/2)/σ_τ", title=f"pokrytí {round(100 * tpl['coverage'])} %, e = 0")
-        fig.colorbar(im, ax=axs[0].tolist(), label="podíl detekcí (ΔBIC nad prahem)")
-        fig.savefig(folder / "mapa_detekce.png", dpi=150); plt.close(fig); names.append("mapa_detekce.png")
+            ax.set(xlabel="P / T", ylabel="Q = x·√(N/2)/σ_τ", title=f"coverage {round(100 * tpl['coverage'])} %, e = 0")
+        fig.colorbar(im, ax=axs[0].tolist(), label="detection fraction (ΔBIC above threshold)")
+        fig.savefig(folder / "mapa_detekce.png", dpi=150, metadata=EN.png_metadata()); plt.close(fig); names.append("mapa_detekce.png")
 
         fig, axs = plt.subplots(1, 2, figsize=(10, 3.8), constrained_layout=True)
         for i, tpl in enumerate(templates):
@@ -411,9 +412,9 @@ def figures(folder, templates, det_map, qtab, best, p):
                 pts = [(r["PT"], r["Q90"]) for r in qtab if r["template"] == tpl["id"] and r["e"] == float(e) and r["Q90_flag"] != ">" and r["Q90"]]
                 if pts:
                     axs[0].plot(*zip(*pts), ls, marker="o", ms=3, color=f"C{i}",
-                                label=f"pokrytí {round(100 * tpl['coverage'])} %, e = {e:g}")
-        axs[0].set(xscale="log", yscale="log", xlabel="P / T", ylabel=f"Q pro {round(100 * p['level'])}% detekci",
-                   title="Potřebná síla signálu (nižší = citlivější)")
+                                label=f"coverage {round(100 * tpl['coverage'])} %, e = {e:g}")
+        axs[0].set(xscale="log", yscale="log", xlabel="P / T", ylabel=f"Q for {round(100 * p['level'])}% detection",
+                   title="Required signal strength (lower = more sensitive)")
         from matplotlib.ticker import FormatStrFormatter
         for axis in (axs[0].xaxis, axs[0].yaxis):
             axis.set_major_formatter(FormatStrFormatter("%g")); axis.set_minor_formatter(FormatStrFormatter("%g"))
@@ -431,14 +432,14 @@ def figures(folder, templates, det_map, qtab, best, p):
             bins = np.geomspace(lo / 1.05, hi * 1.05, 20) if hi > lo else np.geomspace(lo / 1.5, lo * 1.5, 5)
             axs[1].hist([vals for _, _, vals in groups], bins=bins, stacked=True, color=[c for _, c, _ in groups],
                         label=[f"{cls} ({len(vals)})" for cls, _, vals in groups])
-        axs[1].set(xlabel="x₉₀ při P = 100 d [s]", ylabel="hvězd", title="Nejmenší spolehlivě detekovatelná orbita")
+        axs[1].set(xlabel="x₉₀ at P = 100 d [s]", ylabel="number of stars", title="Smallest reliably detectable orbit")
         if axs[1].has_data():
             axs[1].set_xscale("log"); axs[1].xaxis.set_major_formatter(FormatStrFormatter("%g")); axs[1].xaxis.set_minor_formatter(FormatStrFormatter("%g"))
         else:
-            axs[1].text(0.5, 0.5, "Zatím žádné hvězdy s limitem při P = 100 d", ha="center", va="center", transform=axs[1].transAxes)
+            axs[1].text(0.5, 0.5, "No stars with a limit at P = 100 d yet", ha="center", va="center", transform=axs[1].transAxes)
         if axs[1].get_legend_handles_labels()[0]:
             axs[1].legend(fontsize=7)
-        fig.savefig(folder / "limity.png", dpi=150); plt.close(fig); names.append("limity.png")
+        fig.savefig(folder / "limity.png", dpi=150, metadata=EN.png_metadata()); plt.close(fig); names.append("limity.png")
     return names
 
 
@@ -504,13 +505,13 @@ def run(project, params=None, seed=1, workers=1, pilot=0, log=print):
     rescale = bool(rules.get("rescale_errors"))
     limits = star_limits(sample, templates, qtab, p, classes, rescale)
     best = best_per_star(limits)
-    knihovna.write_csv(folder / "vlastnosti_dat.csv", sample, ["tic", "cadence", "status", "N", "n_segments", "n_modes", "span_d",
+    EN.export_csv(folder / "vlastnosti_dat.csv", sample, ["tic", "cadence", "status", "N", "n_segments", "n_modes", "span_d",
                                                                  "segment_d", "coverage", "sigma_med_s", "chi2_red_H0", "error"])
     knihovna.write_csv(folder / "mapa_detekce.csv", [dict(c, detection_ci95=f"{c['detection_ci95'][0]:.3f}–{c['detection_ci95'][1]:.3f}") for c in det_map])
     knihovna.write_csv(folder / "prahy_Q.csv", qtab)
     if limits:
-        knihovna.write_csv(folder / "limity_hvezd_kadence.csv", limits)
-        knihovna.write_csv(folder / "limity_hvezd.csv", sorted(best, key=lambda r: int(r["tic"][4:])))
+        EN.export_csv(folder / "limity_hvezd_kadence.csv", limits)
+        EN.export_csv(folder / "limity_hvezd.csv", sorted(best, key=lambda r: int(r["tic"][4:])))
     complete = len(rows) >= len(cells)
     summary = dict(run=run_id, created=datetime.now().astimezone().isoformat(timespec="seconds"), code=CODE_VERSION,
                    planned=len(cells), done=len(rows), complete=complete, failed=sum(1 for r in rows if r["status"] != "ok"),

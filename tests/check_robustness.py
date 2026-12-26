@@ -78,11 +78,11 @@ class Robustness(unittest.TestCase):
         F.save_rejections(self.root, data, dict(cadence="2min"))
         import csv as _csv
         with (self.root / "vyrazena_pm.csv").open(encoding="utf-8-sig") as f:
-            rows = {r["mod"]: r for r in _csv.DictReader(f)}
+            rows = {r["mode"]: r for r in _csv.DictReader(f)}
         self.assertEqual(len(rows), 3)
-        self.assertEqual(rows["F1"]["segment"], "všech 2 segmentů")
-        self.assertIn("malé pokrytí", rows["F2"]["duvod"])
-        self.assertEqual((rows["F3"]["kadence"], rows["F3"]["prekryv_s"]), ("200s", "120s:s9"))
+        self.assertEqual(rows["F1"]["segment"], "all 2 segments")
+        self.assertIn("low data coverage", rows["F2"]["reason"])
+        self.assertEqual((rows["F3"]["cadence"], rows["F3"]["overlaps_with"]), ("200s", "120s:s9"))
         with (self.root / "kontrola_kadenci.csv").open(encoding="utf-8-sig") as f:
             cad = list(_csv.DictReader(f))
         self.assertEqual([c["used_segments"] for c in cad], ["5", "0"])

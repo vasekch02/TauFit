@@ -59,25 +59,25 @@ def main():
         modes = list(csv.DictReader((folder / "statistika_modu.csv").open(encoding="utf-8")))
         m = {(r["tic"], r["cadence"], r["mode"]): r for r in modes}
         assert len(stars) == 6 and sorted(stars) == [f"TIC_{i}" for i in range(1, 7)], stars.keys()
-        assert {t: stars[t]["trida"] for t in stars} == {"TIC_1": "D", "TIC_2": "D", "TIC_3": "D", "TIC_4": "D", "TIC_5": "N", "TIC_6": "N"}
+        assert {t: stars[t]["class"] for t in stars} == {"TIC_1": "D", "TIC_2": "D", "TIC_3": "D", "TIC_4": "D", "TIC_5": "N", "TIC_6": "N"}
         # stable star: no change, spread within noise, stable under leave-one-segment-out
         f1 = m[("TIC_1", "120s", "F1")]
-        assert f1["A_variable"] == "False" and f1["A_below_noise"] == "True" and f1["f_variable"] == "False" and f1["A_jackknife"] == "stabilní"
-        assert stars["TIC_1"]["kategorie_dominantni"] == "žádná"
+        assert f1["A_variable"] == "False" and f1["A_below_noise"] == "True" and f1["f_variable"] == "False" and f1["A_jackknife"] == "stable"
+        assert stars["TIC_1"]["category_dominant"] == "none"
         # amplitude trend and frequency drift: detected, df/dt recovered within 3σ, R_A ≈ 30 % of the trend range
         f2 = m[("TIC_2", "120s", "F1")]
         assert f2["A_variable"] == "True" and f2["f_variable"] == "True" and float(f2["A_q"]) < 1e-6, f2
         slope, err = float(f2["dfdt_d_inv_per_yr"]), float(f2["sigma_dfdt_d_inv_per_yr"])
         assert abs(slope - 2e-4) < 3 * err + 1e-6, (slope, err)
         assert 15 < float(f2["R_A_pct"]) < 30, f2["R_A_pct"]
-        assert stars["TIC_2"]["kategorie_dominantni"] == "A i f"
+        assert stars["TIC_2"]["category_dominant"] == "A and f"
         # missing TRACK → frequency not evaluated (never "no change")
         f3 = m[("TIC_3", "120s", "F1")]
-        assert f3["f_status"].startswith("frekvence nevyhodnocena") and stars["TIC_3"]["kategorie_dominantni"] == "změna A"
+        assert f3["f_status"].startswith("frequency not evaluated") and stars["TIC_3"]["category_dominant"] == "change of A"
         # close peak below 1/T, isolated mode, dominant mode by reference amplitude
         assert f1["peak_group"] == "< 1/T" and m[("TIC_1", "120s", "F3")]["peak_group"] == "≥ 2/T" and f1["dominant"] == "True"
         # two cadences: counted once, primary = more segments; the other cadence is only a cross-check
-        assert stars["TIC_4"]["primarni_kadence"] == "600s" and stars["TIC_4"]["dalsi_kadence"] == "120s"
+        assert stars["TIC_4"]["primary_cadence"] == "600s" and stars["TIC_4"]["other_cadences"] == "120s"
         assert m[("TIC_4", "120s", "F1")]["primary_cadence"] == "False"
         # samples: main D = 4 TIC, all = 6; not-yet-evaluated reported
         summ = {s["vzorek"]: s for s in meta["souhrn"]}
@@ -87,10 +87,10 @@ def main():
         assert four["n"] == 1 and 0 < four["CI95"][0] < four["podil"] < four["CI95"][1] < 1
         # time scales: |ΔA| grows with separation for the trend stars, TIC counted per bin, bootstrap interval
         scales = [r for r in csv.DictReader((folder / "statistika_casovych_skal.csv").open(encoding="utf-8"))
-                  if r["vzorek"] == "hlavní (D)" and r["velicina"].startswith("|ΔA|") and r.get("median")]
+                  if r["sample"] == "main (D)" and r["quantity"].startswith("|ΔA|") and r.get("median")]
         first, last = scales[0], scales[-1]
         assert first["interval"] == "10–30 d" and int(first["n_TIC"]) == 4 and float(last["median"]) > float(first["median"])
-        assert float(first["CI95_dolni"]) <= float(first["median"]) <= float(first["CI95_horni"])
+        assert float(first["CI95_low"]) <= float(first["median"]) <= float(first["CI95_high"])
         # beating simulation: modulation strong below 1/T, weak above 2/T
         sim = meta["simulace_zaznezu"]
         below = [r["R_A_pct"] for r in sim if r["delta_f_krat_T"] < 0.5]

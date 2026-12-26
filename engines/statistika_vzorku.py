@@ -37,6 +37,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import knihovna                         # noqa: E402
 import klasifikace_dvojhvezd as K       # noqa: E402
+import anglicky as EN                   # noqa: E402
 
 CODE_VERSION = "statistika-1"
 BINS = [(10, 30, "10–30 d"), (30, 100, "30–100 d"), (100, 365.25, "100–365 d"), (365.25, 730.5, "1–2 roky"),
@@ -309,6 +310,18 @@ def summary(stars, modes, settings):
     return out
 
 
+def summary_rows(summ):
+    """Souhrn vzorků jako tabulka (anglicky): jeden řádek = vzorek a ukazatel."""
+    out = []
+    for s in summ:
+        for k, v in s.items():
+            if isinstance(v, dict) and "n" in v:
+                lo, hi = v.get("CI95") or (None, None)
+                out.append(dict(sample=s["vzorek"], n_stars=s["TIC"], n_evaluated_A=s["pouzitelne_A"], n_evaluated_A_and_f=s["pouzitelne_f"],
+                                quantity=k, n=v["n"], fraction=v.get("podil"), CI95_low=lo, CI95_high=hi))
+    return out
+
+
 def pair_values(p, key, sigma_key, relative):
     t, a, b, y, s = p["t"], p["a"], p["b"], p[key], p[sigma_key]
     if len(t) < 2:
@@ -392,16 +405,16 @@ def plots(folder, modes, stars, scales, sim, catalog):
     made = []
 
     def save(fig, name):
-        fig.savefig(folder / name, dpi=130); plt.close(fig); made.append(name)
+        fig.savefig(folder / name, dpi=130, metadata=EN.png_metadata()); plt.close(fig); made.append(name)
 
     fig, axs = plt.subplots(1, 2, figsize=(12, 4.2), constrained_layout=True)
-    for ax, key, label in ((axs[0], "R_A_pct", "R_A = 100 (P90 − P10)/medián A [%]"), (axs[1], "R_f", "R_f = Δf / f_ref")):
+    for ax, key, label in ((axs[0], "R_A_pct", "R_A = 100 (P90 − P10)/median A [%]"), (axs[1], "R_f", "R_f = Δf / f_ref")):
         for name, ms in groups.items():
             v = np.array([m[key] for m in ms if m.get(key) and m[key] > 0])
             if len(v):
-                ax.hist(np.log10(v), bins=40, histtype="step", lw=1.5, label=f"{name} (n = {len(v)})")
-        ax.set(xlabel="log₁₀ " + label, ylabel="počet módů"); ax.legend(fontsize=8)
-    fig.suptitle("Rozdělení změn amplitud a frekvencí (primární kadence hvězd)")
+                ax.hist(np.log10(v), bins=40, histtype="step", lw=1.5, label=f"{EN.translate(name)} (n = {len(v)})")
+        ax.set(xlabel="log₁₀ " + label, ylabel="number of modes"); ax.legend(fontsize=8)
+    fig.suptitle("Distribution of amplitude and frequency changes (primary cadence of each star)")
     save(fig, "rozdeleni_RA_Rf.png")
 
     fig, ax = plt.subplots(figsize=(6.5, 5), constrained_layout=True)
@@ -410,7 +423,7 @@ def plots(folder, modes, stars, scales, sim, catalog):
         ax.scatter([m["R_A_pct"] for m in both], [m["R_f"] for m in both], s=8, alpha=.5,
                    c=["#c0392b" if cls.get(m["tic"]) in ("A", "B") else "#2c7fb8" for m in both])
         ax.set(xscale="log", yscale="log")
-    ax.set(xlabel="R_A [%]", ylabel="R_f", title="Vztah změn amplitudy a frekvence (červeně kandidáti A/B)")
+    ax.set(xlabel="R_A [%]", ylabel="R_f", title="Amplitude vs frequency changes (A/B candidates in red)")
     save(fig, "RA_vs_Rf.png")
 
     fig, axs = plt.subplots(1, 2, figsize=(12, 4.2), constrained_layout=True)
@@ -420,10 +433,10 @@ def plots(folder, modes, stars, scales, sim, catalog):
             if rows:
                 x = np.arange(len(rows))
                 ax.errorbar(x, [r["median"] for r in rows], yerr=[[r["median"] - r["CI95_dolni"] for r in rows], [r["CI95_horni"] - r["median"] for r in rows]],
-                            fmt="o-", capsize=3, label=sample)
-                ax.plot(x, [r["sum_median"] for r in rows], "k:", lw=1, label="šum" if sample.startswith("hlav") else None)
-                ax.set_xticks(x, [r["interval"] for r in rows], rotation=30)
-        ax.set(ylabel=q, title=f"Časové škály změn {q}", yscale="log"); ax.legend(fontsize=8)
+                            fmt="o-", capsize=3, label=EN.translate(sample))
+                ax.plot(x, [r["sum_median"] for r in rows], "k:", lw=1, label="noise" if sample.startswith("hlav") else None)
+                ax.set_xticks(x, [EN.translate(r["interval"]) for r in rows], rotation=30)
+        ax.set(ylabel=EN.translate(q), title=f"Timescales of changes: {EN.translate(q)}", yscale="log"); ax.legend(fontsize=8)
     save(fig, "casove_skaly.png")
 
     fig, axs = plt.subplots(1, 2, figsize=(12, 4.2), constrained_layout=True)
@@ -431,19 +444,19 @@ def plots(folder, modes, stars, scales, sim, catalog):
     oth = [m["R_A_pct"] for m in prim if not m.get("dominant") and m.get("R_A_pct")]
     if dom or oth:
         axs[0].boxplot([dom or [np.nan], oth or [np.nan]])
-        axs[0].set_xticks([1, 2], [f"dominantní (n={len(dom)})", f"ostatní (n={len(oth)})"])
-    axs[0].set(yscale="log", ylabel="R_A [%]", title="Pořadí módu")
+        axs[0].set_xticks([1, 2], [f"dominant (n={len(dom)})", f"other (n={len(oth)})"])
+    axs[0].set(yscale="log", ylabel="R_A [%]", title="Mode rank")
     grp = {g: [m["R_A_pct"] for m in prim if m.get("peak_group") == g and m.get("R_A_pct")] for g in ("< 1/T", "1/T–2/T", "≥ 2/T")}
     axs[1].boxplot([v or [np.nan] for v in grp.values()])
     axs[1].set_xticks([1, 2, 3], [f"{g} (n={len(v)})" for g, v in grp.items()])
-    axs[1].set(yscale="log", ylabel="R_A [%]", title="Vzdálenost nejbližšího píku (T = délka segmentu)")
+    axs[1].set(yscale="log", ylabel="R_A [%]", title="Distance to the nearest peak (T = segment length)")
     save(fig, "porovnani_modu.png")
 
     fig, ax = plt.subplots(figsize=(6.5, 4.5), constrained_layout=True)
     ax.plot([r["delta_f_krat_T"] for r in sim], [r["R_A_pct"] for r in sim], "o-")
     for x in (1, 2):
         ax.axvline(x, color="k", ls=":", lw=1)
-    ax.set(xlabel="δf · T (T = délka segmentu)", ylabel="R_A [%]", title="Simulace záznějů: poměr amplitud 0,2, jedna pevná frekvence")
+    ax.set(xlabel="δf · T (T = segment length)", ylabel="R_A [%]", title="Beating simulation: amplitude ratio 0.2, one fixed frequency")
     save(fig, "simulace_zaznezu.png")
 
     if catalog:
@@ -455,13 +468,13 @@ def plots(folder, modes, stars, scales, sim, catalog):
         if pts:
             fig, axs = plt.subplots(1, 3, figsize=(15, 4.4), constrained_layout=True)
             sc = axs[0].scatter([c.get("Teff") for c, _ in pts], [c.get("L") for c, _ in pts], c=np.log10([m["R_A_pct"] for _, m in pts]), s=14, cmap="viridis")
-            axs[0].set(xlabel="Teff [K]", ylabel="L [L☉]", yscale="log", title="HR diagram (barva log R_A dominantního módu)")
+            axs[0].set(xlabel="Teff [K]", ylabel="L [L☉]", yscale="log", title="HR diagram (colour: log R_A of the dominant mode)")
             axs[0].invert_xaxis(); fig.colorbar(sc, ax=axs[0])
             axs[1].scatter([c.get("logg") for c, _ in pts], [m["R_A_pct"] for _, m in pts], s=10)
             axs[1].set(xlabel="log g [cgs]", ylabel="R_A [%]", yscale="log")
             axs[2].scatter([c.get("Q") for c, _ in pts], [m["R_A_pct"] for _, m in pts], s=10)
             axs[2].set(xlabel="Q = P·√(ρ/ρ☉) [d]", ylabel="R_A [%]", yscale="log")
-            fig.suptitle(f"Katalogové údaje (TIC/MAST), {len(pts)} hvězd s hodnotami; chybějící vynechány")
+            fig.suptitle(f"Catalogue data (TIC/MAST), {len(pts)} stars with values; missing ones omitted")
             save(fig, "katalog_HR.png")
     return made
 
@@ -535,9 +548,10 @@ def run(project, settings=None, log=print):
                           "Výběr hvězd podle PM (vyloučení kandidátů na dvojhvězdy) může potlačit některé typy vlastní proměnnosti – proto i vzorek „vše“.",
                           "df/dt se nepřisuzuje hvězdnému vývoji."])
     for target in (folder, knihovna.overview_dir(project) / "statistika"):
-        knihovna.write_csv(target / "statistika_modu.csv", clean, MODE_FIELDS)
-        knihovna.write_csv(target / "statistika_hvezd.csv", stars)
-        knihovna.write_csv(target / "statistika_casovych_skal.csv", scales)
+        EN.export_csv(target / "statistika_modu.csv", clean, MODE_FIELDS)
+        EN.export_csv(target / "statistika_hvezd.csv", stars)
+        EN.export_csv(target / "statistika_casovych_skal.csv", scales)
+        EN.export_csv(target / "statistika_souhrn.csv", summary_rows(summ))
         if target != folder:
             for name in figures:
                 with knihovna.atomic_output(target / "grafy" / name, binary=True) as stream:

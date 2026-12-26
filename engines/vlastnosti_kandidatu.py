@@ -58,6 +58,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anglicky                         # noqa: E402
+
 
 MAST_URL = "https://mast.stsci.edu/api/v0/invoke"
 MAST_SERVICE = "Mast.Catalogs.Filtered.Tic.Rows"
@@ -244,16 +247,16 @@ def tic_name_folder(tic):
 
 def as_orbit_record(tic, row, root):
     out = {name: row[name] for name in ORBIT if name in row}
-    out.update(tic="TIC_"+tic, fit_status=row["status"], fit_json_status="pouze_souhrn")
+    out.update(tic="TIC_"+tic, fit_status=row["status"], fit_json_status="summary_only")
     p = float(row["P_orb_days"])
     x = float(row["a1_sini_c_s"])
     e = float(row["e"])
     orbit_warnings = []
     cycles = numeric(row.get("cycles_covered"))
     if cycles is not None and cycles < 2:
-        orbit_warnings.append("časový základ <2 fitovaných oběhů")
+        orbit_warnings.append("time baseline <2 fitted orbits")
     if e >= .98:
-        orbit_warnings.append("extrémní excentricita; zkontroluj hranice fitu")
+        orbit_warnings.append("extreme eccentricity; check the fit bounds")
     axis = C*x/AU
     out["a1_sini_AU"] = axis
     out["mass_function_Msun"] = positive(row.get("mass_function_Msun")) or (
@@ -286,11 +289,11 @@ def as_orbit_record(tic, row, root):
                 stamp = json.loads(marker.read_bytes())
                 if (stamp.get("key") != fit.get("key") or
                         stamp["files"]["fit_result.json"] != hashlib.sha256(raw).hexdigest()):
-                    raise ValueError("Nesouhlasí kontrolní součet fit_result.json.")
+                    raise ValueError("fit_result.json checksum mismatch.")
             if (tic_id(fit["target"])!=tic or fit["cadence"]!=cadence
                     or any(not math.isclose(float(fit["parameters"][k]["value"]), float(row[k]), rel_tol=1e-10, abs_tol=1e-10)
                            for k in ("P_orb_days", "e", "a1_sini_c_s"))):
-                raise ValueError("fit_result.json neodpovídá souhrnu.")
+                raise ValueError("fit_result.json does not match the summary.")
             for source, dest in (("a1_sini", "a1_sini_AU"), ("mass_function", "mass_function_Msun"), ("K1", "K1_km_s")):
                 item = fit["derived"].get(source, {})
                 value, sigma = positive(item.get("value")), numeric(item.get("sigma"))
@@ -298,12 +301,12 @@ def as_orbit_record(tic, row, root):
                     out[dest] = value
                     if sigma is not None and sigma>=0:
                         out["sigma_"+dest] = sigma
-            out["fit_json_status"] = "overeno_se_souhrnem"
+            out["fit_json_status"] = "verified_against_summary"
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            out["fit_json_status"] = "nepouzito"
-            orbit_warnings.append("detail fitu nepoužit: "+str(exc))
+            out["fit_json_status"] = "not_used"
+            orbit_warnings.append("fit detail not used: "+str(exc))
     out["fit_warnings"] = "; ".join(orbit_warnings)
-    out["fit_notes"] = text_value(row.get("notes"))
+    out["fit_notes"] = anglicky.translate(text_value(row.get("notes")))
     return out
 
 
@@ -405,7 +408,7 @@ def gaia_sources(mast, timeout):
     for tic, dr2 in by_dr2.items():
         matches = mapping[dr2]
         if len(matches)!=1:
-            status[tic] = {"gaia_match_status":"nejednoznacna_DR2_DR3_shoda" if matches else "DR3_shoda_nenalezena"}
+            status[tic] = {"gaia_match_status":"ambiguous_DR2_DR3_match" if matches else "DR3_match_not_found"}
             continue
         row = matches[0]
         dr3 = gaia_id(row["dr3_source_id"])
@@ -414,7 +417,7 @@ def gaia_sources(mast, timeout):
         status[tic] = {"gaia_match_separation_mas": dist, "gaia_match_delta_G_mag": delta}
         # Operational conservative cut, not a guarantee of correct identification.
         if dist is None or not 0<=dist<=1000 or delta is None or abs(delta)>1:
-            status[tic]["gaia_match_status"] = "vyzaduje_rucni_kontrolu"
+            status[tic]["gaia_match_status"] = "needs_manual_check"
             continue
         candidate_map[tic] = dr3
     wanted = sorted({dr3 for dr3 in candidate_map.values() if counts[dr3]==1}, key=int)
@@ -448,12 +451,12 @@ def gaia_sources(mast, timeout):
     for tic, dr3 in candidate_map.items():
         entry = status[tic]
         if dr3 not in use:
-            entry["gaia_match_status"] = "nejednoznacna_opacna_shoda"
+            entry["gaia_match_status"] = "ambiguous_reverse_match"
         elif dr3 not in sources:
-            entry["gaia_match_status"] = "DR3_zdroj_nenalezen"
+            entry["gaia_match_status"] = "DR3_source_not_found"
         else:
             row = sources[dr3]
-            entry.update(gaia_dr3_source_id="Gaia DR3 "+dr3, gaia_match_status="jednoznacna_DR2_DR3_shoda")
+            entry.update(gaia_dr3_source_id="Gaia DR3 "+dr3, gaia_match_status="unique_DR2_DR3_match")
             entry["gaia_flags_flame"] = text_value(row["flags_flame"])
             entry.update({v:numeric(row[k]) for k,v in GAIA_VALUES.items()})
             for key,(_,label,unit) in GAIA_INTERVALS.items():
@@ -490,7 +493,7 @@ def mass_minimum(f, m1, sigma_f=None, sigma_m1=None):
 def enrich(tic, row, cat, gaia, masses, args, retrieved):
     out = row.copy()
     out["archive_retrieved_utc"] = retrieved
-    out["tic_catalog_status"] = "nalezen" if cat is not None else "TIC_nenalezen_v_MAST"
+    out["tic_catalog_status"] = "found" if cat is not None else "TIC_not_found_in_MAST"
     cat = cat or {}
     out.update({v:numeric(cat.get(k.casefold())) for k,v in TIC_NUMBERS.items()})
     out.update({v:text_value(cat.get(k.casefold())) for k,v in TIC_TEXT.items()})
@@ -502,19 +505,19 @@ def enrich(tic, row, cat, gaia, masses, args, retrieved):
     dr2 = gaia_id(cat.get("gaia"))
     out["gaia_dr2_source_id"] = "Gaia DR2 "+dr2 if dr2 else ""
     if args.gaia:
-        out.update(gaia or {"gaia_match_status":"bez_TIC_zaznamu"})
+        out.update(gaia or {"gaia_match_status":"no_TIC_record"})
     warnings = []
     if out["tic_disposition"]:
-        warnings.append("TIC dispozice "+out["tic_disposition"]+"; ověř identitu a původ fotometrie")
+        warnings.append("TIC disposition "+out["tic_disposition"]+"; verify the identity and the origin of the photometry")
     mass = masses.get(tic)
     if mass is not None:
-        out["M_puls_assumption"] = "zadana_hmotnost_pulsujici_slozky"
+        out["M_puls_assumption"] = "given_mass_of_pulsating_component"
     elif (args.hmotnost_z_tic and not out["tic_disposition"]
           and out["tic_object_type"].upper()=="STAR" and positive(out["tic_mass_Msun"]) is not None):
         sigma = numeric(out["tic_sigma_mass_Msun"])
         mass = (out["tic_mass_Msun"], sigma if sigma is not None and sigma>=0 else None, "MAST TIC mass")
-        out["M_puls_assumption"] = "odhad_pokud_M_puls_je_M_TIC"
-        warnings.append("hmotnost TIC je katalogový odhad; pulsující složka nebyla tímto krokem identifikována")
+        out["M_puls_assumption"] = "estimate_if_M_puls_equals_M_TIC"
+        warnings.append("the TIC mass is a catalogue estimate; the pulsating component has not been identified by this step")
     if mass is not None:
         m1, sigma_m1, label = mass
         out.update(M_puls_used_Msun=m1, sigma_M_puls_used_Msun=sigma_m1, M_puls_source=label)

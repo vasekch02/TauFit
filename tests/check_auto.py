@@ -81,7 +81,7 @@ def main():
             chars = list((base / "disk").rglob("charakteristiky_modu.csv"))
             assert chars, "variability characterisation missing in automatic mode"
             char_rows = list(csv.DictReader(chars[0].open(encoding="utf-8")))
-            assert char_rows and all("dvojhvězda" in r["labels"] for r in char_rows if r["cadence"] == "1765s"), char_rows
+            assert char_rows and all("binary" in r["labels"] for r in char_rows if r["cadence"] == "1765s"), char_rows
             print("Characterisation in automatic mode:", {r["mode"]: r["labels"] for r in char_rows})
             lists = list((base / "disk").rglob("kandidati_automaticky.csv"))
             assert lists, lines
@@ -169,7 +169,7 @@ def main():
             detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
             assert detail["evaluation"]["comparison"]["stored_matches"] is True and detail["evaluation"]["independent"] >= 2, detail["proposal_reason"]
             rejected = list(csv.DictReader((Path(detail["fit"]["folder"]) / "vyrazena_pm.csv").open(encoding="utf-8-sig")))
-            assert all(r["duvod"] and r["duvod_kod"] for r in rejected), rejected[:3]
+            assert all(r["reason"] and r["reason_code"] for r in rejected), rejected[:3]
             assert not (project / "prehled" / "klasifikace").exists(), "opening the overview must not write anything"
             loo = call("/api/start", {"id": pid, "kind": "loo", "options": {"tics": [f"TIC_{ck.TIC}"]}})
             while time.time() < deadline + 1200:
@@ -182,6 +182,18 @@ def main():
             assert saved["stable"] is True and saved["fit_key"] == json.loads(Path(detail["fit"]["folder"], "fit_result.json").read_text(encoding="utf-8"))["key"], saved["summary"]
             detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
             assert next(c for c in detail["evaluation"]["conditions"] if c["id"] == "loo")["vysledek"] == "ano"
+            # model comparison (line and polynomials vs orbit, periodogram) through the app
+            mj = call("/api/start", {"id": pid, "kind": "models", "options": {"tics": [f"TIC_{ck.TIC}"]}})
+            while time.time() < deadline + 1500:
+                view = call(f"/api/job?job={mj['id']}")
+                if view["code"] is not None: break
+                time.sleep(3)
+            text = "\n".join(view["log"])
+            assert view["code"] == 0 and "[MODELY] Hotovo: 1 hvězd, 0 nelze" in text, text[-3000:]
+            detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            mv = detail["evaluation"]["models"]
+            assert detail["evaluation"]["models_state"] == "aktuální" and mv["table"] and mv["kepler_vs_poly"] is not None, mv
+            assert next(c for c in detail["evaluation"]["conditions"] if c["id"] == "poly")["vysledek"] in ("ano", "ne")
             # Monte Carlo calibration through the app: pilot (3), then the full run continues (4); results kept per realization
             def mc(n, pilot):
                 job = call("/api/start", {"id": pid, "kind": "mc", "options": {"tics": [ck.TIC], "scenario": "bily", "n": n, "seed": 7,
@@ -197,7 +209,7 @@ def main():
             text = "\n".join(v["log"])
             assert v["code"] == 0 and "hotovo 3/4, teď 1" in text, text[-3000:]
             fap = list(csv.DictReader((project / "prehled" / "kalibrace" / "kalibrace_fap.csv").open(encoding="utf-8")))
-            assert len(fap) == 1 and int(fap[0]["B"]) + int(fap[0]["neuspesne"]) == 4 and float(fap[0]["FAP"]) >= 0.2 and fap[0]["rodina_testu"] == "1", fap
+            assert len(fap) == 1 and int(fap[0]["B"]) + int(fap[0]["failed"]) == 4 and float(fap[0]["FAP"]) >= 0.2 and fap[0]["test_family"] == "1", fap
             assert float(fap[0]["q_BH"]) == float(fap[0]["FAP"])
             detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
             assert detail["mc"]["bily"]["B"] == int(fap[0]["B"]) and detail["proposal"] == "A", detail["mc"]
@@ -206,7 +218,7 @@ def main():
             call("/api/classification/verdict", {"id": pid, "tic": ck.TIC, "verdict": "B", "reason": "test", "method": "kontrola"})
             exported = call("/api/classification/export", {"id": pid})
             classes = list(csv.DictReader((Path(exported["run"]) / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
-            assert len(classes) == 1 and classes[0]["konecna_trida"] == "B" and classes[0]["zdroj_verdiktu"] == "ruční verdikt", classes
+            assert len(classes) == 1 and classes[0]["final_class"] == "B" and classes[0]["class_source"] == "manual verdict", classes
             print("Binary classification: proposal", detail["proposal"], "| leave-one-out:", saved["summary"], "| manual verdict and export through the app")
             # sample statistics job through the app; summary and a figure are served
             job = call("/api/start", {"id": pid, "kind": "stats", "options": {"bootstrap": 50}})

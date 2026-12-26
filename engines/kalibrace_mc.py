@@ -45,6 +45,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anglicky as EN                   # noqa: E402
 import knihovna                         # noqa: E402
 import klasifikace_dvojhvezd as K       # noqa: E402
 
@@ -556,6 +557,10 @@ def latest_summaries(project, *, by_fit=False):
     return out
 
 
+FAP_KEYS = ("tic", "scenar", "popis", "neuspesne", "podil_r_B_CI95_dolni", "podil_r_B_CI95_horni", "FAP_horni_mez_95",
+            "FAP_neuspesne_jako_prekroceni", "mez_rozliseni", "rodina_testu", "pracovni_prah", "pod_prahem", "seminko", "beh", "podminena")
+
+
 def write_overview(project):
     """prehled/kalibrace/kalibrace_fap.csv: FAP po hvězdách a scénářích, korekce na vícenásobné testování
     v rodině = všechny hvězdy s dokončenou kalibrací daného scénáře (ne celý vzorek)."""
@@ -575,7 +580,7 @@ def write_overview(project):
                              pracovni_prah=0.001, pod_prahem=s["FAP"] < 0.001, delta_chi2_obs=s["observed_delta_chi2"],
                              seminko=s["seed"], beh=s["run"], fit=s["fit"], podminena=s["conditional"]))
     if rows:
-        knihovna.write_csv(calibration_dir(project) / "kalibrace_fap.csv", rows)
+        EN.export_csv(calibration_dir(project) / "kalibrace_fap.csv", rows)
     return rows
 
 

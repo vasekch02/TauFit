@@ -34,6 +34,7 @@ ENGINES = BASE / "engines"
 WEB = BASE / "web"
 sys.path.insert(0, str(ENGINES))
 import prohlizet_orbity as orbit_gallery
+import anglicky
 import knihovna
 import klasifikace_dvojhvezd as klasifikace
 import portable
@@ -54,9 +55,11 @@ ACTIONS = {
     "import": "Import starších výsledků", "gallery_export": "Export HTML galerie",
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
+    "replot": "Překreslení hotových grafů (anglické popisky)",
     "pm_plots": "Grafy PM se třetím sloupcem", "orbit_plots": "Grafy orbit s periodogramem ve frekvenci",
     "complete": "Dopočítat, co chybí",
     "loo": "Kontrola vynechání módu",
+    "models": "Porovnání modelů",
     "mc": "Monte Carlo kalibrace",
     "stats": "Statistika vzorku",
     "sensitivity": "Obecná citlivost metody",
@@ -813,8 +816,9 @@ def build_library(p, kind, o, url, target_file):
                        runs[0], ("PRUBEH_GRAFU.txt",))
     if kind == "variability":
         return library_variability(p, target_file)
-    if kind in {"pm_plots", "orbit_plots"}:
-        return Command("knihovna.py", ["grafy-pm" if kind == "pm_plots" else "grafy-orbit", "--project", str(lib_root(p)),
+    if kind in {"pm_plots", "orbit_plots", "replot"}:
+        command = {"pm_plots": "grafy-pm", "orbit_plots": "grafy-orbit", "replot": "prekreslit"}[kind]
+        return Command("knihovna.py", [command, "--project", str(lib_root(p)),
                                        *(["--tic-list", str(target_file)] if selected and target_file else [])], stars)
     if kind == "review":
         # Revize knihovny vždy pro celý projekt: výběr hvězd z jiné akce (např. fit jedné hvězdy) ji nesmí omezit.
@@ -827,6 +831,20 @@ def build_library(p, kind, o, url, target_file):
         out = over / "ukazka_orbity"
         return Command("fittovani_orbit_kompaktni.py", ["--root", str(stars), "--out", str(out), "--demo"], out,
                        ("PRUBEH_ORBITY.txt",))
+    if kind == "models":
+        # Porovnání modelů pro hotové fity (rychlé; nic se nefituje znovu).
+        tics = o.get("tics")
+        if tics == "all":
+            names = ["--all"]
+        else:
+            if not isinstance(tics, list) or not tics or len(tics) > 5000:
+                raise Problem("Vyber hvězdy pro porovnání modelů.")
+            try:
+                names = ["--tic", *sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))]
+            except ValueError as exc:
+                raise Problem("Neplatné TIC.") from exc
+        return Command("porovnani_modelu.py", ["--project", str(lib_root(p)), *names],
+                       klasifikace.classification_dir(lib_root(p)) / "modely")
     if kind == "loo":
         # Volitelná náročná kontrola: orbita se znovu hledá bez každé nezávislé pulsace (jen vybrané hvězdy).
         tics = o.get("tics")
@@ -960,7 +978,7 @@ def build_library(p, kind, o, url, target_file):
 
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
-    if kind in {"loo", "mc", "stats", "sensitivity"} and not is_library(p):
+    if kind in {"loo", "mc", "stats", "sensitivity", "models"} and not is_library(p):
         raise Problem("Kontrola vynechání módu je v knihovně hvězd.")
     if is_library(p) and kind not in {"catalog", "gallery_export"}:   # ty pracují s libovolnou složkou orbit
         return build_library(p, kind, o, url, target_file)
@@ -1296,7 +1314,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots", "loo", "mc", "sensitivity"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots", "replot", "loo", "mc", "sensitivity", "models"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1539,7 +1557,7 @@ class ClassCache:
         stamps = []
         review = knihovna.overview_dir(root) / "revize" / "revize.sqlite3"
         for path in (review, review.with_name(review.name + "-wal"), klasifikace.rules_path(root), klasifikace.verdicts_path(root), knihovna.ratings_file(root),
-                     folder / "vynechani_modu", knihovna.overview_dir(root) / "kalibrace" / "kalibrace_fap.csv",
+                     folder / "vynechani_modu", folder / "modely", knihovna.overview_dir(root) / "kalibrace" / "kalibrace_fap.csv",
                      knihovna.overview_dir(root) / "kalibrace"):
             try:
                 stat = path.stat()
@@ -1576,6 +1594,10 @@ def classification_summary(result):
                          independent=ev.get("independent"), supporting=ev.get("supporting"), pb2=ev.get("pb2", False),
                          cadences=[str(x) for x in f.get("cadences_used") or []], rating=f.get("rating", ""),
                          review=r.get("review", ""), warnings=len(dict.fromkeys(r["warnings"])),
+                         kp=(ev.get("models") or {}).get("kepler_vs_poly"), longp=bool(ev.get("long_period")),
+                         models=ev.get("models_state", "nespuštěno"),
+                         lsbad=any(x["id"] in ("ls_agree", "window") and x["vysledek"] == klasifikace.NO for x in conds),
+                         year=any(x["id"] == "year_alias" and x["vysledek"] == klasifikace.NO for x in conds),
                          failed=sum(1 for x in conds if x["vysledek"] == klasifikace.NO),
                          unknown=sum(1 for x in conds if x["vysledek"] == klasifikace.UNKNOWN),
                          reason=r.get("proposal_reason", "")))
@@ -1841,7 +1863,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem("Výběr hvězd se mezitím změnil. Obnov projekt a zkontroluj výběr.", 409)
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots", "complete"}
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots", "replot", "complete"}
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)
@@ -2002,7 +2024,8 @@ class Handler(BaseHTTPRequestHandler):
                 data=sorted({d.name for d in star.glob("data/*") if (knihovna.read_folder(d) / "metadata.json").is_file()},
                             key=knihovna._cad_key),
                 variability=[{k: r.get(k, "") for k in ("cadence", "mode", "frequency_d_inv", "amp_modulation_index",
-                                                         "delay_rms_s", "labels")} for r in variability],
+                                                         "delay_rms_s")} | {"labels": anglicky.cesky(r.get("labels", ""))}
+                             for r in variability],
                 orbit=str(orbit) if (orbit / "souhrn_orbit.csv").is_file() else "", archive=archive))
         if route in {"/api/sensitivity", "/api/sensitivity/figure"}:
             if not is_library(p):

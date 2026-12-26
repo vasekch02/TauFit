@@ -37,6 +37,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import knihovna                                    # noqa: E402
 from portable import pointer_info, read_folder     # noqa: E402
 import prohlizet_orbity                            # noqa: E402
+import anglicky
+import kombinace                                   # noqa: E402
 
 CODE_VERSION = "klasifikace-2"
 ORBIT_PARAMETERS = 5                     # P, x, e, ω, T0
@@ -54,10 +56,12 @@ DEFAULT_RULES = {
     "support": {"scale_sigma_k": 3.0, "scale_snr_min": 3.0},
     "residuals": {"reduced_chi2_max": 2.0},
     "orbit": {"alternative_delta_chi2_min": 9.0, "phase_gap_max": 0.35, "cycles_min": 2.0,
-              "segment_fraction_max": 0.10, "bound_fraction": 0.002},
+              "segment_fraction_max": 0.10, "bound_fraction": 0.002, "year_alias_fraction": 0.05},
     "modes": {"same_mode_tolerance_d_inv": 0.002, "combination_tolerance_d_inv": 0.002,
               "weak_significance": 10.0, "close_peak_rayleigh_factor": 1.0, "min_segments": 12},
     "loo": {"prediction_delta_chi2_min": 9.0, "parameter_sigma_max": 3.0},
+    # Porovnání modelů (porovnani_modelu.py): orbita musí porazit nejlepší hladký model (přímka, polynomy).
+    "models": {"poly_delta_bic_min": 6.0},
     "manual_negative_review_as_D": True,
     # Volitelné: chyby zpoždění přeškálované podle χ²_red (výchozí vypnuto = surové chyby z fitu, jako dřív).
     "rescale_errors": False,
@@ -152,7 +156,7 @@ def validate_rules(rules):
                 raise ValueError(f"Neplatný práh {section}.{key}: {value!r}")
             if key in ("independent_modes_min", "min_segments") and (value < 1 or value % 1):
                 raise ValueError(f"{section}.{key} musí být kladné celé číslo.")
-            if key in ("phase_gap_max", "segment_fraction_max", "bound_fraction") and value > 1:
+            if key in ("phase_gap_max", "segment_fraction_max", "bound_fraction", "year_alias_fraction") and value > 1:
                 raise ValueError(f"{section}.{key} je podíl v rozsahu 0 až 1.")
     if not isinstance(rules.get("manual_negative_review_as_D"), bool):
         raise ValueError("manual_negative_review_as_D musí být true/false.")
@@ -365,11 +369,10 @@ def model_comparison(payload):
 
 
 def harmonic_of(f, others, tol):
-    """Je f harmonickou (2–4×) nebo kombinací (f_i ± f_j) jiných frekvencí? Vrací popis nebo ''."""
-    for name, g in others:
-        for n in (2, 3, 4):
-            if abs(f - n * g) <= tol:
-                return f"{n}×{name}"
+    """Je f násobkem (2–5×, kombinace.py) nebo kombinací (f_i ± f_j) jiných frekvencí? Vrací popis nebo ''."""
+    multiple = kombinace.multiple_of(f, others, tol)
+    if multiple:
+        return multiple
     items = list(others)
     for i, (a, fa) in enumerate(items):
         for b, fb in items[i:]:
@@ -462,7 +465,7 @@ def mode_table(payload, info, rules, rescale=False):
     return rows, groups
 
 
-def orbit_quality(payload, comparison, rules, rescale=False):
+def orbit_quality(payload, comparison, rules, rescale=False, models=None):
     o = rules["orbit"]
     # Přeškálování: kovariance parametrů × χ²_red (σ × √χ²_red), Δχ² konkurenčních period ÷ χ²_red.
     chi_scale = comparison.get("chi2_scale", 1.0) if rescale and comparison.get("available") else 1.0
@@ -550,6 +553,14 @@ def orbit_quality(payload, comparison, rules, rescale=False):
             note += " Pro zvolený práh je potřeba nový fit se záznamem délky segmentů."
     checks.append(condition("segments", "kvalita", "Nejdelší segment vůči orbitální periodě", segment_value,
                             f"≤ {fmt(limit * 100)} % P", segment_state, note))
+    # Roční alias: TESS pozoruje oblast oblohy zhruba jednou za rok → roční mezery v zpožděních.
+    year_frac = min(abs(P - y) / y for y in (YEAR_D / 2, YEAR_D, 2 * YEAR_D))
+    near = min((YEAR_D / 2, YEAR_D, 2 * YEAR_D), key=lambda y: abs(P - y) / y)
+    checks.append(condition("year_alias", "kvalita", "Perioda není blízko ½, 1 nebo 2 let (cyklus pozorování TESS)",
+                            f"{fmt(100 * year_frac, 3)} % od {fmt(near, 4)} d", f"≥ {fmt(100 * o['year_alias_fraction'])} %",
+                            NO if year_frac < o["year_alias_fraction"] else YES,
+                            "Perioda kolem roku může být alias ročních mezer v datech; ověř ručně (periodogram, okno)."))
+    model_checks(checks, models, P)
     warnings = []
     if e is not None and (e < 0.02 or (se is not None and e < 3 * se)):
         warnings.append("Téměř kruhová orbita: ω a T₀ nejsou spolehlivě určeny (perioda může být dobrá).")
@@ -566,6 +577,52 @@ def orbit_quality(payload, comparison, rules, rescale=False):
                 fm=num(((payload.get("derived") or {}).get("mass_function") or {}).get("value")),
                 sfm=num(((payload.get("derived") or {}).get("mass_function") or {}).get("sigma")),
                 alternatives=alts)
+
+
+YEAR_D = 365.25
+
+
+def model_checks(checks, models, P):
+    """Kontroly z porovnání modelů (porovnani_modelu.py), jen když bylo spočteno pro aktuální fit."""
+    if not models:
+        return
+    ls = models.get("periodogram") or {}
+    if ls.get("relation"):
+        rel = ls["relation"]
+        ok = rel in ("shoda", "harmonická (P/2)")
+        checks.append(condition("ls_agree", "kvalita", "Perioda z periodogramu souhlasí s Keplerovým fitem (druhá metoda)",
+                                f"P_LS = {fmt(ls.get('P_LS'), 5)} d ({rel}); módy {ls.get('modes_agree', '—')}/{ls.get('modes_total', '—')}",
+                                "shoda nebo P/2", UNKNOWN if rel == "nelze" else YES if ok else NO,
+                                "P/2 je běžné u výstředných orbit (harmonická). Roční alias nebo neshoda = perioda nejistá."))
+        w = num(ls.get("window_at_orbit"))
+        if w is not None:
+            checks.append(condition("window", "kvalita", "Orbitální frekvence nesplývá se spektrálním oknem vzorkování",
+                                    fmt(w, 2), "< 0,5", YES if w < 0.5 else NO,
+                                    "Okno = periodogram samotných časů segmentů (1 = perioda vzorkování)."))
+
+
+def models_view(models, comparison, rules, rescale):
+    """Tabulka modelů v aktivním režimu chyb a ΔBIC orbity proti nejlepšímu hladkému modelu (přímka, polynomy)."""
+    if not models or not models.get("models"):
+        return None
+    N = models.get("N") or comparison.get("N")
+    s = comparison.get("chi2_scale", 1.0) if rescale and comparison.get("available") else 1.0
+    rows = models["models"]
+    kep = next((r for r in rows if r["model"] == "Kepler"), rows[-1])
+    h0 = next((r for r in rows if r.get("h0")), rows[0])
+    smooth = [r for r in rows if r is not kep]                       # konstanta, přímka (H0), polynomy
+    polys = [r for r in smooth if r["model"].startswith("polynom")]
+    table = []
+    for r in rows:
+        dbic = (h0["chi2"] - r["chi2"]) / s - (r["k"] - h0["k"]) * math.log(N)
+        table.append(dict(model=r["model"], popis=r.get("popis", ""), k=r["k"], chi2=r["chi2"], delta_bic_vs_H0=dbic, h0=bool(r is h0)))
+    bic = lambda r: r["chi2"] / s + r["k"] * math.log(N)
+    best = min(smooth, key=bic) if smooth else None
+    kp = bic(best) - bic(kep) if best else None
+    ph = max((bic(h0) - bic(p) for p in polys), default=None)
+    long_period = kp is not None and ph is not None and kp <= rules["models"]["poly_delta_bic_min"] and ph > rules["B"]["delta_bic_min"]
+    return dict(table=table, kepler_vs_poly=kp, poly_vs_H0=ph, best_poly=best["model"] if best else None, long_period=long_period,
+                scaled=s > 1, periodogram=models.get("periodogram"), created=models.get("created"), version=models.get("version"))
 
 
 def K_num(value):
@@ -620,14 +677,14 @@ def summarize_loo(out):
     return dict(out, stable=stable, summary=title + " (" + ", ".join(f"{k}: {v}" for k, v in counts.items()) + ")")
 
 
-def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False, fit_rating=""):
+def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False, fit_rating="", models=None):
     """Důkazy pro společnou orbitu (třída) a kvalita orbity – odděleně. Nic se nepočítá znovu z dat.
     Vyhodnotí se v režimu chyb podle pravidel (rescale_errors) a pro srovnání i v druhém režimu (jen návrh)."""
     info = series_info(payload, star_analysis)
     comparison = model_comparison(payload)
     active = bool(rules.get("rescale_errors"))
-    ev = _evaluate(payload, info, comparison, rules, active, loo, review_negative, fit_rating)
-    other = _evaluate(payload, info, comparison, rules, not active, loo, review_negative, fit_rating)
+    ev = _evaluate(payload, info, comparison, rules, active, loo, review_negative, fit_rating, models)
+    other = _evaluate(payload, info, comparison, rules, not active, loo, review_negative, fit_rating, models)
     factor = comparison.get("sigma_factor")
     q = ev["quality"]
     q["scaled_errors"] = {key: q[key] * factor if factor is not None and q.get(key) is not None else None
@@ -640,9 +697,10 @@ def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False,
     return ev
 
 
-def _evaluate(payload, info, comparison, rules, rescale, loo, review_negative, fit_rating):
+def _evaluate(payload, info, comparison, rules, rescale, loo, review_negative, fit_rating, models=None):
     modes, groups = mode_table(payload, info, rules, rescale)
-    quality = orbit_quality(payload, comparison, rules, rescale)
+    quality = orbit_quality(payload, comparison, rules, rescale, models)
+    mview = models_view(models, comparison, rules, rescale)
     A, B = rules["A"], rules["B"]
     supporting = [g for g in groups if any(r["supports"] for r in g["rows"])]
     independent = [g for g in supporting if not any(r["combination"] for r in g["rows"])]
@@ -698,8 +756,15 @@ def _evaluate(payload, info, comparison, rules, rescale, loo, review_negative, f
     conds.append(condition("manual", "důkaz", "Bez nesouhlasu ruční kontroly (revize PM, hodnocení fitu)", "nesouhlas" if manual_bad else "žádný", "žádný",
                            NO if manual_bad else YES,
                            ("Ruční revize PM: bez změny (B). " if review_negative else "") + ("Fit ručně ohodnocen jako špatný." if fit_rating == "spatny" else "")))
+    kp = (mview or {}).get("kepler_vs_poly")
+    conds.append(condition("poly", "důkaz", "Orbita vysvětlí zpoždění lépe než přímka i společný polynom (ΔBIC Kepler − nejlepší z nich)",
+                           fmt(kp, 2) if mview else "nespuštěno", f"> {fmt(rules['models']['poly_delta_bic_min'])}",
+                           UNKNOWN if kp is None else YES if kp > rules["models"]["poly_delta_bic_min"] else NO,
+                           ("Nejlepší hladký model: " + str(mview.get("best_poly")) + "; nejlepší polynom proti přímce (H0) ΔBIC = " + fmt(mview.get("poly_vs_H0"), 2) + ". "
+                            if mview else "Porovnání modelů se spouští zvlášť. ")
+                           + "Když stejně dobře stačí hladká společná křivka, orbita není prokázaná (pomalá změna, perioda delší než data)."))
     by = {c["id"]: c["vysledek"] for c in conds}
-    need_A = ["dbic_A", "x_A", "modes_A", "no_conflict", "loo", "residuals", "beating", "manual"]
+    need_A = ["dbic_A", "x_A", "modes_A", "no_conflict", "loo", "residuals", "beating", "manual", "poly"]
     need_B = ["dbic_B", "x_B", "modes_B", "no_conflict", "manual"]
     if not comparison.get("available"):
         cls, why = "N", comparison.get("reason")
@@ -713,8 +778,12 @@ def _evaluate(payload, info, comparison, rules, rescale, loo, review_negative, f
     else:
         failed = [c["podminka"] for c in conds if c["id"] in need_B and c["vysledek"] != YES]
         cls, why = "C", "Nejednoznačné: nesplněno " + "; ".join(failed) + "."
+    if cls in ("A", "B") and by.get("poly") == NO:
+        cls, why = "C", ("Hladký model (" + str(mview.get("best_poly")) + ") vysvětlí zpoždění stejně dobře jako orbita: "
+                         "pomalá společná změna všech módů (možná dlouhoperiodická dvojhvězda, perioda delší než data); orbita neprokázána.")
     return dict(proposal=cls, reason=why, loo=loo, conditions=conds, comparison=comparison, modes=modes, groups=groups,
-                independent=len(independent), supporting=len(supporting), pb2=pb2, quality=quality)
+                independent=len(independent), supporting=len(supporting), pb2=pb2, quality=quality, models=mview,
+                long_period=bool((mview or {}).get("long_period")))
 
 
 # ------------------------------------------------------------------ celý projekt
@@ -787,9 +856,10 @@ def classify_project(project, star_rows=None, rules=None):
     fits, offline = star_fits(project, star_rows)
     segments = insufficient_from_variability(project)
     loo_dir = classification_dir(project) / "vynechani_modu"
+    models_folder = classification_dir(project) / "modely"
     import kalibrace_mc                     # až tady: kalibrace sama klasifikaci používá
     calibrations = kalibrace_mc.latest_summaries(project, by_fit=True)
-    fap_rows = {(r["tic"], r["scenar"]): r for r in knihovna.read_csv(kalibrace_mc.calibration_dir(project) / "kalibrace_fap.csv")}
+    fap_rows = {(r["tic"], r["scenar"]): r for r in anglicky.read_export(kalibrace_mc.calibration_dir(project) / "kalibrace_fap.csv", kalibrace_mc.FAP_KEYS)}
     result = []
     for r in star_rows:
         tic = r["tic"]
@@ -822,7 +892,20 @@ def classify_project(project, star_rows=None, rules=None):
                 loo = None
             if loo and loo.get("fit_key") != payload.get("key"):
                 loo = dict(stable=None, summary="zastaralé (jiný fit)", note="Kontrola vynechání módu byla spočtena pro jiný fit.")
-            ev = evaluate_fit(payload, knihovna.stars_dir(project) / tic / "analyza", rules, loo, review_negative, rating)
+            models = _json(models_folder / f"{T}.json")
+            models_state = "nespuštěno"
+            if isinstance(models, dict):
+                models_state = "aktuální" if models.get("fit_key") == payload.get("key") else "zastaralé (jiný fit)"
+                if models_state != "aktuální":
+                    models = None
+            else:
+                models = None
+            ev = evaluate_fit(payload, knihovna.stars_dir(project) / tic / "analyza", rules, loo, review_negative, rating, models)
+            ev["models_state"] = models_state
+            if ev.get("long_period"):
+                row["warnings"].append("Společný polynom vysvětlí zpoždění stejně dobře jako orbita: kandidát na dlouhoperiodickou dvojhvězdu (pomalá společná změna).")
+            if models_state.startswith("zastaralé"):
+                row["warnings"].append("Porovnání modelů je spočtené pro jiný fit – spusť ho znovu.")
             white = calibrations.get((tic, "bily", payload.get("key")))
             ev["conditions"].append(condition(
                 "fap", "kalibrace", "Kalibrovaná FAP (bílý šum H0, informativní – třídu nemění)",
@@ -913,6 +996,11 @@ CLASS_FIELDS = ["tic", "navrh_tridy", "navrh_popis", "konecna_trida", "zdroj_ver
 SCALED_FIELDS = dict(sigma_P_d_preskalovane="sP", sigma_x_s_preskalovane="sx", sigma_e_preskalovane="se",
                      sigma_omega_rad_preskalovane="somega", sigma_T0_d_preskalovane="sT0", sigma_f_M_Msun_preskalovane="sfm")
 CLASS_FIELDS += ["faktor_sigma", *SCALED_FIELDS, "delta_BIC_pouzite", "delta_AIC_pouzite", "x_snr_pouzite", "zmena_navrhu"]
+MODEL_FIELDS = ["porovnani_modelu", "nejlepsi_polynom", "delta_BIC_orbita_vs_polynom", "delta_BIC_polynom_vs_H0", "dlouhoperiodicky_kandidat",
+                "P_LS_d", "vztah_LS_k_fitu", "mody_LS_shoda", "okno_na_orbitalni_frekvenci", "perioda_blizko_roku"]
+CLASS_FIELDS += MODEL_FIELDS
+LOO_FIELDS = ["tic", "fit", "vynechana_pulsace", "serie", "stav", "N", "P_d", "x_s", "e", "delta_BIC", "chi2_red", "delta_P_sigma",
+              "delta_x_sigma", "alias", "delta_chi2_predpovedi", "s", "sigma_s"]
 MODE_FIELDS = ["tic", "fit", "serie", "kadence", "mod", "frekvence_d_inv", "nezavisla_pulsace", "n_segmentu", "s", "sigma_s", "s_snr",
                "odchylka_od_1_sigma", "chi2_red", "faktor_chyb", "sigma_s_pouzita", "podporuje", "stav", "stav_fitteru", "harmonicka_kombinace", "blizky_pik", "varovani"]
 
@@ -956,6 +1044,16 @@ def export_rows(data):
             fit_vytvoren=f.get("created", ""), fit_verze=f.get("version", ""), fit_druh=f.get("kind", ""),
             kadence_fitu=" ".join(str(x) for x in f.get("cadences_used") or []), dalsi_aktualni_fity=f.get("others", ""),
             verze_pravidel=r["rules_version"]))
+        mv = ev.get("models") or {}
+        ls = mv.get("periodogram") or {}
+        by_id = {x["id"]: x["vysledek"] for x in q.get("checks", [])}
+        classes[-1].update(porovnani_modelu=ev.get("models_state", "nespuštěno") if ev else "", nejlepsi_polynom=mv.get("best_poly"),
+                           delta_BIC_orbita_vs_polynom=mv.get("kepler_vs_poly"), delta_BIC_polynom_vs_H0=mv.get("poly_vs_H0"),
+                           dlouhoperiodicky_kandidat=(YES if mv.get("long_period") else NO) if mv else "",
+                           P_LS_d=ls.get("P_LS"), vztah_LS_k_fitu=ls.get("relation"),
+                           mody_LS_shoda=f"{ls['modes_agree']}/{ls['modes_total']}" if "modes_agree" in ls else "",
+                           okno_na_orbitalni_frekvenci=ls.get("window_at_orbit"),
+                           perioda_blizko_roku=(NO if by_id.get("year_alias") == YES else YES if by_id.get("year_alias") == NO else ""))
         classes[-1].update(faktor_sigma=c.get("sigma_factor"), zmena_navrhu=YES if r["proposal_alt"] != r["proposal"] else NO,
                            delta_BIC_pouzite=c.get("delta_bic_scaled" if rescaled else "delta_bic"),
                            delta_AIC_pouzite=c.get("delta_aic_scaled" if rescaled else "delta_aic"),
@@ -971,78 +1069,112 @@ def export_rows(data):
     return classes, modes
 
 
-METHODS = """# Klasifikace kandidátů na dvojhvězdy – metodika (TauFit)
+METHODS = """# Classification of binary candidates – methods (TauFit)
 
-Verze kódu: {code}; verze pravidel: {rules}.
+Code version: {code}; rules version: {rules}.
 
 ## Data
-Vstupem jsou HOTOVÉ orbitální fity (fit_result.json) z TESS SPOC fotometrie analyzované metodou fázové
-modulace (PM): časové zpoždění τ [s] pulsačních módů v segmentech (typicky ~10 d). Kladné τ znamená pozdější
-příchod světla. Kadence se analyzují zvlášť; společný fit více kadencí má pro každou sérii kadence:mód vlastní
-nulový bod a trend a do věrohodnosti vstupují jen nepřekrývající se segmenty (přednost má kratší kadence).
-Stejná pulsace změřená ve dvou kadencích není dvojí nezávislé potvrzení: série se slučují podle frekvence
-(tolerance {same} d⁻¹). Každé TIC je ve výstupu jednou; má-li hvězda víc aktuálních fitů, použije se ručně
-ohodnocený jako dobrý, jinak ten s více kadencemi, jinak s vyšším ΔBIC (použitý fit je uveden).
+The inputs are FINISHED orbital fits (fit_result.json) of TESS SPOC photometry analysed with the phase modulation
+(PM) method: time delays τ [s] of the pulsation modes in segments (typically ~10 d). A positive τ means a later
+arrival of light. Cadences are analysed separately; in a joint fit of several cadences every cadence:mode series has
+its own zero point and trend, and only non-overlapping segments enter the likelihood (the shorter cadence has priority).
+The same pulsation measured in two cadences is not a double independent confirmation: series are merged by frequency
+(tolerance {same} d⁻¹). Each TIC appears once in the output; if a star has several current fits, the one manually
+rated as good is used, otherwise the one with more cadences, otherwise the one with higher ΔBIC (the fit is listed).
 
-## Porovnání modelů
-H0: τ_j(t) = b_j + c_j (t − t_ref); H1: navíc společná Keplerova orbita τ_orb(t) průměrovaná přes délku segmentu.
-Obě hypotézy na stejných měřeních, se stejnou kovariancí (mezimódové kovariance segmentů) a stejnými trendy.
-Δχ² = χ²₀ − χ²₁; ΔBIC = BIC₀ − BIC₁ = Δχ² − (k₁ − k₀) ln N, k₁ − k₀ = 5. Kladné ΔBIC favorizuje orbitu.
-Pro srovnání (informativně, třídy se řídí ΔBIC): ΔAIC = AIC₀ − AIC₁ = Δχ² − 2(k₁ − k₀) = Δχ² − 10 a ΔAICc
-s opravou na konečný počet měření, AICc = AIC + 2k(k + 1)/(N − k − 1). BIC penalizuje 5 ln N (≈ 23 při N = 100,
-≈ 35 při N = 1000), AIC jen 10: BIC je pro rozhodnutí o detekci přísnější. Absolutní BIC a AIC jsou dány jen
-do konstanty společné oběma modelům (−2 ln L = χ² + konst.); smysl mají jen rozdíly.
-Nejde o pravděpodobnost binarity; Δχ² nemá při nulové amplitudě rozdělení χ²₅ (perioda a tvar nejsou určeny).
-Nejistoty jsou lokální a podmíněné referenčním fitem pulsací (bez mezisegmentové kovariance reference).
+## Model comparison
+H0: τ_j(t) = b_j + c_j (t − t_ref); H1: in addition a common Keplerian orbit τ_orb(t) averaged over the segment length.
+Both hypotheses use the same measurements, the same covariance (inter-mode covariances of the segments) and the same trends.
+Δχ² = χ²₀ − χ²₁; ΔBIC = BIC₀ − BIC₁ = Δχ² − (k₁ − k₀) ln N, k₁ − k₀ = 5. A positive ΔBIC favours the orbit.
+For comparison (informative, the classes use ΔBIC): ΔAIC = AIC₀ − AIC₁ = Δχ² − 2(k₁ − k₀) = Δχ² − 10, and ΔAICc
+with the finite-sample correction, AICc = AIC + 2k(k + 1)/(N − k − 1). BIC penalises 5 ln N (≈ 23 for N = 100,
+≈ 35 for N = 1000), AIC only 10: BIC is stricter for deciding on a detection. Absolute BIC and AIC are defined only
+up to a constant common to both models (−2 ln L = χ² + const.); only differences are meaningful.
+This is not a probability of binarity; Δχ² does not follow χ²₅ at zero amplitude (period and shape are undefined).
+Errors are local and conditional on the reference pulsation fit (without the inter-segment covariance of the reference).
 
-## Režim chyb: {mode}
-Původní sloupce sigma_* obsahují formální nejistoty. Sloupce s příponou _preskalovane uvádějí
-orientační přepočet při společném násobku všech chyb. faktor_sigma = √chi2_red_faktor.
-Sloupce s příponou _pouzite odpovídají aktivnímu režimu. Při změně návrhu zkontroluj oba režimy.
-Tento test citlivosti sám o sobě neověřuje model šumu ani správnost orbity.
+## Error mode: {mode}
+The original sigma_* columns contain formal errors. Columns with the suffix _rescaled give an indicative conversion
+for a common factor applied to all errors. sigma_factor = √chi2_red_factor.
+Columns with the suffix _used correspond to the active mode. If the proposal changes, check both modes.
+This sensitivity test by itself does not verify the noise model or the correctness of the orbit.
 
-Výchozí jsou surové chyby zpoždění z fitu. Volitelně (pravidlo rescale_errors) se chyby přeškálují podle
-reziduí modelu s orbitou, protože formální chyby fáze předpokládají bílý šum (červený šum, nerozlišené blízké
-frekvence a změny amplitudy uvnitř segmentu rozptyl zvětšují). Chyby se nikdy nezmenšují:
-- ΔBIC, ΔAIC a Δχ² konkurenčních period: Δχ² ÷ max(1, χ²_red,1) (stejný faktor pro H0 i H1 – stejná data).
-  Ekvivalentně: práh ΔBIC škálovaný hvězdu po hvězdě, Δχ² > χ²_red·(práh + 5 ln N).
-- x/σx: σx × √max(1, χ²_red,1) (kovariance parametrů × χ²_red).
-- Shoda módů: σₛ každého módu × √max(1, χ²_red módu) (přesné pro tuto váženou regresi jednoho módu).
-- Podmínka reziduí (χ²_red ≤ {red}) se hodnotí vždy ze surových chyb.
-Jde o přibližnou korekci (počet stupňů volnosti nelineárního modelu je jen přibližný, Andrae et al. 2010) a
-předpokládá správný model s orbitou; nepřesnost modelu v reziduích vede k nižší, ne vyšší významnosti.
-Orbita se znovu nefituje (váhy módů se nemění). Export obsahuje oba režimy: surové sloupce delta_BIC a x_snr,
-přeškálované *_preskalovane a návrhy tříd v obou režimech (navrh_surove_chyby, navrh_preskalovane_chyby).
+The default is the raw delay errors from the fit. Optionally (rule rescale_errors) the errors are rescaled using the
+residuals of the orbital model, because the formal phase errors assume white noise (red noise, unresolved close
+frequencies and amplitude changes within a segment increase the scatter). Errors are never decreased:
+- ΔBIC, ΔAIC and Δχ² of competing periods: Δχ² ÷ max(1, χ²_red,1) (same factor for H0 and H1 – same data).
+  Equivalently: a ΔBIC threshold scaled star by star, Δχ² > χ²_red·(threshold + 5 ln N).
+- x/σx: σx × √max(1, χ²_red,1) (parameter covariance × χ²_red).
+- Mode agreement: σₛ of each mode × √max(1, χ²_red of the mode) (exact for this weighted single-mode regression).
+- The residual condition (χ²_red ≤ {red}) is always evaluated from the raw errors.
+This is an approximate correction (the number of degrees of freedom of a non-linear model is only approximate, Andrae
+et al. 2010) that assumes a correct orbital model; model inaccuracies in the residuals lower the significance, not raise it.
+The orbit is not refitted (mode weights do not change). The export contains both modes: the raw columns delta_BIC and
+x_snr, the *_rescaled columns, and the class proposals in both modes (proposal_raw_errors, proposal_rescaled_errors).
 
-## Shoda módů
-Pro každou sérii j: τ_j = b_j + c_j (t − t_ref) + s_j τ_orb při FIXNÍ společné orbitě (podmíněná kontrola).
-Podporující mód: |s_j − 1| ≤ {k}·σ_s a s_j/σ_s ≥ {snr} (σ_s podle režimu chyb), s platnou kladnou chybou. Významný mód, který tuto
-podmínku nesplní, je rozpor (protifáze: s_j + {k}σ_s < 0). Dvě konzistentní skupiny v protifázi → možný PB2.
-Harmonické (2–4×) a kombinační frekvence (f_i ± f_j, tolerance {combo} d⁻¹) se nepočítají jako nezávislé módy.
-Blízký pík: jiná frekvence reference blíž než {rayleigh}/T segmentu (riziko záznějů).
+## Comparison with smooth models (optional, porovnani_modelu.py)
+With the same data and weights as the fit: constant (only an offset per series), line (offset + trend per series = H0 of
+the fit; a common line for fits without trends), line + common polynomial of degree 2–4 (the same for all modes, averaged
+over the PM segment) and the Keplerian orbit; BIC = χ² + k ln N (in the active error mode).
+Condition "poly": the ΔBIC of the orbit against the best smooth model must exceed the threshold (models.poly_delta_bic_min);
+otherwise the proposal is at most C – the delays are explained by a smooth curve (slow change, e.g. a long-period binary
+with a period longer than the data). The polynomial need not have a physical meaning; it is a reference model.
+Second period method: Lomb–Scargle periodogram of the common delay (modes averaged within a segment, trends removed)
+and of each series; relation to the fitted period within the resolution 1.5/T (agreement, P/2, 2P, yearly alias ±1/yr,
+disagreement). Spectral window of the segment times at the orbital frequency (≥ 0.5 = the period coincides with the
+sampling period). A period close to ½, 1 or 2 years (orbit.year_alias_fraction) is flagged for manual checking (yearly TESS observing cycle).
 
-## Třídy (pracovní návrh, ne publikovaná kritéria, nekalibrováno)
-A: ΔBIC > {a_bic}, x/σx ≥ {a_x}, ≥ {a_m} nezávislé podporující módy, bez rozporu, stabilní vynechání módu,
-   rezidua (χ²_red ≤ {red}) a zázněje prověřeny, bez nesouhlasu ruční kontroly.
-B: ΔBIC > {b_bic}, x/σx ≥ {b_x}, ≥ {b_m} nezávislé podporující módy, bez rozporu, bez nesouhlasu ruční kontroly.
-C: ostatní případy s fitem (náznak v jednom módu, rozpory, zázněje, nestabilita, protifáze).
-D: hledání provedeno, ΔBIC ≤ {d_bic} a žádný podporující mód; nebo doložená negativní ruční revize PM grafů
-   (uvedeno v důvodu). D neznamená prokazatelně osamocenou hvězdu.
-E: binaritu nelze dostupnými daty testovat (málo segmentů, chybí data).
-„Dosud nevyhodnoceno“: chybí fit, porovnání s H0, nebo je disk odpojen. Chybějící fit NENÍ D.
-Nevyhodnotitelná podmínka se nepočítá jako splněná. Ruční verdikt (s důvodem a metodou) má přednost a při změně
-prahů se nemění; výběr K/P/B pro fit je uložen zvlášť.
+## Mode agreement
+For each series j: τ_j = b_j + c_j (t − t_ref) + s_j τ_orb with the common orbit FIXED (conditional check).
+Supporting mode: |s_j − 1| ≤ {k}·σ_s and s_j/σ_s ≥ {snr} (σ_s according to the error mode), with a valid positive error.
+A significant mode that does not meet this is a conflict (antiphase: s_j + {k}σ_s < 0). Two consistent groups in
+antiphase → possible PB2. Harmonics (2–5×) and combination frequencies (f_i ± f_j, tolerance {combo} d⁻¹) are not
+counted as independent modes. Close peak: another reference frequency closer than {rayleigh}/T of the segment (risk of beating).
 
-## Kvalita orbity (varování, nezávislé na třídě)
-dobře určená / nejednoznačná / nelze posoudit podle: x/σx ≥ {b_x}; základna/perioda ≥ {cycles}; mezera ve fázi
-≤ {gap}; konkurenční perioda Δχ² ≥ {alt}; P ani e na mezích; plná hodnost kovariance; χ²_red ≤ {red};
-segmenty ≤ {seg} % P. Při P_max = základna/2 je perioda na mezi vynucena nastavením. U téměř kruhové orbity
-mohou být ω a T₀ špatně určeny i při dobré periodě. Nejistá perioda sama nevyvrací společnou modulaci.
+## Classes (working proposal, not published criteria, not calibrated)
+A: ΔBIC > {a_bic}, x/σx ≥ {a_x}, ≥ {a_m} independent supporting modes, no conflict, stable leave-one-mode-out check,
+   residuals (χ²_red ≤ {red}) and beating checked, orbit better than a line and a polynomial (ΔBIC > {poly}), no manual disagreement.
+B: ΔBIC > {b_bic}, x/σx ≥ {b_x}, ≥ {b_m} independent supporting modes, no conflict, no manual disagreement.
+C: other cases with a fit (hint in a single mode, conflicts, beating, instability, antiphase, smooth curve sufficient).
+D: search performed, ΔBIC ≤ {d_bic} and no supporting mode; or a documented negative manual review of the PM plots
+   (stated in the reasoning). D does not mean a demonstrably single star.
+E: binarity cannot be tested with the available data (few segments, missing data).
+"Not evaluated yet" (N): the fit or the comparison with H0 is missing, or the disk is disconnected. A missing fit is NOT D.
+A condition that cannot be evaluated is not counted as met. The manual verdict (with a reason and method) has priority and
+does not change when the thresholds change; the K/P/B selection for fitting is stored separately.
 
-Literatura: Murphy et al. 2018 (MNRAS 474, 4322); Dholakia et al. 2025 (MNRAS); Bowman et al. 2016
+## Orbit quality (warnings, independent of the class)
+well determined / ambiguous / cannot be assessed, based on: x/σx ≥ {b_x}; baseline/period ≥ {cycles}; phase gap ≤ {gap};
+competing period Δχ² ≥ {alt}; P and e not at the bounds; full covariance rank; χ²_red ≤ {red}; segments ≤ {seg} % of P.
+For P_max = baseline/2 a period at the bound is imposed by the settings. For a nearly circular orbit ω and T₀ may be
+poorly determined even if the period is good. An uncertain period alone does not rule out a common modulation.
+
+References: Murphy et al. 2018 (MNRAS 474, 4322); Dholakia et al. 2025 (MNRAS); Bowman et al. 2016
 (MNRAS 460, 1970); Baluev 2015 (arXiv:1409.6115); Kass & Raftery 1995 (JASA 90, 773);
 Andrae, Schulze-Hartung & Melchior 2010 (arXiv:1012.3754).
 """
+
+
+def loo_rows(data):
+    """Výsledky kontroly vynechání módu: úplný fit a každá podmnožina (P, x, e, ΔBIC, stav)."""
+    out = []
+    for r in data["rows"]:
+        loo = r.get("loo") or {}
+        if not loo.get("groups"):
+            continue
+        fit = (r.get("fit") or {}).get("id", "")
+        full = loo.get("full") or {}
+        if full:
+            out.append(dict(tic=r["tic"], fit=fit, vynechana_pulsace="— (všechny módy)", stav="úplný fit", N=full.get("N"),
+                            P_d=full.get("P"), x_s=full.get("x"), e=full.get("e"), delta_BIC=full.get("delta_bic"),
+                            chi2_red=full.get("reduced_chi2")))
+        for g in loo["groups"]:
+            out.append(dict(tic=r["tic"], fit=fit, vynechana_pulsace=g.get("group"), serie=" ".join(g.get("series") or []),
+                            stav=g.get("state"), N=g.get("N"), P_d=g.get("P"), x_s=g.get("x"), e=g.get("e"),
+                            delta_BIC=g.get("delta_bic"), chi2_red=g.get("reduced_chi2"), delta_P_sigma=g.get("delta_P_sigma"),
+                            delta_x_sigma=g.get("delta_x_sigma"), alias=g.get("alias"), delta_chi2_predpovedi=g.get("delta_chi2_pred"),
+                            s=g.get("scale"), sigma_s=g.get("sigma_scale")))
+    return out
 
 
 def export(project, star_rows=None, rules=None):
@@ -1056,12 +1188,12 @@ def export(project, star_rows=None, rules=None):
         raise ValueError("Duplicitní TIC v klasifikaci. Export zastaven.")
     run = knihovna.new_run(classification_dir(project) / "behy", "_" + data["rules_version"].split("/")[-1])
     r = data["rules"]
-    methods = METHODS.format(code=CODE_VERSION, rules=data["rules_version"], mode=data["error_mode"], same=r["modes"]["same_mode_tolerance_d_inv"],
+    methods = METHODS.format(code=CODE_VERSION, rules=data["rules_version"], mode=anglicky.translate(data["error_mode"]), same=r["modes"]["same_mode_tolerance_d_inv"],
                              k=r["support"]["scale_sigma_k"], snr=r["support"]["scale_snr_min"],
                              combo=r["modes"]["combination_tolerance_d_inv"], rayleigh=r["modes"]["close_peak_rayleigh_factor"],
                              a_bic=r["A"]["delta_bic_min"], a_x=r["A"]["x_snr_min"], a_m=r["A"]["independent_modes_min"],
                              b_bic=r["B"]["delta_bic_min"], b_x=r["B"]["x_snr_min"], b_m=r["B"]["independent_modes_min"],
-                             d_bic=r["D"]["delta_bic_max"], red=r["residuals"]["reduced_chi2_max"],
+                             poly=r["models"]["poly_delta_bic_min"], d_bic=r["D"]["delta_bic_max"], red=r["residuals"]["reduced_chi2_max"],
                              cycles=r["orbit"]["cycles_min"], gap=r["orbit"]["phase_gap_max"],
                              alt=r["orbit"]["alternative_delta_chi2_min"], seg=r["orbit"]["segment_fraction_max"] * 100)
     settings = dict(verze_kodu=CODE_VERSION, verze_pravidel=data["rules_version"], pravidla=r, vytvoreno=datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -1072,12 +1204,13 @@ def export(project, star_rows=None, rules=None):
                     jednotky=dict(tau="s", P="d", x="s (a1 sin i / c)", T0="BTJD (BJD_TDB − 2457000)", omega="rad", f_M="M_sun",
                                   frekvence="d⁻¹", s="bezrozměrné (1 = stejné zpoždění v sekundách jako společná orbita)"))
     for folder in (run, classification_dir(project)):
-        knihovna.write_csv(folder / "klasifikace_dvojhvezd.csv", classes, CLASS_FIELDS)
-        knihovna.write_csv(folder / "kontrola_modu.csv", modes, MODE_FIELDS)
+        anglicky.export_csv(folder / "klasifikace_dvojhvezd.csv", classes, CLASS_FIELDS)
+        anglicky.export_csv(folder / "kontrola_modu.csv", modes, MODE_FIELDS)
+        anglicky.export_csv(folder / "vynechani_modu.csv", loo_rows(data), LOO_FIELDS)
         with knihovna.atomic_output(folder / "METODIKA.md") as stream:
             stream.write(methods)
         with knihovna.atomic_output(folder / "nastaveni.json") as stream:
-            json.dump(settings, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            json.dump(anglicky.tree(settings), stream, ensure_ascii=False, indent=2, allow_nan=False)
     return run, data
 
 

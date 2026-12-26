@@ -38,6 +38,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import anglicky
 from portable import POINTER, make_pointer, pointer_info, read_folder
 
 TIC_RE = re.compile(r"TIC_(\d+)", re.I)
@@ -433,7 +434,7 @@ def _json(path):
 def load_variability(project):
     labels = defaultdict(list)
     for r in read_csv(overview_dir(project) / "promennost" / "charakteristiky_skupin.csv"):
-        text = (r.get("labels") or "").strip()
+        text = anglicky.cesky((r.get("labels") or "").strip())
         if text:
             labels[r.get("tic", "").upper()].append(f"{r.get('cadence')}: {text}")
     return labels
@@ -1076,10 +1077,17 @@ def cmd_pm_plots(a):
         if not (source / "pm.csv").is_file():
             counts["bez PM"] += 1
             continue
-        if png_width(source / "graphs" / "pm_evolution.png") >= 2400:
+        original = source / "graphs" / "pm_evolution.png"
+        fresh = output.is_file() and output.stat().st_mtime >= (source / "pm.csv").stat().st_mtime
+        if getattr(a, "redraw", False):      # jen grafy, které ještě nejsou v anglické podobě (přerušený běh pokračuje)
+            shown = output if fresh else original
+            if anglicky.is_english_plot(shown) and png_width(shown) >= 2400:
+                counts["už překresleno"] += 1
+                continue
+        elif png_width(original) >= 2400:
             counts["už má třetí sloupec"] += 1
             continue
-        if output.is_file() and output.stat().st_mtime >= (source / "pm.csv").stat().st_mtime:
+        elif fresh:
             counts["už překresleno"] += 1
             continue
         stitched = stitched_for(star, cad, source)
@@ -1199,7 +1207,10 @@ def cmd_orbit_plots(a):
             fit_dir = path.parent
             fit_id = fit_dir.relative_to(root).as_posix()
             output = orbit / REPLOTS / fit_id / "orbita.png"
-            if output.is_file() and output.stat().st_mtime >= path.stat().st_mtime:
+            fresh = output.is_file() and output.stat().st_mtime >= path.stat().st_mtime
+            if getattr(a, "redraw", False):      # jen grafy, které ještě nejsou v anglické podobě (přerušený běh pokračuje)
+                fresh = anglicky.is_english_plot(output if fresh else fit_dir / "orbita.png")
+            if fresh:
                 counts["už překresleno"] += 1
                 continue
             print(f"[GRAFY ORBIT] {fit_id}", flush=True)
@@ -1215,6 +1226,19 @@ def cmd_orbit_plots(a):
         print("[GRAFY ORBIT] Nové grafy (periodogram ve frekvenci) jsou v detailu hvězdy i na kartě Výsledky; "
               "původní grafy ani výsledky fitu se nezměnily.", flush=True)
     return 1 if counts["nelze překreslit"] else 0
+
+
+def cmd_replot(a):
+    """Hotové grafy (PM, orbity, proměnnost) vykreslí znovu s anglickými popisky – jen z uložených výsledků.
+
+    Nic se nepočítá ani nefituje, tabulky a výsledky se nemění. Graf PM a orbity se uloží vedle původního."""
+    a = argparse.Namespace(project=a.project, tic_list=a.tic_list, redraw=True)
+    codes = [cmd_pm_plots(a), cmd_orbit_plots(a)]
+    import charakterizace_pm
+    codes.append(charakterizace_pm.replot(stars_dir(a.project), overview_dir(a.project) / "promennost",
+                                          {t.upper() for t in read_tics(a.tic_list)} if a.tic_list else None))
+    print("[GRAFY] Hotovo.", flush=True)
+    return max(codes)
 
 
 # ------------------------------------------------------------------ dopočítat, co chybí
@@ -1394,6 +1418,8 @@ def main(argv=None):
     gp = sub.add_parser("grafy-pm", help="Doplnit do grafů PM třetí sloupec (okolí frekvence)")
     gp.add_argument("--project", required=True)
     gp.add_argument("--tic-list")
+    gp.add_argument("--znovu", dest="redraw", action="store_true",
+                    help="Překreslit i grafy, které třetí sloupec už mají (nový vzhled: relativní amplitudy, výraznější pás rozlišení)")
     dp = sub.add_parser("dopocitat", help="Spustit jen kroky, které u hvězd chybí nebo jsou zastaralé")
     dp.add_argument("--project", required=True)
     dp.add_argument("--tic-list")
@@ -1404,6 +1430,10 @@ def main(argv=None):
     go = sub.add_parser("grafy-orbit", help="Překreslit grafy orbit s periodogramem ve frekvenci")
     go.add_argument("--project", required=True)
     go.add_argument("--tic-list")
+    go.add_argument("--znovu", dest="redraw", action="store_true", help="Překreslit i grafy, které ještě nemají anglické popisky")
+    rp = sub.add_parser("prekreslit", help="Hotové grafy vykreslit znovu s anglickými popisky (nic se nepočítá)")
+    rp.add_argument("--project", required=True)
+    rp.add_argument("--tic-list")
     im = sub.add_parser("import")
     im.add_argument("--project", required=True)
     im.add_argument("--source", required=True)
@@ -1420,6 +1450,8 @@ def main(argv=None):
         return cmd_dopocitat(a, passthrough)
     if a.command == "grafy-orbit":
         return cmd_orbit_plots(a)
+    if a.command == "prekreslit":
+        return cmd_replot(a)
     if a.command == "grafy-pm":
         return cmd_pm_plots(a)
     if a.command == "prehled":

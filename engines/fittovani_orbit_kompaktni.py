@@ -1024,6 +1024,7 @@ def plot_fit(data, result, output, title, show=False):
     import matplotlib
     if not show: matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import anglicky
     p = result.parameters; offset = data.nuisance_design(result.drift)@p[5:]
     observed = data.tau-offset; averaged = result.predict(data)-offset
     grid = np.linspace(np.min(data.time), np.max(data.time), 3000)
@@ -1041,25 +1042,25 @@ def plot_fit(data, result, output, title, show=False):
             axs[0, 0].errorbar(data.time[mask], observed[mask], yerr=data.sigma[mask], label=mode, **style)
             axs[0, 1].errorbar(phases[mask], observed[mask], yerr=data.sigma[mask], **style)
             axs[1, 0].errorbar(data.time[mask], (data.tau-result.predict(data))[mask], yerr=data.sigma[mask], **style)
-        axs[0, 0].plot(grid, exact, "k-", lw=1.2, label="Okamžitá orbita")
-        axs[0, 0].plot(data.time, averaged, "kx", ms=3, alpha=.5, label="Model PM segmentů")
-        axs[0, 0].set(xlabel="Čas [původní dny, pipeline BTJD]", ylabel="Zpoždění − nulový bod a trend [s]")
+        axs[0, 0].plot(grid, exact, "k-", lw=1.2, label="Instantaneous orbit")
+        axs[0, 0].plot(data.time, averaged, "kx", ms=3, alpha=.5, label="PM segment model")
+        axs[0, 0].set(xlabel="Time [input days, pipeline BTJD]", ylabel="Delay − zero point and trend [s]")
         axs[0, 0].legend(fontsize=7 if len(data.modes)>8 else 8, ncol=3 if len(data.modes)>8 else 2)
         axs[0, 1].plot(pg, ltte_model(p[4]+pg*p[0], *p[:5], 0., t_ref=data.t_ref), "k-", lw=1.2)
-        axs[0, 1].set(xlabel="Orbitální fáze od periastra", ylabel="Zpoždění − nulový bod a trend [s]", xlim=(0, 1))
+        axs[0, 1].set(xlabel="Orbital phase from periastron", ylabel="Delay − zero point and trend [s]", xlim=(0, 1))
         axs[1, 0].axhline(0, color="k", lw=.8, ls="--")
-        axs[1, 0].set(xlabel="Čas [původní dny]", ylabel="Pozorování − model segmentu [s]")
+        axs[1, 0].set(xlabel="Time [input days]", ylabel="Observed − segment model [s]")
         # Periodogram ve frekvenci (rovnoměrná mřížka), perioda pro orientaci na horní ose.
         order = np.argsort(result.frequency)
         axs[1, 1].plot(result.frequency[order], result.power[order], color="#176b91", lw=1)
-        axs[1, 1].axvline(1/p[0], color="#cb4a25", lw=1.2, label=f"Nejlepší orbita: f = {1/p[0]:.5f} d⁻¹ (P = {p[0]:.2f} d)")
-        axs[1, 1].set(xlabel="Orbitální frekvence [d⁻¹]", ylabel="LS power (pouze inicializace)")
+        axs[1, 1].axvline(1/p[0], color="#cb4a25", lw=1.2, label=f"Best orbit: f = {1/p[0]:.5f} d⁻¹ (P = {p[0]:.2f} d)")
+        axs[1, 1].set(xlabel="Orbital frequency [d⁻¹]", ylabel="LS power (initialisation only)")
         def _inverse(x):
             x = np.asarray(x, dtype=float)
             with np.errstate(divide="ignore", invalid="ignore"):
                 return np.where(np.abs(x) > 1e-12, 1/np.where(np.abs(x) > 1e-12, x, 1), np.inf)
         top = axs[1, 1].secondary_xaxis("top", functions=(_inverse, _inverse))
-        top.set_xlabel("Perioda [d]", fontsize=9)
+        top.set_xlabel("Period [d]", fontsize=9)
         # Popisky period rozmístěné tak, aby se na ose frekvence nepřekrývaly.
         f_lo, f_hi = axs[1, 1].get_xlim()
         width = max(f_hi - f_lo, 1e-12)
@@ -1074,27 +1075,27 @@ def plot_fit(data, result, output, title, show=False):
             top.set_xticklabels([f"{t:g}" for t in ticks], fontsize=8)
         axs[1, 1].legend(fontsize=8)
         for ax in axs.flat: ax.grid(alpha=.18)
-        fig.savefig(output, dpi=170)
+        fig.savefig(output, dpi=170, metadata=anglicky.png_metadata())
         if show: plt.show()
         plt.close(fig)
 
 
 REJECTION_TEXT = {
-    "mode_not_selected": "mód nevybrán (ruční revize nebo --modes)",
-    "not_pm": "není měření PM",
-    "missing_or_invalid_measurement": "chybějící nebo neplatné měření",
-    "invalid_segment_interval": "neplatné hranice segmentu",
-    "phase_outside_safe_wrapped_interval": "fáze mimo bezpečný rozsah (riziko přeskoku o cyklus)",
-    "phase_delay_sign_or_units_mismatch": "nesoulad fáze a zpoždění v exportu",
-    "low_segment_coverage": "malé pokrytí segmentu daty",
-    "low_pulsation_amplitude_significance": "slabá amplituda pulsace v segmentu",
-    "mode_has_too_few_good_segments": "mód má po kontrole kvality málo segmentů",
-    "joint_overlap_prefer_shorter_cadence": "překryv s kratší kadencí (stejné fotony)",
-    "joint_mode_too_few_segments_after_overlap_selection": "po vyřazení překryvů málo segmentů módu",
-    "weak_amplitude_formal_significance": "příznak analýzy: slabá amplituda",
-    "phase_poorly_constrained": "příznak analýzy: špatně určená fáze",
+    "mode_not_selected": "mode not selected (manual review or --modes)",
+    "not_pm": "not a PM measurement",
+    "missing_or_invalid_measurement": "missing or invalid measurement",
+    "invalid_segment_interval": "invalid segment boundaries",
+    "phase_outside_safe_wrapped_interval": "phase outside the safe range (risk of a cycle slip)",
+    "phase_delay_sign_or_units_mismatch": "phase and delay inconsistent in the export",
+    "low_segment_coverage": "low data coverage of the segment",
+    "low_pulsation_amplitude_significance": "weak pulsation amplitude in the segment",
+    "mode_has_too_few_good_segments": "mode has too few segments after the quality checks",
+    "joint_overlap_prefer_shorter_cadence": "overlap with a shorter cadence (same photons)",
+    "joint_mode_too_few_segments_after_overlap_selection": "too few segments of the mode after removing overlaps",
+    "weak_amplitude_formal_significance": "analysis flag: weak amplitude",
+    "phase_poorly_constrained": "analysis flag: poorly constrained phase",
 }
-REJECTION_FIELDS = ["kadence", "mod", "segment", "t_start_btjd", "t_mid_btjd", "t_end_btjd", "duvod", "duvod_kod", "prekryv_s"]
+REJECTION_FIELDS = ["cadence", "mode", "segment", "t_start_btjd", "t_mid_btjd", "t_end_btjd", "reason", "reason_code", "overlaps_with"]
 
 
 def save_rejections(output, data, job):
@@ -1108,13 +1109,13 @@ def save_rejections(output, data, job):
         if codes == ['mode_not_selected']:
             unselected[(cadence, mode)] = unselected.get((cadence, mode), 0) + 1
             continue
-        rows.append(dict(kadence=cadence, mod=mode, segment=r.get('source_segment') or r.get('segment', ''),
+        rows.append(dict(cadence=cadence, mode=mode, segment=r.get('source_segment') or r.get('segment', ''),
                          t_start_btjd=r.get('t_start_btjd', ''), t_mid_btjd=r.get('t_mid_btjd', ''), t_end_btjd=r.get('t_end_btjd', ''),
-                         duvod='; '.join(REJECTION_TEXT.get(c, c) for c in codes), duvod_kod=';'.join(codes),
-                         prekryv_s=r.get('overlap_with', '')))
-    rows.sort(key=lambda r: (r['kadence'], r['mod'], number(r['t_mid_btjd'], 0)))
-    rows = [dict(kadence=c, mod=m, segment=f"všech {n} segmentů", duvod=REJECTION_TEXT['mode_not_selected'],
-                 duvod_kod='mode_not_selected') for (c, m), n in sorted(unselected.items())] + rows
+                         reason='; '.join(REJECTION_TEXT.get(c, c) for c in codes), reason_code=';'.join(codes),
+                         overlaps_with=r.get('overlap_with', '')))
+    rows.sort(key=lambda r: (r['cadence'], r['mode'], number(r['t_mid_btjd'], 0)))
+    rows = [dict(cadence=c, mode=m, segment=f"all {n} segments", reason=REJECTION_TEXT['mode_not_selected'],
+                 reason_code='mode_not_selected') for (c, m), n in sorted(unselected.items())] + rows
     save_csv(output/'vyrazena_pm.csv', rows, REJECTION_FIELDS)
     if data.joint_info:
         fields = ['cadence', 'cadence_s', 'status', 'used_segments', 'used_measurements', 'excluded_overlap_segments',

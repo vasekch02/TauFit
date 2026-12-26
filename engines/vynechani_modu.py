@@ -106,7 +106,10 @@ def run_fit(F, data, args, rules, groups, full_payload):
     series = np.array([r["mode"] for r in data.rows])
     dependent = {m["series"] for g in groups for m in g["rows"] if m["combination"]}
     independent = [g for g in groups if not any(m["combination"] for m in g["rows"])]
-    out = dict(groups=[], dependent_removed=sorted(dependent), version=CODE_VERSION,
+    diag = full_payload.get("diagnostics") or {}
+    full = dict(P=P0, x=x0, e=(params.get("e") or {}).get("value"), N=full_payload.get("n_measurements"),
+                delta_bic=diag.get("delta_BIC_null_minus_orbit"), reduced_chi2=full_payload.get("reduced_chi2"))
+    out = dict(groups=[], full=full, dependent_removed=sorted(dependent), version=CODE_VERSION,
                created=datetime.now().astimezone().isoformat(timespec="seconds"), fit_key=full_payload.get("key"),
                note="Podmíněná diagnostika: zanedbána korelace vynechané série se zbývajícími módy v témže segmentu; "
                     "nejistoty lokální, bez aliasové nejednoznačnosti.")
@@ -138,6 +141,8 @@ def run_fit(F, data, args, rules, groups, full_payload):
             entry.update(state="nelze vyhodnotit", reason="předpověď: " + str(exc))
             out["groups"].append(entry); continue
         rivals = [a for a in result.alternatives if a["delta_chi2"] < rules["orbit"]["alternative_delta_chi2_min"]]
+        entry.update(delta_bic=K.num(result.diagnostics.get("delta_BIC_null_minus_orbit")), N=len(rest.rows),
+                     reduced_chi2=result.chi2 / result.dof if result.dof > 0 else None)
         entry.update(P=P, sigma_P=K.num(err[0]), x=x, sigma_x=K.num(err[1]), e=float(theta[2]),
                      delta_P_sigma=K.num(dP), delta_x_sigma=K.num(dx), alias=alias_of(P, P0), competing_periods=rivals,
                      chi2=result.chi2, dof=result.dof, n_used=len(rest.rows), **pred)

@@ -64,8 +64,28 @@ def unit_cases(base, work):
     assert ev["proposal"] == "B" and ev["independent"] == 3 and ev["quality"]["state"] == "good", ev["reason"]
     assert by_id(ev)["beating"] == "ano" and by_id(ev)["loo"] == "nevyhodnoceno"
     ev = K.evaluate_fit(copy.deepcopy(base), star, RULES, loo=stable_loo)
-    assert ev["proposal"] == "A", ev["reason"]
+    assert ev["proposal"] == "B" and by_id(ev)["poly"] == "nevyhodnoceno", ev["reason"]      # A potřebuje i porovnání modelů
     c = ev["comparison"]
+    def fake_models(poly_chi2):
+        k0 = c["k0"]
+        return dict(fit_key=base.get("key"), N=c["N"], models=[
+            dict(model="konstanta", k=k0 - 3, chi2=c["chi2_0"] + 1e5), dict(model="přímka", k=k0, chi2=c["chi2_0"], h0=True),
+            dict(model="polynom 2", k=k0 + 1, chi2=poly_chi2),
+            dict(model="Kepler", k=k0 + 5, chi2=c["chi2_1"])],
+            periodogram=dict(relation="shoda", P_LS=167.0, P_fit=167.0, modes_agree=3, modes_total=3, window_at_orbit=0.1))
+    ev = K.evaluate_fit(copy.deepcopy(base), star, RULES, loo=stable_loo, models=fake_models(c["chi2_0"] - 10))
+    assert ev["proposal"] == "A" and by_id(ev)["poly"] == "ano" and not ev["long_period"], ev["reason"]
+    assert ev["models"]["kepler_vs_poly"] > 100 and by_id(ev)["ls_agree"] == "ano" and "slip" not in by_id(ev)
+    assert [r["model"] for r in ev["models"]["table"] if r["h0"]] == ["přímka"] and ev["models"]["best_poly"] == "polynom 2"
+    # společný polynom vysvětlí data stejně dobře jako orbita → nejvýše C, kandidát na dlouhou periodu
+    ev = K.evaluate_fit(copy.deepcopy(base), star, RULES, loo=stable_loo, models=fake_models(c["chi2_1"] + 1))
+    assert ev["proposal"] == "C" and by_id(ev)["poly"] == "ne" and ev["long_period"] and "polynom" in ev["reason"], ev["reason"]
+    bad = fake_models(c["chi2_0"] - 10)
+    bad["periodogram"].update(relation="roční alias", window_at_orbit=0.8)
+    ev = K.evaluate_fit(copy.deepcopy(base), star, RULES, models=bad)
+    assert by_id(ev)["ls_agree"] == "ne" and by_id(ev)["window"] == "ne" and ev["quality"]["state"] == "ambiguous"
+    year = copy.deepcopy(base); year["parameters"]["P_orb_days"]["value"] = 370.0
+    assert by_id(K.evaluate_fit(year, star, RULES))["year_alias"] == "ne"
     # 5) ΔBIC = BIC0 − BIC1 = Δχ² − 5 ln N, sign agrees with the fitter, positive favours the orbit
     assert c["k1"] - c["k0"] == 5 and math.isclose(c["delta_bic"], c["delta_chi2"] - 5 * math.log(c["N"]))
     assert c["stored_matches"] is True and c["delta_bic"] > 0
@@ -215,6 +235,9 @@ def leave_one_out_cases():
     good, bad = results["orbit"], results["antiphase"]
     assert good["stable"] is True and all(g["state"] == "předpověď potvrzena" for g in good["groups"]), good["summary"]
     assert all(g["delta_P_sigma"] < 3 and abs(g["scale"] - 1) < 3 * g["sigma_scale"] and g["prediction_uncertainty"] for g in good["groups"])
+    # ΔBIC každé podmnožiny módů a úplného fitu (porovnání, kterou orbitu brát)
+    assert all(g["delta_bic"] > 6 and g["N"] < len(make([1, 1, 1]).rows) and g["reduced_chi2"] > 0 for g in good["groups"])
+    assert "delta_bic" in good["full"] and good["full"]["P"] > 0
     assert bad["stable"] is False and any(g["state"] == "v rozporu" for g in bad["groups"]), bad["summary"]
     one = V.run_fit(F, make([1, 1, 1]), args, RULES, [dict(id="P1", frequency=1.0, rows=[dict(series="F1", combination="", supports=True)])],
                     dict(parameters={"P_orb_days": dict(value=1, sigma=1), "a1_sini_c_s": dict(value=1, sigma=1)}, key="x"))
@@ -299,13 +322,22 @@ def project_case(base, work):
         row.update({k: fit["parameters"][k]["value"] for k in ("P_orb_days", "e", "a1_sini_c_s")}, status="fitted_requires_review",
                    result_folder="/stary/disk/" + folder.name)      # absolutní cesta z jiného připojení
         rec = V.as_orbit_record(row["tic"][4:], row, (P / "prehled" / "orbity").resolve())
-        assert rec["fit_json_status"] == "overeno_se_souhrnem" and rec.get("sigma_mass_function_Msun") not in (None, ""), rec
+        assert rec["fit_json_status"] == "verified_against_summary" and rec.get("sigma_mass_function_Msun") not in (None, ""), rec
     # leave-one-out result for the used fit → A; for another fit → ignored as stale
     loo = P / "prehled" / "klasifikace" / "vynechani_modu"; loo.mkdir(parents=True)
     (loo / "TIC_1.json").write_text(json.dumps(dict(fit_key=got["TIC_1"]["fit"]["key"], stable=True, summary="stabilní")), encoding="utf-8")
     (loo / "TIC_2.json").write_text(json.dumps(dict(fit_key="jiny", stable=True, summary="stabilní")), encoding="utf-8")
+    # porovnání modelů: aktuální pro TIC_1 (orbita výrazně lepší než polynom), pro TIC_2 jiný fit → zastaralé
+    md = P / "prehled" / "klasifikace" / "modely"; md.mkdir(parents=True)
+    cc = K.model_comparison(base)
+    table = [dict(model="přímka", k=cc["k0"], chi2=cc["chi2_0"], h0=True), dict(model="polynom 2", k=cc["k0"] + 1, chi2=cc["chi2_0"] - 50),
+             dict(model="Kepler", k=cc["k1"], chi2=cc["chi2_1"])]
+    (md / "TIC_1.json").write_text(json.dumps(dict(fit_key=got["TIC_1"]["fit"]["key"], N=cc["N"], models=table)), encoding="utf-8")
+    (md / "TIC_2.json").write_text(json.dumps(dict(fit_key="jiny", N=cc["N"], models=table)), encoding="utf-8")
     got = {r["tic"]: r for r in K.classify_project(P, rows)["rows"]}
-    assert got["TIC_1"]["proposal"] == "A" and got["TIC_2"]["proposal"] == "B"
+    assert got["TIC_1"]["proposal"] == "A" and got["TIC_2"]["proposal"] == "B", got["TIC_1"]["proposal_reason"]
+    assert got["TIC_1"]["evaluation"]["models_state"] == "aktuální" and got["TIC_2"]["evaluation"]["models_state"].startswith("zastaralé")
+    assert any("Porovnání modelů je spočtené pro jiný fit" in w for w in got["TIC_2"]["warnings"])
     # manual verdict survives a change of thresholds; proposal follows the thresholds
     K.save_verdict(P, "TIC_2", "C", "Perioda podezřele blízko 1 roku.", "kontrola grafu", "B", got["TIC_2"]["fit"]["id"], data["rules_version"])
     strict = K.save_rules(P, {"B": {"delta_bic_min": 1e9}, "A": {"delta_bic_min": 1e9}})
@@ -322,21 +354,27 @@ def project_case(base, work):
     run, data = K.export(P, rows)
     classes = list(csv.DictReader((run / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
     assert len(classes) == len({r["tic"] for r in classes}) == 7
-    assert {r["tic"]: r["konecna_trida"] for r in classes}["TIC_2"] == "C"
+    assert {r["tic"]: r["final_class"] for r in classes}["TIC_2"] == "C"
     modes = list(csv.DictReader((run / "kontrola_modu.csv").open(encoding="utf-8")))
     assert {m["tic"] for m in modes} == {"TIC_1", "TIC_2"} and all(m["s"] for m in modes)
     settings = json.loads((run / "nastaveni.json").read_text(encoding="utf-8"))
-    assert settings["pocet_TIC"] == 7 and settings["verze_pravidel"].startswith(K.CODE_VERSION) and (run / "METODIKA.md").is_file()
+    assert settings["n_TIC"] == 7 and settings["rules_version"].startswith(K.CODE_VERSION) and (run / "METODIKA.md").is_file()
     assert (P / "prehled" / "klasifikace" / "klasifikace_dvojhvezd.csv").is_file()
+    # porovnání modelů a vynechání módu v exportu
+    by = {r["tic"]: r for r in classes}
+    assert by["TIC_1"]["model_comparison"] == "current" and float(by["TIC_1"]["delta_BIC_orbit_vs_smooth"]) > 0
+    assert by["TIC_1"]["best_smooth_model"] == "polynomial 2" and by["TIC_1"]["long_period_candidate"] == "no"
+    assert by["TIC_2"]["model_comparison"].startswith("outdated") and by["TIC_2"]["delta_BIC_orbit_vs_smooth"] == ""
+    assert (run / "vynechani_modu.csv").is_file() and "## Comparison with smooth models" in (run / "METODIKA.md").read_text(encoding="utf-8")
     # oba režimy chyb v exportu; výchozí = surové chyby (navrh_tridy = navrh_surove_chyby)
-    assert all(r["rezim_chyb"] == "surové chyby" and r["navrh_tridy"] == r["navrh_surove_chyby"] for r in classes)
-    assert settings["rezim_chyb"] == "surové chyby" and "pocty" in settings["pocty_navrhu_druhy_rezim"]
-    assert {m["faktor_chyb"] for m in modes} == {"1.0"}
+    assert all(r["error_mode"] == "raw errors" and r["proposed_class"] == r["proposal_raw_errors"] for r in classes)
+    assert settings["error_mode"] == "raw errors" and "counts" in settings["proposal_counts_other_mode"]
+    assert {m["error_factor"] for m in modes} == {"1.0"}
     K.save_rules(P, {"rescale_errors": True})
     run, data = K.export(P, rows)
     classes = list(csv.DictReader((run / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
-    assert all(r["navrh_tridy"] == r["navrh_preskalovane_chyby"] and r["rezim_chyb"].startswith("přeškálované") for r in classes)
-    assert {r["tic"]: r["navrh_tridy"] for r in classes}["TIC_7"] == "N" and "Režim chyb: přeškálované" in (run / "METODIKA.md").read_text(encoding="utf-8")
+    assert all(r["proposed_class"] == r["proposal_rescaled_errors"] and r["error_mode"].startswith("rescaled") for r in classes)
+    assert {r["tic"]: r["proposed_class"] for r in classes}["TIC_7"] == "N" and "Error mode: rescaled" in (run / "METODIKA.md").read_text(encoding="utf-8")
     K.save_rules(P, {})
     print("[2] project: read-only overview, one row per TIC, offline N, review-B D, few segments E, two fits → one row, leave-one-out → A, manual verdict kept after thresholds, export run")
 

@@ -34,6 +34,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anglicky
 from portable import pointer_info, read_folder
 
 PLOT_DIR = {}   # pm.csv staršího projektu → složka v projektu, kam patří graf (do zdroje se nezapisuje)
@@ -272,13 +273,13 @@ def plot_group(path, tic, cadence, modes_rows, labels, freqs):
         ax.plot(0, 0, "+", color="gray")
         lim = max(1.25, float(np.max(np.abs(z))) * 1.1)
         ax.set(xlim=(-lim, lim), ylim=(-lim, lim), aspect="equal", xlabel="A/Ā · cos φ", ylabel="A/Ā · sin φ")
-        ax.set_title(f"{mode}  f={f:.4f} d⁻¹\n" + "\n".join(labels.get(mode, [])[:2]), fontsize=8)
+        ax.set_title(f"{mode}  f={f:.4f} d⁻¹\n" + "\n".join(anglicky.translate(x) for x in labels.get(mode, [])[:2]), fontsize=8)
         ax.grid(alpha=.2)
     fig.colorbar(sc, ax=axes[0].tolist(), shrink=.8, label="BTJD")
-    fig.suptitle(f"{tic} / {cadence}: komplexní amplituda segmentů (oblouk = změna fáze, paprsek = změna amplitudy, smyčka = zázněj)",
+    fig.suptitle(f"{tic} / {cadence}: complex amplitude of the segments (arc = phase change, ray = amplitude change, loop = beating)",
                  fontsize=9)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=140)
+    fig.savefig(path, dpi=140, metadata=anglicky.png_metadata())
     plt.close(fig)
 
 
@@ -304,6 +305,48 @@ def groups(root):
             if ref.is_file() and key not in seen:
                 seen.add(key)
                 yield star, pm.parent.name, pm, ref
+
+
+def read_modes(pm_path):
+    by_mode = defaultdict(list)
+    with pm_path.open(encoding="utf-8-sig", newline="") as stream:
+        for r in csv.DictReader(stream):
+            vals = [number(r.get(k)) for k in ("t_mid_btjd", "amplitude", "sigma_amplitude",
+                                                 "time_delay_wrapped_s", "sigma_time_delay_conditional_s")]
+            if None in vals or (r.get("flags") or "").strip() or vals[2] <= 0 or vals[4] <= 0:
+                continue
+            by_mode[r["mode"]].append(dict(t=vals[0], amp=vals[1], samp=vals[2], tau=vals[3], stau=vals[4],
+                                           seg=r.get("segment")))
+    return by_mode
+
+
+def replot(root, tables, wanted=None):
+    """Existující grafy proměnnosti znovu s anglickými popisky; popisy módů z hotové tabulky, nic se nepočítá."""
+    saved = defaultdict(dict)
+    try:
+        with (Path(tables) / "charakteristiky_modu.csv").open(encoding="utf-8", newline="") as stream:
+            for r in csv.DictReader(stream):
+                saved[(r.get("tic", "").upper(), r.get("cadence"))][r.get("mode")] = r.get("labels") or ""
+    except OSError:
+        pass
+    done = errors = 0
+    for tic, cadence, pm_path, ref_path in groups(Path(root)):
+        if wanted is not None and tic.upper() not in wanted:
+            continue
+        image = PLOT_DIR.get(pm_path, pm_path.parent) / "graphs" / "promennost.png"
+        labels = saved.get((tic.upper(), cadence))
+        if not image.is_file() or anglicky.is_english_plot(image) or not labels:
+            continue
+        try:
+            reference = json.loads(ref_path.read_text(encoding="utf-8"))
+            freqs = {f"F{i + 1}": float(f) for i, f in enumerate(reference.get("frequencies", []))}
+            plot_group(image, tic, cadence, read_modes(pm_path), {m: text.split("; ") for m, text in labels.items()}, freqs)
+            done += 1
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"[PROMĚNNOST] {tic}/{cadence}: graf nejde překreslit: {exc}", flush=True)
+            errors += 1
+    print(f"[PROMĚNNOST] Překresleno grafů: {done}.", flush=True)
+    return 1 if errors else 0
 
 
 def main(argv=None):
@@ -345,15 +388,7 @@ def main(argv=None):
         print(f"[PROMĚNNOST] {index}/{len(found)} {tic}/{cadence}", flush=True)
         reference = json.loads(ref_path.read_text(encoding="utf-8"))
         freqs = {f"F{i + 1}": float(f) for i, f in enumerate(reference.get("frequencies", []))}
-        by_mode = defaultdict(list)
-        with pm_path.open(encoding="utf-8-sig", newline="") as stream:
-            for r in csv.DictReader(stream):
-                vals = [number(r.get(k)) for k in ("t_mid_btjd", "amplitude", "sigma_amplitude",
-                                                     "time_delay_wrapped_s", "sigma_time_delay_conditional_s")]
-                if None in vals or (r.get("flags") or "").strip() or vals[2] <= 0 or vals[4] <= 0:
-                    continue
-                by_mode[r["mode"]].append(dict(t=vals[0], amp=vals[1], samp=vals[2], tau=vals[3], stau=vals[4],
-                                               seg=r.get("segment")))
+        by_mode = read_modes(pm_path)
         metrics = {m: mode_metrics(rows, freqs.get(m, float(rows[0].get("f", 0) or 0))) for m, rows in by_mode.items()}
         curve = None
         if pm_path.parent.parent.name == "analyza":           # knihovna: TIC_…/data/<kadence>
@@ -396,10 +431,11 @@ def main(argv=None):
         group["common_amplitude"] = bool(variable_amps >= 2 and (group["amp_corr_mean"] or 0) > COMMON_CORR)
         labels = {m: label_mode(metrics[m], group) for m in metrics}
         group["labels"] = "; ".join(sorted({l for ls_ in labels.values() for l in ls_}))
+        group["labels"] = anglicky.translate(group["labels"])
         group_rows.append(group)
         for mode in sorted(metrics, key=lambda x: int(x.lstrip("F")) if x.lstrip("F").isdigit() else 999):
             row = dict(tic=tic, cadence=cadence, mode=mode, frequency_d_inv=freqs.get(mode), **metrics[mode])
-            row["labels"] = "; ".join(labels[mode])
+            row["labels"] = anglicky.translate("; ".join(labels[mode]))
             mode_rows.append(row)
         if not a.no_plots and by_mode:
             try:
@@ -418,7 +454,7 @@ def main(argv=None):
         os.replace(tmp, out / name)
     counts = defaultdict(int)
     for row in mode_rows:
-        for label in row["labels"].split("; "):
+        for label in anglicky.cesky(row["labels"]).split("; "):
             counts[label.split(" (")[0]] += 1
     print(f"[PROMĚNNOST] Hotovo: {len(mode_rows)} módů v {len(group_rows)} skupinách -> {out}", flush=True)
     for label, n in sorted(counts.items(), key=lambda x: -x[1]):
