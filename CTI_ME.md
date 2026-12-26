@@ -4,6 +4,7 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.21.1 – stránka při přepínání hvězd neposkakuje:** v detailu hvězdy, v klasifikaci, v prohlížení fitů i v ruční revizi zůstane po přepnutí na další hvězdu stejná část stránky (graf, tabulka, sekce) na svém místě. Výpočty se nemění.
 - **1.21.0 – graf porovnání modelů** (výpočty, prahy ani třídy se nemění):
   - *Porovnat modely* nově ke každé hvězdě vykreslí graf: nahoře zpoždění a přes sebe **přímka, polynomy 2.–4. stupně a Keplerova orbita**, dole **zbytky po každém modelu** s jeho ΔBIC a χ²_red. Navíc to trvá zhruba půl sekundy na hvězdu.
   - Najdeš ho v detailu klasifikace, sekce *Porovnání modelů zpoždění*, a jako `prehled/klasifikace/modely/TIC_….png` (anglicky). Hvězdám porovnaným starší verzí ho doplní nové spuštění **Porovnat modely**.

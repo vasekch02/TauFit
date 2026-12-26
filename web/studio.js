@@ -87,6 +87,37 @@ function button(text, fn, cls='tiny outline') {
   x.addEventListener('click', fn);
   return x;
 }
+// Přepnutí na jinou hvězdu nebo fit: stránka zůstane u stejné části (grafu, tabulky, sekce), na kterou se uživatel dívá.
+let releasePlace=null;
+function holdPlace(box) {
+  releasePlace?.();
+  if(!box.getBoundingClientRect||box.hidden) return ()=>{};
+  const marks=()=>[...box.querySelectorAll('h3, h4, img.science-plot, summary')].filter(n=>n.getClientRects().length);
+  const name=n=>n.tagName+'|'+(n.id||n.firstChild?.textContent||n.alt?.replace(/TIC.*/,'')||'');
+  const y=window.scrollY, line=window.innerHeight*.4;
+  // nahoře (hlavička detailu na svém místě) stačí stejný posun; níž se drží poslední nadpis nebo graf nad čarou
+  const mark=box.getBoundingClientRect().top<0?marks().filter(n=>n.getBoundingClientRect().top<=line).pop():null;
+  const key=mark&&name(mark), at=mark?.getBoundingClientRect().top;
+  const nth=mark?marks().filter(n=>name(n)===key).indexOf(mark):0;
+  box.style.minHeight=box.offsetHeight+'px';        // při výměně obsahu se stránka nesmí zkrátit
+  let live=true, timer=0;
+  const put=()=>{
+    if(!live) return;
+    const now=key?marks().filter(n=>name(n)===key):[], n=now[nth]||now[0];
+    if(n) window.scrollBy(0,n.getBoundingClientRect().top-at); else window.scrollTo({top:y});
+  };
+  const later=()=>requestAnimationFrame(put);        // grafy se načítají až po textu a mění výšku
+  const stop=()=>{
+    if(!live) return;
+    live=false;clearTimeout(timer);box.style.minHeight='';box.removeEventListener('load',later,true);
+    for(const e of ['wheel','touchmove','pointerdown','keydown']) window.removeEventListener(e,stop);
+    if(releasePlace===stop) releasePlace=null;
+  };
+  releasePlace=stop;timer=setTimeout(stop,15000);
+  box.addEventListener('load',later,true);
+  for(const e of ['wheel','touchmove','pointerdown','keydown']) window.addEventListener(e,stop,{passive:true});
+  return ()=>{put();clearTimeout(timer);timer=setTimeout(stop,4000);};
+}
 function menu(title, items) {
   const box=el('details',undefined,'menu'), panel=el('div',undefined,'menu-panel');
   panel.append(...items);box.append(el('summary',title),panel);
@@ -791,6 +822,7 @@ function artifactUrl(row,file,save=false) {
 async function showOrbit() {
   const gen=++statsGeneration;
   const row=galleryRows[orbitIndex];
+  const stay=row&&!$('orbitDetail').hidden?holdPlace($('orbitDetail')):null;
   $('orbitSelect').value=String(orbitIndex);
   $('orbitPrev').disabled=!row||orbitIndex===0;
   $('orbitNext').disabled=!row||orbitIndex===galleryRows.length-1;
@@ -827,11 +859,11 @@ async function showOrbit() {
       if(gen!==statsGeneration) return;
       galleryUrl=URL.createObjectURL(file);
       $('orbitPlot').src=galleryUrl;
-      $('orbitFigure').hidden=false;
+      $('orbitFigure').hidden=false;stay?.();
     } catch(e) {
       if(gen===statsGeneration) {$('orbitError').hidden=false;$('orbitError').textContent=e.message;}
     }
-  }
+  } else stay?.();
 }
 async function showStats(row,gen) {
   const dst=$('orbitStats');dst.hidden=false;dst.replaceChildren(el('p','Načítám podrobnosti…','muted'));
@@ -1223,7 +1255,7 @@ function classSummaryView(d) {
   if(!bad.length&&!rest.length) $('classFails').append(el('p','Všechny podmínky i kontroly orbity jsou splněné.','status-ok'));
 }
 async function showClass(tic) {
-  const gen=++classGeneration;
+  const gen=++classGeneration, stay=$('classDetail').hidden?null:holdPlace($('classDetail'));
   classShown=tic;classRecord=null;
   $('classDetail').classList.toggle('loading',true);     // starý obsah zešedne a nejde na něj klikat
   updateClassPager();
@@ -1362,7 +1394,7 @@ async function showClass(tic) {
             'správná perioda':human(c.period_correct_rate,2),'perioda 95%':human(c.period_ci95[0],2)+'–'+human(c.period_ci95[1],2)}))));
     }
   }
-  window.scrollTo({top:0});
+  if(stay) stay(); else window.scrollTo({top:0});
   if(classUrl) {URL.revokeObjectURL(classUrl);classUrl='';}
   $('classFigure').hidden=true;
   if(d.fit?.id) {
@@ -1823,7 +1855,7 @@ function closeStar() {
   if(tic) $('starTable').querySelectorAll?.('tbody tr').forEach?.(tr=>{if(tr.querySelector('strong')?.textContent==='TIC '+tic.slice(4)) tr.scrollIntoView({block:'center'});});
 }
 async function showStar(tic) {
-  const gen=++starGeneration, again=starShown===tic, top=window.scrollY;
+  const gen=++starGeneration, stay=$('starDetail').hidden?null:holdPlace($('starDetail'));     // přepnutí hvězdy nebo obnovení po úloze
   analysisImageGeneration++;
   $('starDetail').classList.toggle('loading',true);
   let d;
@@ -1885,7 +1917,7 @@ async function showStar(tic) {
   }
   $('starArchive').hidden=!d.archive.length;
   $('starArchiveList').replaceChildren(...d.archive.map(a=>el('li',a.replace('/',' · '))));
-  window.scrollTo({top:again?top:0});       // obnovení po doběhnutí úlohy nechá stránku, kde je
+  if(stay) stay(); else window.scrollTo({top:0});
 }
 function showStarGroup() {
   const g=starGroups.find(x=>x.id===fieldValue('starCadence'));

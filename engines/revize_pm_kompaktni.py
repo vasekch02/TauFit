@@ -592,7 +592,14 @@ function position(){const j=subset.findIndex(r=>r.id===cur);$('pos').textContent
 function guard(){return !dirty||confirm('Neuložený výběr módů nebo poznámka. Zahodit změny a přejít dál?');}
 function markDirty(){dirty=true;says('Rozepsaná změna – ulož ji pomocí K, P nebo B.');syncPick();}
 function localRow(r){const dest=lookup.get(r.id);if(dest)Object.assign(dest,r);}
+let freePlace=null;
+// Další hvězda: stránka zůstane posunutá stejně, i když se obsah mezitím vymění.
+function keepPlace(){freePlace?.();const y=window.scrollY;let live=true;document.body.style.minHeight=document.body.scrollHeight+'px';
+ const put=()=>{if(live)window.scrollTo(0,y);},stop=()=>{if(!live)return;live=false;document.body.style.minHeight='';$('pic').removeEventListener('load',put);for(const e of ['wheel','touchmove','pointerdown','keydown'])window.removeEventListener(e,stop);};
+ freePlace=stop;setTimeout(stop,15000);$('pic').addEventListener('load',put);for(const e of ['wheel','touchmove','pointerdown','keydown'])window.addEventListener(e,stop,{passive:true});
+ return()=>{put();setTimeout(stop,4000);};}
 async function load(id){
+ const stay=id&&!$('layout').hidden?keepPlace():null;
  const seq=++serial;det=null;dirty=false;cur=id||'';loading=!!id;position();
  $('layout').hidden=true;$('empty').hidden=!!id;
  if(!id){loading=false;return;}
@@ -609,7 +616,7 @@ async function load(id){
  $('K').textContent=cat.expand_all?(d.entry.state==='candidate'?'K · Uložit výběr módů':'K · Přidat do seznamu pro fit'):d.entry.additional&&d.entry.state!=='candidate'?'K · Přidat kadenci do fitu':'K · Kandidát';
  drawOrigins();drawControls();paint();syncPick();filter();
  }catch(e){if(seq===serial)says('Nelze načíst měření: '+e.message,true);}
- finally{if(seq===serial){loading=false;position();}}}
+ finally{stay?.();if(seq===serial){loading=false;position();}}}
 function switchTab(which){if(!det)return;activeTab=which;
  const a=which==='delay';$('delays').hidden=!a;$('orig').hidden=a;
  $('tabDelay').setAttribute('aria-pressed',String(a));$('tabPng').setAttribute('aria-pressed',String(!a));$('tabPng').disabled=!det.has_png&&!det.saved_png;
