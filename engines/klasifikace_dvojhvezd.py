@@ -622,7 +622,8 @@ def models_view(models, comparison, rules, rescale):
     ph = max((bic(h0) - bic(p) for p in polys), default=None)
     long_period = kp is not None and ph is not None and kp <= rules["models"]["poly_delta_bic_min"] and ph > rules["B"]["delta_bic_min"]
     return dict(table=table, kepler_vs_poly=kp, poly_vs_H0=ph, best_poly=best["model"] if best else None, long_period=long_period,
-                scaled=s > 1, periodogram=models.get("periodogram"), created=models.get("created"), version=models.get("version"))
+                scaled=s > 1, periodogram=models.get("periodogram"), created=models.get("created"), version=models.get("version"),
+                plot=bool(models.get("plot")))
 
 
 def K_num(value):

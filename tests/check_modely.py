@@ -6,7 +6,7 @@
 - násobky frekvencí (2–5×);
 - graf PM: amplituda jako relativní změna.
 """
-import contextlib, copy, io, math, sys
+import contextlib, copy, io, json, math, sys, tempfile
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +68,17 @@ def main():
     e = M.analyse(F, lin, rn, {"key": "x"}, nd_args, rules)
     rows = {m["model"]: m for m in e["models"]}
     assert rows["konstanta"].get("h0") and rows["přímka"]["k"] == rows["konstanta"]["k"] + 1 and rows["přímka"]["delta_bic_vs_H0"] > 100, rows
+    # graf modelů: jen kreslí, výsledek se s ním nezmění
+    import anglicky
+    with tempfile.TemporaryDirectory() as folder:
+        for name, (dat, fitted, arg, table) in dict(orbit=(data, res, ARGS, a), parabola=(par, rp, ARGS, c), line=(lin, rn, nd_args, e)).items():
+            fits = {}
+            again = M.analyse(F, dat, fitted, {"key": "x"}, arg, rules, fits)
+            assert again["models"] == table["models"] and set(fits) == {m["model"] for m in table["models"]} - {"Kepler"}
+            json.dumps(again)
+            image = Path(folder) / f"{name}.png"
+            M.plot_models(F, dat, fitted, again, fits, image, name)
+            assert anglicky.is_english_plot(image) and image.stat().st_size > 30000 and len(list(Path(folder).glob("*.tmp*"))) == 0
     print("[3] pure trend: the line wins; without drifts the line is a common one")
 
     # 4) vztah period a spektrální okno
@@ -103,7 +114,7 @@ def main():
     print("[5] multiples of frequencies (2–5×)")
 
     # 6) graf PM: amplituda relativně
-    import tess_lombscargle_kompaktni as E, tempfile
+    import tess_lombscargle_kompaktni as E
     rows = [dict(mode=m, flags="", t_start_btjd=t - 5, t_end_btjd=t + 5, t_mid_btjd=t, time_delay_wrapped_s=0.0,
                  sigma_time_delay_conditional_s=5.0, amplitude=A * (1 + .05 * math.sin(t / 40)), sigma_amplitude=A * .01)
             for m, A in (("F1", .012), ("F2", .003)) for t in range(2800, 3100, 10)]

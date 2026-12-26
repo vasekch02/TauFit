@@ -2050,6 +2050,19 @@ class Handler(BaseHTTPRequestHandler):
             if not meta or name not in (meta.get("grafy") or []):
                 raise Problem("Graf neexistuje.", 404)
             return self.send(200, limited(folder / "grafy" / name, 32 * 1024 * 1024), "image/png")
+        if route == "/api/classification/models-plot":
+            if not is_library(p):
+                raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
+            try:
+                name = knihovna.tic_name(q.get("tic", ""))
+            except ValueError as exc:
+                raise Problem("Neplatné TIC.") from exc
+            path = klasifikace.classification_dir(lib_root(p)) / "modely" / f"{name}.png"
+            if not path.is_file():
+                raise Problem("Graf modelů zatím není. Spusť Porovnat modely.", 404)
+            self.send(200, limited(path, 32 * 1024 * 1024), "image/png",
+                      filename=f"{name}_models.png" if q.get("download") == "1" else None)
+            return
         if route in {"/api/classification", "/api/classification/star"}:
             if not is_library(p):
                 raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")

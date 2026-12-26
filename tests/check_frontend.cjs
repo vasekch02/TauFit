@@ -195,6 +195,7 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   assert.match(detail,/chyby × 2.*ΔBIC = 2[\s ]?238.*druhém režimu.*návrh B/);
   // porovnání modelů (přímka, polynomy, orbita), periodogram, vynechání módu s ΔBIC
   assert.match(detail,/Porovnání modelů zpoždění.*polynom 2.*ΔBIC = −?-?12[,.]5.*dlouhoperiodickou/);
+  assert.match(detail,/Graf modelů tu zatím není/);
   assert.match(detail,/P_LS = 400 d \(2P s fitem.*365[,.]3 d/);
   assert.doesNotMatch(detail,/přeskok|Odlehlé/i);
   assert(JSON.stringify(x('classBody').children).includes('přímka (H0)'),'řádek H0 v tabulce modelů');

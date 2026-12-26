@@ -1314,6 +1314,14 @@ async function showClass(tic) {
           (mv.long_period?'Hladká společná křivka vysvětlí zpoždění stejně dobře jako orbita – kandidát na dlouhoperiodickou dvojhvězdu (perioda delší než data), orbita sama neprokázána.'
             :'Kladné a velké = orbita popisuje data výrazně lépe než přímka i pomalá společná změna.')+' Přímka = posun a trend každé série (H0 fitu); polynom je společný všem módům (navíc k přímkám), nemusí mít fyzikální význam, slouží jako srovnání. BIC = χ² + k ln N, menší je lepší.',
           'notice'+(mv.long_period?' warn':'')));
+      const modelsUrl=endpoint('/api/classification/models-plot',{tic:d.tic});
+      if(mv.plot) {
+        const img=el('img');img.className='science-plot';img.alt='Přímka, polynomy a orbita ve zpoždění '+d.tic;
+        into.append(img,el('p','Nahoře zpoždění po odečtení posunu a trendu každého módu a všechny modely přes sebe (šedé body = jednotlivé módy, tmavé = jejich průměr v segmentu). Dole zbytky po každém modelu: co v nich ještě zůstává za tvar, to model nevysvětlil. ΔBIC v grafu platí pro surové chyby.','muted fine'),
+          button('Stáhnout graf',guard(()=>download(modelsUrl,d.tic+'_models.png'))));
+        request(modelsUrl).then(r=>r.blob()).then(b=>{img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b);})
+          .catch(()=>img.replaceWith(el('p','Graf modelů se nepodařilo načíst. Spusť Porovnat modely znovu.','muted')));
+      } else into.append(el('p','Graf modelů tu zatím není. Vykreslí se, když znovu spustíš Porovnat modely.','muted fine'));
       const ls=mv.periodogram;
       if(ls && !ls.error) {
         into.append(el('h4','Perioda z periodogramu (druhá metoda)'),

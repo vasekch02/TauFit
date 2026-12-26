@@ -115,7 +115,7 @@ def main():
 
     # 5) grafy: v kreslicích funkcích nejsou české popisky
     plots = {"fittovani_orbit_kompaktni.py": ("plot_fit",), "fittovani_orbit_puvodni.py": ("plot_fit",), "citlivost_obecna.py": ("figures",),
-             "charakterizace_pm.py": ("plot_group",),
+             "charakterizace_pm.py": ("plot_group",), "porovnani_modelu.py": ("plot_models",),
              "tess_lombscargle_kompaktni.py": ("spectrum_plot", "neighbourhood_panels", "evolution_plot", "combined_evolution_plot", "fm_plot")}
     for name, functions in plots.items():
         assert not strings(name, functions), (name, strings(name, functions))

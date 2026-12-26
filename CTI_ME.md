@@ -4,6 +4,10 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.21.0 – graf porovnání modelů** (výpočty, prahy ani třídy se nemění):
+  - *Porovnat modely* nově ke každé hvězdě vykreslí graf: nahoře zpoždění a přes sebe **přímka, polynomy 2.–4. stupně a Keplerova orbita**, dole **zbytky po každém modelu** s jeho ΔBIC a χ²_red. Navíc to trvá zhruba půl sekundy na hvězdu.
+  - Najdeš ho v detailu klasifikace, sekce *Porovnání modelů zpoždění*, a jako `prehled/klasifikace/modely/TIC_….png` (anglicky). Hvězdám porovnaným starší verzí ho doplní nové spuštění **Porovnat modely**.
+  - Od dat i křivek je odečten posun a trend každého módu (H0), proto je přímka vodorovná; u fitu bez trendů se odečte jen posun. Šedé body jsou jednotlivé módy, tmavé jejich vážený průměr v segmentu.
 - **1.20.0 – i součty frekvencí a rychlé překreslení grafů PM** (výpočty, fity, třídy ani výsledky se nemění):
   - *Součty:* vedle násobků se všude (seznam hvězd, detail, revize, graf PM) ukáže i součet dvou nižších frekvencí, např. „F4 ≈ F1+F2“ (tolerance 0,002 d⁻¹, stejné pravidlo jako v klasifikaci). Označí se vždy nejvyšší frekvence trojice; která z nich je opravdu kombinační, program neurčuje (obvykle ta nejslabší). Rozdíly a složitější kombinace (2F1+F2…) se nehledají.
   - *Hvězdy → Další akce → **Překreslit jen grafy PM (rychlejší)**:* anglické popisky, relativní amplituda a vyznačené násobky a součty, bez grafů orbit a proměnnosti. Překreslí jen grafy, kterým něco z toho chybí. Kreslení grafu PM je zhruba 2× rychlejší.
