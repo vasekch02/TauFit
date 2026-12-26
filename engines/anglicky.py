@@ -16,14 +16,15 @@ STYLE = "taufit-plot-en1"          # značka v PNG: graf už je v aktuální ang
 CZECH = re.compile("[áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]")
 
 
-def png_metadata():
-    return {"Comment": STYLE}
+def png_metadata(note=""):
+    return {"Comment": f"{STYLE} {note}".strip()}
 
 
-def is_english_plot(path):
+def is_english_plot(path, note=""):
+    """note: graf musí mít i tuto doplňkovou značku (např. vyznačené násobky frekvencí)."""
     try:
         with open(path, "rb") as stream:
-            return STYLE.encode() in stream.read(4096)
+            return f"{STYLE} {note}".strip().encode() in stream.read(4096)
     except OSError:
         return False
 

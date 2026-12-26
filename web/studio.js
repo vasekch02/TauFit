@@ -1579,9 +1579,19 @@ const starGroupsNext=[   // přehled nahoře: hodnota filtru, popis, podmínka
   ['removed','vyřazeno v revizi',r=>r.next==='removed'],['stale','zastaralé',r=>/starší/.test(r.issues||'')]];
 let starSort={key:'',dir:1}, starPageIndex=0;
 const starPageSize=200;
+// 'F3 ≈ 2×F1' přes všechny kadence, každý vztah jednou
+function multipleList(r) {return [...new Set((r.multiples||'').split('; ').flatMap(x=>x.replace(/^[^:]*: /,'').split(', ')).filter(Boolean))];}
+function multipleCell(r) {
+  const all=multipleList(r);
+  if(!all.length) return el('span','—','status-none');
+  const s=el('span',all[0]+(all.length>1?' +'+(all.length-1):''),'multiples');
+  s.title=r.multiples+'\nNásobek frekvence jiného módu není nezávislá pulsace.';
+  return s;
+}
 const starColumns=[
   {key:'tic',head:'Hvězda',sort:r=>Number(r.tic.slice(4))},{key:'next',head:'Další krok',sort:r=>r.next_text},{key:'data',head:'Data',sort:r=>r.data},
   {key:'analysis',head:'Analýza',sort:r=>r.analysis},{key:'variability',head:'Proměnnost',sort:r=>r.variability},{key:'review',head:'Revize',sort:r=>r.review},
+  {key:'multiples',head:'Násobky frekvencí',sort:r=>multipleList(r).length||null,first:-1},
   {key:'orbit',head:'Orbita',sort:r=>r.P_orb_days},{key:'archived',head:'Archiv',sort:r=>r.archived||null,first:-1}];
 function setBadge(name, n) {$('badge-'+name).hidden=!n;$('badge-'+name).textContent=n?human(n):'';}
 function updateTodo() {
@@ -1672,6 +1682,7 @@ function renderStars() {
   const keep={'':()=>true, candidate:r=>has(r,'kandidát'), candidate_new:r=>has(r,'kandidát')&&!r.orbits,
     orbit:r=>!!r.orbits, undecided:r=>!r.review||!/kandidát|bez změny|ke kontrole/.test(r.review),
     check:r=>has(r,'ke kontrole'), removed:r=>has(r,'bez změny')&&!has(r,'kandidát'),
+    multiples:r=>!!r.multiples, multiples_candidate:r=>!!r.multiples&&has(r,'kandidát'),
     todo:r=>!['done','removed'].includes(r.next)||!!r.issues, stale:r=>/starší/.test(r.issues||''),
     next_review:r=>r.next==='review', next_fit:r=>r.next==='fit', next_rate:r=>r.next==='rate',
     next_compute:compute, next_done:r=>r.next==='done', next_check:r=>r.next==='check', next_rejected:r=>r.next==='rejected'}[kind]||(()=>true);
@@ -1716,6 +1727,7 @@ function renderStars() {
       starStatus(cadText(r.analysis)+(r.imported?' (import)':'')),
       el('span',r.variability||'—',r.variability?'':'status-none'),
       el('span',r.review||'—',r.review?'':'status-none'),
+      multipleCell(r),
       starStatus(r.orbits?(r.P_orb_days?'P = '+human(r.P_orb_days,4)+' d':r.orbits+' výsledek'):''),
       el('span',r.archived?String(r.archived):'—',r.archived?'':'status-none')];
     if(r.offline) {cells[0].append(name,el('span',' ⚠ disk nepřipojen','error fine'));cells[0].title='Data této hvězdy se čtou ze staršího projektu, který teď není dostupný. Připoj disk.';}
@@ -1819,6 +1831,8 @@ async function showStar(tic) {
   $('starNext').textContent=row?.next_text?(['done','removed'].includes(row.next)?'':'další krok: ')+row.next_text:'';
   $('starNext').className='pill'+(row?.next==='done'?'':' warn');$('starNext').hidden=!row?.next_text;
   if(row?.issues) $('starSummary').textContent+=' · '+row.issues+'.';
+  $('starMultiples').hidden=!row?.multiples;
+  $('starMultiples').textContent=row?.multiples?'Násobky frekvencí: '+row.multiples+'. Nejsou to nezávislé pulsace, shodu módů samy nepotvrzují.':'';
   $('starToClass').hidden=!row?.orbits;$('starComplete').disabled=!row||row.next==='removed';
   $('starOpen').onclick=guard(()=>api('/api/open',{id:pid,path:d.folder}));
   starGroups=d.groups||[];

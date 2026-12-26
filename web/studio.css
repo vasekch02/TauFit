@@ -295,3 +295,6 @@ body.activity-open main {padding-bottom:54vh}
 .table-wrap td {overflow-wrap:break-word}
 #starTable td {white-space:nowrap}
 #starTable td:nth-child(6) {white-space:normal;min-width:9rem}
+
+.multiples {color:var(--brown);font-weight:620;white-space:nowrap}
+#starMultiples {background:var(--sand);color:var(--brown);font-weight:600}

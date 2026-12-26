@@ -84,6 +84,9 @@ def main():
     labels = kombinace.label_modes({"F1": 10.0, "F2": 13.0, "F3": 20.001, "F4": 30.0, "F5": 23.0, "F6": 50.0}, .002)
     assert labels == {"F1": "", "F2": "", "F3": "2×F1", "F4": "3×F1", "F5": "", "F6": "5×F1"}, labels
     assert kombinace.multiple_of(26.0, [("F1", 10.0), ("F2", 13.0)], .002) == "2×F2"
+    assert kombinace.from_reference({"frequencies": [10.0, 13.0, 20.001, 30.0]}) == {"F3": "2×F1", "F4": "3×F1"}
+    assert kombinace.from_reference({"frequencies": [10.0, 13.0]}) == {} == kombinace.from_reference({}) == kombinace.from_reference([1])
+    assert kombinace.describe({"F3": "2×F1", "F4": "3×F1"}) == "F3 ≈ 2×F1, F4 ≈ 3×F1"
     assert kombinace.multiple_of(None, [("F1", 1.0)], .002) == "" and kombinace.multiple_of(12.0, [("F1", 6.1)], .002) == ""
     import klasifikace_dvojhvezd as KK
     assert KK.harmonic_of(23.0, [("F1", 10.0), ("F2", 13.0)], .002) == "F1+F2"      # součty jako dřív

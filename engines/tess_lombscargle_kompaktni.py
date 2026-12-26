@@ -916,11 +916,11 @@ def scatter_sample(x,y,limit=10000):
     return x[indices],y[indices]
 
 
-def save_figure(fig,path,key):
+def save_figure(fig,path,key,note=""):
     import anglicky
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(path.name+f".tmp.{os.getpid()}")
-    fig.savefig(temp,format="png",dpi=140,facecolor="white",metadata=anglicky.png_metadata())
+    fig.savefig(temp,format="png",dpi=140,facecolor="white",metadata=anglicky.png_metadata(note))
     os.replace(temp,path)
     record(path.with_suffix(".json"),key,dict(sha256=file_hash(path)))
 
@@ -1019,8 +1019,11 @@ def neighbourhood_panels(axes,modes,curve,reference):
 
 def evolution_plot(rows,mode,output,title,curve=None,reference=None):
     spectrum=curve is not None and reference is not None and mode=="pm"
+    import kombinace
+    multiples=kombinace.from_reference(reference)     # {'F3':'2×F1'}: násobek jiného módu není nezávislá pulsace
     key=digest([rows,mode,"evolution_v5",
-                [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None])
+                [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None]
+               +([multiples] if multiples else []))
     if figure_cached(output,key): return str(output)
     plt=plot_modules(); modes=list(dict.fromkeys(row["mode"] for row in rows))
     if not modes: return None
@@ -1055,13 +1058,17 @@ def evolution_plot(rows,mode,output,title,curve=None,reference=None):
         else:
             axes[index,1].set(ylabel=f"{identity}\nAmplitude [ppm]",xlabel="BTJD (TDB)")
         for ax in axes[index]: ax.grid(alpha=.2)
+        if multiples.get(identity):
+            axes[index,0].set_title(f"{identity} ≈ {multiples[identity]}: multiple of another frequency, not an independent mode",
+                                    loc="left",fontsize=9,fontweight="bold",color="#8a4b00",
+                                    bbox=dict(facecolor="#fdecc8",edgecolor="#d9a441",lw=.7,pad=3))
     if spectrum:
         try: neighbourhood_panels(axes,modes,curve,reference)
         except Exception as exc:
             for index in range(len(modes)):
                 axes[index,2].text(.5,.5,f"Neighbourhood spectrum not available:\n{exc}",ha="center",va="center",fontsize=8,transform=axes[index,2].transAxes)
     fig.suptitle(f"{title} | {mode.upper()} | red = point with a diagnostic flag\nDelays are defined modulo the pulsation period; error bars = formal segment errors (no correlated noise or reference error)",fontsize=11)
-    save_figure(fig,output,key); plt.close(fig); return str(output)
+    save_figure(fig,output,key,"multiples" if multiples else ""); plt.close(fig); return str(output)
 
 
 PM_NUMERIC=("t_start_btjd","t_end_btjd","t_mid_btjd","time_delay_wrapped_s","sigma_time_delay_conditional_s",

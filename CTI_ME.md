@@ -4,6 +4,10 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.19.0 – násobky frekvencí se hledají samy** (výpočty, fity, třídy ani výsledky se nemění):
+  - *Hvězdy:* nový sloupec **Násobky frekvencí** (např. „F3 ≈ 2×F1“; 2× až 5×, tolerance 0,002 d⁻¹) a filtry **S násobky frekvencí** a **Kandidáti s násobky frekvencí**. Čte se jen z hotových analýz (`reference.json`), nic se nespouští; stejný sloupec `multiples` je v `hvezdy.csv`. První načtení seznamu po aktualizaci může u velkého projektu trvat déle, pak se výsledek pamatuje v `.taufit/nasobky.json`.
+  - *Detail hvězdy a ruční revize:* upozornění nahoře, v revizi i u názvu křivky.
+  - *Graf PM:* nad módem, který je násobkem jiného, je žlutý štítek „F3 ≈ 2×F1: multiple of another frequency, not an independent mode“. Nové analýzy ho mají rovnou; do hotových grafů ho doplní Hvězdy → Další akce → **Překreslit hotové grafy anglicky** (i do grafů překreslených ve verzi 1.18, ale jen u hvězd s násobky).
 - **1.18.0 – grafy a výstupy anglicky** (aplikace zůstává česky; výpočty, prahy ani výsledky se nemění):
   - *Co je anglicky:* popisky všech grafů (PM, orbita, proměnnost, statistika, citlivost), exporty klasifikace (`klasifikace_dvojhvezd.csv`, `kontrola_modu.csv`, `vynechani_modu.csv`, `METODIKA.md`, `nastaveni.json`), tabulky statistiky vzorku (nově i souhrn četností `statistika_souhrn.csv`), limity citlivosti, `kalibrace_fap.csv`, tabulka vlastností z katalogů, popisy proměnnosti, `vyrazena_pm.csv`, HTML galerie a `START_HERE.txt`. Přeložené jsou názvy sloupců i hodnoty; **názvy souborů** zůstaly.
   - *Hotové soubory se samy nemění.* Anglicky je jen to, co nově vykreslíš nebo uložíš.

@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import anglicky
+import kombinace
 from portable import POINTER, make_pointer, pointer_info, read_folder
 
 TIC_RE = re.compile(r"TIC_(\d+)", re.I)
@@ -273,6 +274,7 @@ def star_status(project, variability=None, reviews=None):
     rated = defaultdict(set)
     for r in ratings.values():
         rated[r["tic"].upper()].add(RATINGS[r["hodnoceni"]])
+    multiples = Multiples(project)
     rows = []
     # Úsporně k disku (externí disk): obsah složek jedním výpisem, každý odkaz.json se čte jednou.
     for star in sorted((d for d in _dirs(root) if TIC_RE.fullmatch(d.name)), key=lambda d: int(d.name[4:])):
@@ -381,11 +383,13 @@ def star_status(project, variability=None, reviews=None):
 
         data = [cad for cad, c in cads.items() if "data" in c]
         analysis = [cad for cad, c in cads.items() if "analysis" in c]
+        found = [(cad, multiples.get(cads[cad]["analysis_src"])) for cad in sorted(analysis, key=_cad_key)]
         rows.append(dict(
             tic=star.name, data=" ".join(sorted(data, key=_cad_key)), analysis=" ".join(sorted(analysis, key=_cad_key)),
             imported=" ".join(sorted(set(imported), key=_cad_key)),
             variability="; ".join(variability.get(star.name.upper(), [])),
             review="; ".join(f"{cad}: {state}" for cad, state in sorted(decisions.items(), key=lambda x: _cad_key(x[0]))),
+            multiples="; ".join(f"{cad}: {text}" for cad, text in found if text),
             orbits=len(orbits),
             P_orb_days=_first(orbits, "P_orb_days"), e=_first(orbits, "e"), a1_sini_c_s=_first(orbits, "a1_sini_c_s"),
             archived=len(_dirs(star / "archiv")) if "archiv" in top else 0,
@@ -394,7 +398,42 @@ def star_status(project, variability=None, reviews=None):
             fit_rating=", ".join(sorted(rated.get(star.name.upper(), ()))),
             need_analysis=" ".join(need_analysis), need_variability=" ".join(need_variability),
             need_review=" ".join(need_review)))
+    multiples.save()
     return rows
+
+
+class Multiples:
+    """Násobky frekvencí každé analýzy ('F3 ≈ 2×F1, …') jen z hotového reference.json.
+
+    Výsledek se pamatuje v .taufit/nasobky.json, aby se u tisíců hvězd na externím disku nečetly
+    znovu soubory, které se nezměnily."""
+    def __init__(self, project):
+        self.path = Path(project) / ".taufit" / "nasobky.json"
+        saved = _json(self.path)
+        self.old = saved if isinstance(saved, dict) else {}
+        self.new = {}
+
+    def get(self, folder):
+        path = Path(folder) / "reference.json"
+        try:
+            info = path.stat()
+        except OSError:
+            return ""
+        sig, known = [info.st_mtime_ns, info.st_size, kombinace.TOLERANCE], self.old.get(str(path))
+        if not (isinstance(known, list) and len(known) == 2 and known[0] == sig):
+            known = [sig, kombinace.describe(kombinace.from_reference(_json(path)))]
+        self.new[str(path)] = known
+        return known[1]
+
+    def save(self):
+        if self.new == self.old:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with atomic_output(self.path) as stream:
+                json.dump(self.new, stream, ensure_ascii=False)
+        except OSError:
+            pass  # projekt jen pro čtení
 
 
 def _names(folder):
@@ -1081,7 +1120,9 @@ def cmd_pm_plots(a):
         fresh = output.is_file() and output.stat().st_mtime >= (source / "pm.csv").stat().st_mtime
         if getattr(a, "redraw", False):      # jen grafy, které ještě nejsou v anglické podobě (přerušený běh pokračuje)
             shown = output if fresh else original
-            if anglicky.is_english_plot(shown) and png_width(shown) >= 2400:
+            # graf hvězdy s násobky frekvencí musí mít i jejich vyznačení (grafy z verze 1.18 ho nemají)
+            note = "multiples" if kombinace.from_reference(_json(source / "reference.json")) else ""
+            if anglicky.is_english_plot(shown, note) and png_width(shown) >= 2400:
                 counts["už překresleno"] += 1
                 continue
         elif png_width(original) >= 2400:

@@ -4,6 +4,7 @@ Frekvence f ≈ n·g (n = 2–5) jiného módu g je harmonická: vzniká neline�
 jeho fázi, takže v metodě PM není nezávislou pulsací. Hledá se jen tento jednoduchý vztah.
 """
 MULTIPLES = (2, 3, 4, 5)
+TOLERANCE = 0.002      # d⁻¹, stejně jako výchozí práh klasifikace
 
 
 def multiple_of(f, others, tol):
@@ -25,3 +26,17 @@ def multiple_of(f, others, tol):
 def label_modes(modes, tol):
     """modes: {jméno: frekvence} → {jméno: '2×F1' nebo ''}."""
     return {name: multiple_of(f, [(k, g) for k, g in modes.items() if k != name], tol) for name, f in modes.items()}
+
+
+def from_reference(reference, tol=TOLERANCE):
+    """Obsah reference.json → {'F3': '2×F1'}; jen módy, které násobkem opravdu jsou."""
+    try:
+        modes = {f"F{i + 1}": float(f) for i, f in enumerate((reference or {}).get("frequencies") or [])}
+    except (AttributeError, TypeError, ValueError):
+        return {}
+    return {name: text for name, text in label_modes(modes, tol).items() if text}
+
+
+def describe(labels):
+    """{'F3': '2×F1', 'F5': '3×F1'} → 'F3 ≈ 2×F1, F5 ≈ 3×F1'"""
+    return ", ".join(f"{name} ≈ {text}" for name, text in labels.items())

@@ -255,6 +255,12 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(x('badge-review').textContent,'2');assert.equal(x('badge-fit').hidden,true);
   x('starCounts').children[0].onclick();
   assert.equal(x('starKind').value,'next_review');assert.equal(vm.runInContext('visibleStars.length',ctx),2);
+  vm.runInContext(`starRows[1].multiples='120s: F3 ≈ 2×F1, F5 ≈ 3×F1; 20s: F3 ≈ 2×F1';starRows[1].review='120s: kandidát'`,ctx);
+  assert.deepEqual([...vm.runInContext('multipleList(starRows[1])',ctx)],['F3 ≈ 2×F1','F5 ≈ 3×F1']);
+  assert.equal(vm.runInContext('multipleCell(starRows[1]).textContent',ctx),'F3 ≈ 2×F1 +1');
+  assert.equal(vm.runInContext('multipleCell(starRows[0]).textContent',ctx),'—');
+  for(const kind of ['multiples','multiples_candidate']) {x('starKind').value=kind;vm.runInContext('filterStars()',ctx);assert.equal(vm.runInContext('visibleStars.map(r=>r.tic).join()',ctx),'TIC_22');}
+  x('starKind').value='next_review';vm.runInContext('filterStars()',ctx);
   x('starsReset').onclick();
   const starHead=()=>x('starTable').children[0].children[0].children[0].children.find(t=>text(t).includes('Orbita')).children[0];
   starHead().onclick();

@@ -12,7 +12,7 @@
    knows its next step and what became stale; "dopočítat" runs only the missing steps of the chosen
    star and never touches another star; stars can be removed from the project and restored.
 """
-import csv, json, os, shutil, sqlite3, subprocess, sys, tempfile
+import argparse, csv, json, os, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -243,6 +243,24 @@ def main():
         run(["knihovna.py", "prekreslit", "--project", str(R)], env, 900)
         changed = {k for k, v in snap().items() if state.get(k) != v}
         assert anglicky.is_english_plot(redrawn) and changed and all("/graphs/" in k.replace("\\", "/") for k in changed), changed
+        # násobky frekvencí: seznam hvězd je najde sám; graf bez jejich vyznačení (verze 1.18) se překreslí, jinak ne
+        assert knihovna.star_status(R)[0]["multiples"] == ""
+        cache = json.loads((R / ".taufit/nasobky.json").read_text(encoding="utf-8"))
+        assert len(cache) == 1 and next(iter(cache.values()))[1] == "", cache
+        import kombinace
+        real, kombinace.from_reference = kombinace.from_reference, lambda ref, tol=0: {"F2": "2×F1"}
+        try:
+            (R / ".taufit/nasobky.json").unlink()
+            assert knihovna.star_status(R)[0]["multiples"] == "1765s: F2 ≈ 2×F1"
+            redo = argparse.Namespace(project=str(R), tic_list=None, redraw=True)
+            assert not anglicky.is_english_plot(redrawn, "multiples")
+            knihovna.cmd_pm_plots(redo)
+            assert anglicky.is_english_plot(redrawn) and anglicky.is_english_plot(redrawn, "multiples")
+            marked = redrawn.read_bytes(); knihovna.cmd_pm_plots(redo)
+            assert redrawn.read_bytes() == marked, "vyznačený graf se už nepřekresluje"
+        finally:
+            kombinace.from_reference = real
+            (R / ".taufit/nasobky.json").unlink()
         # the "external disk" is mounted elsewhere (Ubuntu /media/… vs Windows E:\): relative pointers still work
         disk = work / "jiny_disk"; disk.mkdir()
         old = Path(shutil.move(str(old), str(disk / old.name))); R = Path(shutil.move(str(R), str(disk / R.name)))
