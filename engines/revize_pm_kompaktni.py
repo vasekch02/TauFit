@@ -367,7 +367,7 @@ def detail_data(e):
                'flagged':sum(bool(p[3]) for p in pts),'median_error':statistics.median(p[2] for p in pts)})
         if not result['modes']: raise ValueError('V pm.csv nejsou platné body se zpožděním a kladnou chybou.')
         if not e.side('reference.json').is_file(): raise ValueError('Chybí reference.json.')
-        try:      # násobky frekvencí (harmonické, nejsou nezávislé pulsace) – jen informace pro výběr módů
+        try:      # násobky a součty frekvencí (nejsou nezávislé pulsace) – jen informace pro výběr módů
             import kombinace
             ref=json.loads(e.side('reference.json').read_text(encoding='utf-8-sig'))
             freqs={m.get('mode'):number(m.get('frequency_d_inv')) for m in (ref or {}).get('modes',[]) if m.get('mode')}
@@ -600,7 +600,7 @@ async function load(id){
  $('star').textContent=d.entry.tic.replace('_',' ')+' / '+d.entry.cadence;$('status').textContent=cat.labels[d.entry.state]+(d.entry.stale?' · zastaralé':'');
  $('meta').textContent=(d.entry.additional?(cat.expand_all?'Mimo původní seznamy · ':'Doplněná kadence · '):cat.union?'Výskyt v '+d.entry.source_count+' seznamech · ':d.entry.legacy?'V dřívějším ručním výběru · ':'')+d.modes.length+' módů s měřením'+(d.entry.updated?' · Poslední zápis '+d.entry.updated.replace('T',' ').slice(0,16)+' UTC':'');
  const mult=d.modes.filter(m=>m.combination).map(m=>m.mode+' ≈ '+m.combination);$('multiples').hidden=!mult.length;
- $('multiples').textContent=mult.length?'Násobky frekvencí: '+mult.join(', ')+'. Nejsou to nezávislé pulsace, shodu módů samy nepotvrzují.':'';
+ $('multiples').textContent=mult.length?'Násobky a součty frekvencí: '+mult.join(', ')+'. Pravděpodobně to nejsou nezávislé pulsace, shodu módů samy nepotvrzují.':'';
  $('hint').textContent=[d.entry.stale?'Podklady se změnily. Vyber módy znovu; označení F1, F2… teď může patřit jiným frekvencím. Dříve: '+(d.entry.modes.join(', ')||'žádné')+'.':'',d.fit_problem,d.note,d.skipped?'Nezobrazené neplatné řádky PM: '+d.skipped+'.':''].filter(Boolean).join(' ');
  const siblings=$('siblings');siblings.replaceChildren();for(const rr of rows.filter(z=>z.tic===d.entry.tic&&z.id!==id)){
  if(!siblings.childNodes.length)siblings.append('Další kadence tohoto TIC: ');const b=document.createElement('button');b.className='mini';b.textContent=rr.cadence+(rr.additional&&rr.state==='new'?' · nová':'');b.onclick=()=>openExact(rr.id);siblings.append(b);}
@@ -630,7 +630,7 @@ function drawControls(){if(!det)return;const wrap=$('modes'),legend=$('legend');
  for(const [i,s] of det.modes.entries()){const hue=color[i%color.length], name=s.mode, row=document.createElement('div');row.className='modeRow';
  const lab=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=marked.has(name);check.dataset.mode=name;check.addEventListener('change',()=>{if(check.checked)marked.add(name);else marked.delete(name);markDirty();});
  const dot=document.createElement('span');dot.className='dot';dot.style.background=hue;lab.append(check,' ',dot, name,' · '+fmt(s.frequency,6)+' d⁻¹');const stats=document.createElement('small');stats.textContent=s.points.length+' b. · σ '+fmt(s.median_error,1)+' s';
- if(s.combination){const c=document.createElement('span');c.className='combo';c.textContent=' ≈ '+s.combination;c.title='Násobek frekvence jiného módu (harmonická): nese jeho fázi, není to nezávislá pulsace (do shody módů se nepočítá).';lab.append(c);}
+ if(s.combination){const c=document.createElement('span');c.className='combo';c.textContent=' ≈ '+s.combination;c.title='Násobek jiné frekvence nebo součet dvou jiných: nese jejich fázi, pravděpodobně to není nezávislá pulsace (do shody módů se nepočítá).';lab.append(c);}
  stats.title='Počet zobrazených bodů; medián formální chyby; body s příznakem: '+s.flagged;row.append(lab,stats);wrap.append(row);
  const button=document.createElement('button');button.className='series';button.setAttribute('aria-pressed',String(shown.has(name)));button.title='Zobrazit / skrýt '+name+' (beze změny výběru do fitu)';
  button.append(dot.cloneNode(false),name+(s.combination?' ≈ '+s.combination:''));if(s.combination)button.classList.add('combo');button.onclick=()=>{if(shown.has(name))shown.delete(name);else shown.add(name);drawControls();paint();};legend.append(button);}

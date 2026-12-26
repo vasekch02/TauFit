@@ -403,10 +403,12 @@ def star_status(project, variability=None, reviews=None):
 
 
 class Multiples:
-    """Násobky frekvencí každé analýzy ('F3 ≈ 2×F1, …') jen z hotového reference.json.
+    """Násobky a součty frekvencí každé analýzy ('F3 ≈ 2×F1, F4 ≈ F1+F2, …') jen z hotového reference.json.
 
     Výsledek se pamatuje v .taufit/nasobky.json, aby se u tisíců hvězd na externím disku nečetly
     znovu soubory, které se nezměnily."""
+    RULES = 2      # verze pravidel: po jejich změně se hledá znovu
+
     def __init__(self, project):
         self.path = Path(project) / ".taufit" / "nasobky.json"
         saved = _json(self.path)
@@ -419,7 +421,7 @@ class Multiples:
             info = path.stat()
         except OSError:
             return ""
-        sig, known = [info.st_mtime_ns, info.st_size, kombinace.TOLERANCE], self.old.get(str(path))
+        sig, known = [info.st_mtime_ns, info.st_size, kombinace.TOLERANCE, self.RULES], self.old.get(str(path))
         if not (isinstance(known, list) and len(known) == 2 and known[0] == sig):
             known = [sig, kombinace.describe(kombinace.from_reference(_json(path)))]
         self.new[str(path)] = known
@@ -1120,8 +1122,8 @@ def cmd_pm_plots(a):
         fresh = output.is_file() and output.stat().st_mtime >= (source / "pm.csv").stat().st_mtime
         if getattr(a, "redraw", False):      # jen grafy, které ještě nejsou v anglické podobě (přerušený běh pokračuje)
             shown = output if fresh else original
-            # graf hvězdy s násobky frekvencí musí mít i jejich vyznačení (grafy z verze 1.18 ho nemají)
-            note = "multiples" if kombinace.from_reference(_json(source / "reference.json")) else ""
+            # graf hvězdy s násobky nebo součty frekvencí musí mít i jejich vyznačení (starší grafy ho nemají)
+            note = kombinace.plot_note(kombinace.from_reference(_json(source / "reference.json")))
             if anglicky.is_english_plot(shown, note) and png_width(shown) >= 2400:
                 counts["už překresleno"] += 1
                 continue

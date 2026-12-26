@@ -1020,7 +1020,7 @@ def neighbourhood_panels(axes,modes,curve,reference):
 def evolution_plot(rows,mode,output,title,curve=None,reference=None):
     spectrum=curve is not None and reference is not None and mode=="pm"
     import kombinace
-    multiples=kombinace.from_reference(reference)     # {'F3':'2×F1'}: násobek jiného módu není nezávislá pulsace
+    multiples=kombinace.from_reference(reference)     # {'F3':'2×F1','F4':'F1+F2'}: násobky a součty jiných módů
     key=digest([rows,mode,"evolution_v5",
                 [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None]
                +([multiples] if multiples else []))
@@ -1036,20 +1036,19 @@ def evolution_plot(rows,mode,output,title,curve=None,reference=None):
               if np.isfinite(r["amplitude"]) and np.isfinite(r["sigma_amplitude"]) and r["sigma_amplitude"]>0]
         mean_amp=(sum(a/e**2 for a,e in good)/sum(1/e**2 for a,e in good)) if good else float("nan")
         if not (np.isfinite(mean_amp) and mean_amp>0): mean_amp=float("nan")
-        for row in selected:
-            color="#b84a37" if row["flags"] else "#285f8f"
-            xerr=np.array([[row["t_mid_btjd"]-row["t_start_btjd"]],[row["t_end_btjd"]-row["t_mid_btjd"]]])
-            if mode=="pm":
-                value=row["time_delay_wrapped_s"]; error=row["sigma_time_delay_conditional_s"]; ylabel="Time delay [s]"
-            else:
-                value=row["delta_f_d_inv"]; error=row["sigma_frequency_d_inv"]; ylabel="f − f_ref [d⁻¹]"
-            axes[index,0].errorbar(row["t_mid_btjd"],value,yerr=error,xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
+        value,error,ylabel=(("time_delay_wrapped_s","sigma_time_delay_conditional_s","Time delay [s]") if mode=="pm"
+                            else ("delta_f_d_inv","sigma_frequency_d_inv","f − f_ref [d⁻¹]"))
+        # body se stejnou barvou jedním voláním (rychlejší než po jednom)
+        for flagged,color in ((False,"#285f8f"),(True,"#b84a37")):
+            part=[r for r in selected if bool(r["flags"])==flagged]
+            if not part: continue
+            col=lambda name: np.array([np.nan if r[name] is None else r[name] for r in part],dtype=float)
+            mid=col("t_mid_btjd"); xerr=np.array([mid-col("t_start_btjd"),col("t_end_btjd")-mid])
+            style=dict(xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
+            axes[index,0].errorbar(mid,col(value),yerr=col(error),**style)
             if np.isfinite(mean_amp):
-                axes[index,1].errorbar(row["t_mid_btjd"],100*(row["amplitude"]/mean_amp-1),yerr=100*row["sigma_amplitude"]/mean_amp,
-                                      xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
-            else:
-                axes[index,1].errorbar(row["t_mid_btjd"],row["amplitude"]*1e6,yerr=row["sigma_amplitude"]*1e6,
-                                      xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
+                axes[index,1].errorbar(mid,100*(col("amplitude")/mean_amp-1),yerr=100*col("sigma_amplitude")/mean_amp,**style)
+            else: axes[index,1].errorbar(mid,col("amplitude")*1e6,yerr=col("sigma_amplitude")*1e6,**style)
         axes[index,0].axhline(0,color="gray",ls=":",lw=.7)
         axes[index,0].set(ylabel=f"{identity}\n{ylabel}",xlabel="BTJD (TDB)")
         if np.isfinite(mean_amp):
@@ -1059,7 +1058,8 @@ def evolution_plot(rows,mode,output,title,curve=None,reference=None):
             axes[index,1].set(ylabel=f"{identity}\nAmplitude [ppm]",xlabel="BTJD (TDB)")
         for ax in axes[index]: ax.grid(alpha=.2)
         if multiples.get(identity):
-            axes[index,0].set_title(f"{identity} ≈ {multiples[identity]}: multiple of another frequency, not an independent mode",
+            axes[index,0].set_title(f"{identity} ≈ {multiples[identity]}: "+("sum of two frequencies, probably not an independent mode"
+                                        if kombinace.is_sum(multiples[identity]) else "multiple of another frequency, not an independent mode"),
                                     loc="left",fontsize=9,fontweight="bold",color="#8a4b00",
                                     bbox=dict(facecolor="#fdecc8",edgecolor="#d9a441",lw=.7,pad=3))
     if spectrum:
@@ -1068,7 +1068,7 @@ def evolution_plot(rows,mode,output,title,curve=None,reference=None):
             for index in range(len(modes)):
                 axes[index,2].text(.5,.5,f"Neighbourhood spectrum not available:\n{exc}",ha="center",va="center",fontsize=8,transform=axes[index,2].transAxes)
     fig.suptitle(f"{title} | {mode.upper()} | red = point with a diagnostic flag\nDelays are defined modulo the pulsation period; error bars = formal segment errors (no correlated noise or reference error)",fontsize=11)
-    save_figure(fig,output,key,"multiples" if multiples else ""); plt.close(fig); return str(output)
+    save_figure(fig,output,key,kombinace.plot_note(multiples)); plt.close(fig); return str(output)
 
 
 PM_NUMERIC=("t_start_btjd","t_end_btjd","t_mid_btjd","time_delay_wrapped_s","sigma_time_delay_conditional_s",

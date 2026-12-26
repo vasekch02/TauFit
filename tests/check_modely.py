@@ -82,11 +82,21 @@ def main():
 
     # 5) násobky frekvencí
     labels = kombinace.label_modes({"F1": 10.0, "F2": 13.0, "F3": 20.001, "F4": 30.0, "F5": 23.0, "F6": 50.0}, .002)
-    assert labels == {"F1": "", "F2": "", "F3": "2×F1", "F4": "3×F1", "F5": "", "F6": "5×F1"}, labels
+    assert labels == {"F1": "", "F2": "", "F3": "2×F1", "F4": "3×F1", "F5": "F1+F2", "F6": "5×F1"}, labels
     assert kombinace.multiple_of(26.0, [("F1", 10.0), ("F2", 13.0)], .002) == "2×F2"
     assert kombinace.from_reference({"frequencies": [10.0, 13.0, 20.001, 30.0]}) == {"F3": "2×F1", "F4": "3×F1"}
     assert kombinace.from_reference({"frequencies": [10.0, 13.0]}) == {} == kombinace.from_reference({}) == kombinace.from_reference([1])
     assert kombinace.describe({"F3": "2×F1", "F4": "3×F1"}) == "F3 ≈ 2×F1, F4 ≈ 3×F1"
+    import random
+    sums = {"F1": 10.0, "F2": 13.5, "F3": 23.5005, "F4": 20.0, "F5": 41.0, "F6": 3.5}
+    assert kombinace.label_modes(sums, .002) == {"F1": "", "F2": "F1+F6", "F3": "F1+F2", "F4": "2×F1", "F5": "", "F6": ""}, "3,5 = 13,5 − 10 se neoznačí"
+    assert [kombinace.plot_note(x) for x in ({}, {"F3": "2×F1"}, {"F3": "F1+F2"})] == ["", "multiples", "multiples+sums"]
+    rng = random.Random(3)                       # stejné označení jako v klasifikaci
+    for _ in range(300):
+        modes = {f"F{i + 1}": round(rng.uniform(4, 40), 1) for i in range(8)}
+        labels = kombinace.label_modes(modes, .002)
+        for name, f in modes.items():
+            assert labels[name] == K.harmonic_of(f, [(k, g) for k, g in modes.items() if k != name and g < f], .002), (name, modes)
     assert kombinace.multiple_of(None, [("F1", 1.0)], .002) == "" and kombinace.multiple_of(12.0, [("F1", 6.1)], .002) == ""
     import klasifikace_dvojhvezd as KK
     assert KK.harmonic_of(23.0, [("F1", 10.0), ("F2", 13.0)], .002) == "F1+F2"      # součty jako dřív

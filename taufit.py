@@ -56,6 +56,7 @@ ACTIONS = {
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
     "replot": "Překreslení hotových grafů (anglické popisky)",
+    "pm_replot": "Překreslení grafů PM (anglicky, násobky a součty frekvencí)",
     "pm_plots": "Grafy PM se třetím sloupcem", "orbit_plots": "Grafy orbit s periodogramem ve frekvenci",
     "complete": "Dopočítat, co chybí",
     "loo": "Kontrola vynechání módu",
@@ -816,9 +817,9 @@ def build_library(p, kind, o, url, target_file):
                        runs[0], ("PRUBEH_GRAFU.txt",))
     if kind == "variability":
         return library_variability(p, target_file)
-    if kind in {"pm_plots", "orbit_plots", "replot"}:
-        command = {"pm_plots": "grafy-pm", "orbit_plots": "grafy-orbit", "replot": "prekreslit"}[kind]
-        return Command("knihovna.py", [command, "--project", str(lib_root(p)),
+    if kind in {"pm_plots", "pm_replot", "orbit_plots", "replot"}:
+        command = {"pm_plots": "grafy-pm", "pm_replot": "grafy-pm", "orbit_plots": "grafy-orbit", "replot": "prekreslit"}[kind]
+        return Command("knihovna.py", [command, "--project", str(lib_root(p)), *(["--znovu"] if kind == "pm_replot" else []),
                                        *(["--tic-list", str(target_file)] if selected and target_file else [])], stars)
     if kind == "review":
         # Revize knihovny vždy pro celý projekt: výběr hvězd z jiné akce (např. fit jedné hvězdy) ji nesmí omezit.
@@ -1314,7 +1315,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "orbit_plots", "replot", "loo", "mc", "sensitivity", "models"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "pm_replot", "orbit_plots", "replot", "loo", "mc", "sensitivity", "models"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -1863,7 +1864,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem("Výběr hvězd se mezitím změnil. Obnov projekt a zkontroluj výběr.", 409)
                 tfile = server.projects.target_list(pid, ids)
                 single_fit = kind == "fit" and options.get("source") == "single"
-                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "orbit_plots", "replot", "complete"}
+                if (kind in {"inventory", "download", "analysis_new", "analysis_resume", "reference_plots", "fit", "catalog", "auto", "variability", "pm_plots", "pm_replot", "orbit_plots", "replot", "complete"}
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)

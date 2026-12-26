@@ -314,7 +314,7 @@ async function saveTargets(mode) {
 const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
 
 function actionOptions(kind) {
-  if(['variability','pm_plots','orbit_plots','replot','loo','mc','stats'].includes(kind)) return {};
+  if(['variability','pm_plots','pm_replot','orbit_plots','replot','loo','mc','stats'].includes(kind)) return {};
   if(kind==='complete') return {analysis:actionOptions('analysis_new'), fit:actionOptions('fit'), auto_review:checked('completeAuto')};
   if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink'), orbits:fieldValue('importOrbits')};
   if(kind==='auto') {
@@ -352,7 +352,7 @@ async function start(kind, extra={}) {
   const o=Object.assign(actionOptions(kind),extra);
   const ids=projects[pid].targets||[];
   if(!ids.length && ['download','inventory','auto'].includes(kind)) throw new Error('Nejdřív zadej TIC nebo načti TXT.');
-  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability','pm_plots','orbit_plots','replot','complete'].includes(kind)) {
+  if(!ids.length && !(kind==='fit' && o.source==='single') && ['analysis_new','analysis_resume','reference_plots','fit','catalog','variability','pm_plots','pm_replot','orbit_plots','replot','complete'].includes(kind)) {
     if(!window.confirm('Spustit tento krok pro celý projekt '+projects[pid].name+'?')) return;
     o.all_confirmed=true;
   }
@@ -450,6 +450,7 @@ async function poll() {
           fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.',
           pm_plots:'Grafy PM jsou doplněné o okolí frekvencí. Najdeš je v detailu hvězdy (PM graf) i v ruční revizi.',
           complete:'Dopočítání je hotové. Co u hvězd ještě zbývá, ukazuje sloupec Další krok (filtr „Něco chybí nebo je zastaralé“).',
+          pm_replot:'Grafy PM jsou překreslené: anglicky, amplituda relativně, násobky a součty frekvencí vyznačené. Výsledky se nezměnily.',
           replot:'Hotové grafy jsou překreslené s anglickými popisky. Výsledky ani tabulky se nezměnily.',
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.',
           models:'Porovnání modelů je hotové. Výsledek je v detailu hvězdy v klasifikaci a promítá se do návrhu třídy.',
@@ -1585,13 +1586,13 @@ function multipleCell(r) {
   const all=multipleList(r);
   if(!all.length) return el('span','—','status-none');
   const s=el('span',all[0]+(all.length>1?' +'+(all.length-1):''),'multiples');
-  s.title=r.multiples+'\nNásobek frekvence jiného módu není nezávislá pulsace.';
+  s.title=r.multiples+'\nNásobek jiné frekvence nebo součet dvou jiných pravděpodobně není nezávislá pulsace.';
   return s;
 }
 const starColumns=[
   {key:'tic',head:'Hvězda',sort:r=>Number(r.tic.slice(4))},{key:'next',head:'Další krok',sort:r=>r.next_text},{key:'data',head:'Data',sort:r=>r.data},
   {key:'analysis',head:'Analýza',sort:r=>r.analysis},{key:'variability',head:'Proměnnost',sort:r=>r.variability},{key:'review',head:'Revize',sort:r=>r.review},
-  {key:'multiples',head:'Násobky frekvencí',sort:r=>multipleList(r).length||null,first:-1},
+  {key:'multiples',head:'Násobky a součty f',sort:r=>multipleList(r).length||null,first:-1},
   {key:'orbit',head:'Orbita',sort:r=>r.P_orb_days},{key:'archived',head:'Archiv',sort:r=>r.archived||null,first:-1}];
 function setBadge(name, n) {$('badge-'+name).hidden=!n;$('badge-'+name).textContent=n?human(n):'';}
 function updateTodo() {
@@ -1832,7 +1833,7 @@ async function showStar(tic) {
   $('starNext').className='pill'+(row?.next==='done'?'':' warn');$('starNext').hidden=!row?.next_text;
   if(row?.issues) $('starSummary').textContent+=' · '+row.issues+'.';
   $('starMultiples').hidden=!row?.multiples;
-  $('starMultiples').textContent=row?.multiples?'Násobky frekvencí: '+row.multiples+'. Nejsou to nezávislé pulsace, shodu módů samy nepotvrzují.':'';
+  $('starMultiples').textContent=row?.multiples?'Násobky a součty frekvencí: '+row.multiples+'. Pravděpodobně to nejsou nezávislé pulsace, shodu módů samy nepotvrzují.':'';
   $('starToClass').hidden=!row?.orbits;$('starComplete').disabled=!row||row.next==='removed';
   $('starOpen').onclick=guard(()=>api('/api/open',{id:pid,path:d.folder}));
   starGroups=d.groups||[];

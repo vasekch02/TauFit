@@ -4,6 +4,9 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.20.0 – i součty frekvencí a rychlé překreslení grafů PM** (výpočty, fity, třídy ani výsledky se nemění):
+  - *Součty:* vedle násobků se všude (seznam hvězd, detail, revize, graf PM) ukáže i součet dvou nižších frekvencí, např. „F4 ≈ F1+F2“ (tolerance 0,002 d⁻¹, stejné pravidlo jako v klasifikaci). Označí se vždy nejvyšší frekvence trojice; která z nich je opravdu kombinační, program neurčuje (obvykle ta nejslabší). Rozdíly a složitější kombinace (2F1+F2…) se nehledají.
+  - *Hvězdy → Další akce → **Překreslit jen grafy PM (rychlejší)**:* anglické popisky, relativní amplituda a vyznačené násobky a součty, bez grafů orbit a proměnnosti. Překreslí jen grafy, kterým něco z toho chybí. Kreslení grafu PM je zhruba 2× rychlejší.
 - **1.19.0 – násobky frekvencí se hledají samy** (výpočty, fity, třídy ani výsledky se nemění):
   - *Hvězdy:* nový sloupec **Násobky frekvencí** (např. „F3 ≈ 2×F1“; 2× až 5×, tolerance 0,002 d⁻¹) a filtry **S násobky frekvencí** a **Kandidáti s násobky frekvencí**. Čte se jen z hotových analýz (`reference.json`), nic se nespouští; stejný sloupec `multiples` je v `hvezdy.csv`. První načtení seznamu po aktualizaci může u velkého projektu trvat déle, pak se výsledek pamatuje v `.taufit/nasobky.json`.
   - *Detail hvězdy a ruční revize:* upozornění nahoře, v revizi i u názvu křivky.

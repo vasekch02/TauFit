@@ -247,6 +247,8 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   vm.runInContext("starChecked=new Set(['TIC_22'])",ctx);
   await vm.runInContext("starAction('replot')",ctx);
   {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'replot');assert.deepEqual(Object.keys(b.options),[]);assert.deepEqual(proj.targets,['22']);}
+  await vm.runInContext("starAction('pm_replot')",ctx);
+  {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'pm_replot');assert.deepEqual(Object.keys(b.options),[]);}
   // Přehled nahoře, doporučený krok, řazení a pole Přidat hvězdy
   vm.runInContext(`starRows=[{tic:'TIC_1',next:'rate',next_text:'ohodnotit fit',issues:'',orbits:1,P_orb_days:300},{tic:'TIC_22',next:'review',next_text:'posoudit',issues:'',orbits:0},
     {tic:'TIC_3',next:'review',next_text:'posoudit',issues:'',orbits:1,P_orb_days:20}];starChecked=new Set();renderStars()`,ctx);
