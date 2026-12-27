@@ -63,6 +63,8 @@ DEFAULT_RULES = {
     # Porovnání modelů (porovnani_modelu.py): orbita musí porazit nejlepší hladký model (přímka, polynomy).
     "models": {"poly_delta_bic_min": 6.0},
     "manual_negative_review_as_D": True,
+    # Fit ohodnocený v galerii jako Dobrý → konečná třída B (návrh se nemění; ruční verdikt a návrh A mají přednost).
+    "good_rating_as_B": True,
     # Volitelné: chyby zpoždění přeškálované podle χ²_red (výchozí vypnuto = surové chyby z fitu, jako dřív).
     "rescale_errors": False,
 }
@@ -160,6 +162,8 @@ def validate_rules(rules):
                 raise ValueError(f"{section}.{key} je podíl v rozsahu 0 až 1.")
     if not isinstance(rules.get("manual_negative_review_as_D"), bool):
         raise ValueError("manual_negative_review_as_D musí být true/false.")
+    if not isinstance(rules.get("good_rating_as_B"), bool):
+        raise ValueError("good_rating_as_B musí být true/false.")
     if not isinstance(rules.get("rescale_errors"), bool):
         raise ValueError("rescale_errors musí být true/false.")
     if any(rules["A"][k] < rules["B"][k] for k in ("delta_bic_min", "x_snr_min", "independent_modes_min")):
@@ -968,8 +972,13 @@ def classify_project(project, star_rows=None, rules=None):
         row.setdefault("proposal_alt", row["proposal"])     # bez fitu režim chyb návrh nemění
         manual = verdicts.get(T)
         row["manual"] = manual
-        row["final"] = manual["verdikt"] if manual else row["proposal"]
-        row["final_source"] = "ruční verdikt" if manual else "návrh aplikace"
+        rated = (not manual and rules["good_rating_as_B"] and (row["fit"] or {}).get("rating") == "dobry"
+                 and row["proposal"] not in ("A", "B"))
+        row["final"] = manual["verdikt"] if manual else "B" if rated else row["proposal"]
+        row["final_source"] = "ruční verdikt" if manual else "hodnocení fitu: Dobrý" if rated else "návrh aplikace"
+        row["rated"] = bool(rated)
+        if rated:
+            row["warnings"].append(f"Třída B podle ručního hodnocení fitu Dobrý; návrh aplikace je {row['proposal']}.")
         if manual and manual.get("fit") and manual["fit"] != (row["fit"] or {}).get("id"):
             row["warnings"].append("Ruční verdikt patří k jinému fitu. Zkontroluj ho před použitím výsledků.")
         if manual and manual["verdikt"] != row["proposal"]:
@@ -1143,6 +1152,10 @@ E: binarity cannot be tested with the available data (few segments, missing data
 "Not evaluated yet" (N): the fit or the comparison with H0 is missing, or the disk is disconnected. A missing fit is NOT D.
 A condition that cannot be evaluated is not counted as met. The manual verdict (with a reason and method) has priority and
 does not change when the thresholds change; the K/P/B selection for fitting is stored separately.
+Rating of the fit in the gallery (rule good_rating_as_B: {rated}): a star without a manual verdict whose fit was rated
+"good" by eye gets the final class B even if the criteria of class B are not met (column class_source = "fit rating:
+good"; the application proposal and its reason stay in the other columns). Report these stars separately from the stars
+that are B by the criteria.
 
 ## Orbit quality (warnings, independent of the class)
 well determined / ambiguous / cannot be assessed, based on: x/σx ≥ {b_x}; baseline/period ≥ {cycles}; phase gap ≤ {gap};
@@ -1191,7 +1204,7 @@ def export(project, star_rows=None, rules=None):
     r = data["rules"]
     methods = METHODS.format(code=CODE_VERSION, rules=data["rules_version"], mode=anglicky.translate(data["error_mode"]), same=r["modes"]["same_mode_tolerance_d_inv"],
                              k=r["support"]["scale_sigma_k"], snr=r["support"]["scale_snr_min"],
-                             combo=r["modes"]["combination_tolerance_d_inv"], rayleigh=r["modes"]["close_peak_rayleigh_factor"],
+                             rated="on" if r["good_rating_as_B"] else "off", combo=r["modes"]["combination_tolerance_d_inv"], rayleigh=r["modes"]["close_peak_rayleigh_factor"],
                              a_bic=r["A"]["delta_bic_min"], a_x=r["A"]["x_snr_min"], a_m=r["A"]["independent_modes_min"],
                              b_bic=r["B"]["delta_bic_min"], b_x=r["B"]["x_snr_min"], b_m=r["B"]["independent_modes_min"],
                              poly=r["models"]["poly_delta_bic_min"], d_bic=r["D"]["delta_bic_max"], red=r["residuals"]["reduced_chi2_max"],

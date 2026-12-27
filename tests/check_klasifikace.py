@@ -349,6 +349,29 @@ def project_case(base, work):
         raise AssertionError("mírnější A než B musí být odmítnuto")
     except ValueError:
         pass
+    # Dobrý v galerii → konečná třída B; návrh zůstane, ruční verdikt a návrh A mají přednost, jde vypnout i zrušit
+    K.save_rules(P, {})
+    ratings, keys = knihovna.ratings_file(P), {t: got[t]["fit"]["rating_key"] for t in ("TIC_1", "TIC_2")}
+    see = lambda: {r["tic"]: r for r in K.classify_project(P, rows)["rows"]}
+    for t in keys:
+        knihovna.save_rating(ratings, keys[t], "dobry", "")
+    got = see()
+    assert got["TIC_1"]["final"] == "A" and not got["TIC_1"]["rated"], "návrh A zůstane A"
+    assert got["TIC_2"]["final"] == "C" and got["TIC_2"]["final_source"] == "ruční verdikt", "ruční verdikt má přednost"
+    K.save_rules(P, {"B": {"delta_bic_min": 1e9}, "A": {"delta_bic_min": 1e9}})
+    data = K.classify_project(P, rows); got = {r["tic"]: r for r in data["rows"]}
+    assert (got["TIC_1"]["proposal"], got["TIC_1"]["final"], got["TIC_1"]["final_source"]) == ("C", "B", "hodnocení fitu: Dobrý") and got["TIC_1"]["rated"]
+    assert any("Třída B podle ručního hodnocení" in w for w in got["TIC_1"]["warnings"]) and data["counts"]["B"] == 1
+    run, _ = K.export(P, rows)
+    line = next(r for r in csv.DictReader((run / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")) if r["tic"] == "TIC_1")
+    assert (line["proposed_class"], line["final_class"], line["class_source"]) == ("C", "B", "fit rating: good") and "Class B from the manual fit rating" in line["warnings"], line
+    assert "good_rating_as_B: on" in (run / "METODIKA.md").read_text(encoding="utf-8")
+    K.save_rules(P, {"B": {"delta_bic_min": 1e9}, "A": {"delta_bic_min": 1e9}, "good_rating_as_B": False})
+    assert see()["TIC_1"]["final"] == "C"
+    K.save_rules(P, {"B": {"delta_bic_min": 1e9}, "A": {"delta_bic_min": 1e9}})
+    knihovna.save_rating(ratings, keys["TIC_1"], "", "")
+    assert see()["TIC_1"]["final"] == "C", "po zrušení hodnocení platí návrh"
+    knihovna.save_rating(ratings, keys["TIC_2"], "", "")
     K.save_rules(P, {})
     # export: one row per TIC, separate run folder, settings and methodology
     run, data = K.export(P, rows)

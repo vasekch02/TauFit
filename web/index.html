@@ -274,8 +274,8 @@
         <section class="card">
           <div class="line"><h2>Klasifikace dvojhvězd</h2><div class="row"><button id="classReload" class="outline tiny">Obnovit</button><button id="classRules" class="outline tiny">Pracovní prahy…</button>
               <details class="menu"><summary>Hromadné kontroly</summary><div class="menu-panel">
-                <button id="classModelsAll" title="Pro všechny hvězdy s fitem: přímka a společné polynomy proti orbitě (BIC), perioda z periodogramu a spektrální okno vzorkování. Rychlé (sekundy na hvězdu), nic se nefituje znovu.">Porovnat modely (všechny fity)</button>
-                <button id="classLooAll" title="Pro zobrazené hvězdy s návrhem B znovu najde orbitu bez každé nezávislé pulsace. Náročné: několik fitů na hvězdu.">Vynechání módu pro filtrované návrhy B</button>
+                <button id="classModelsAll" title="Pro zaškrtnuté hvězdy, jinak pro všechny s fitem: přímka a společné polynomy proti orbitě (BIC), perioda z periodogramu a spektrální okno vzorkování. Rychlé (sekundy na hvězdu), nic se nefituje znovu.">Porovnat modely (všechny fity)</button>
+                <button id="classLooAll" title="Pro zaškrtnuté hvězdy, jinak pro zobrazené s konečnou třídou A nebo B (i podle tvého verdiktu nebo hodnocení Dobrý) znovu najde orbitu bez každé nezávislé pulsace. Hvězdy s hotovou kontrolou přeskočí. Náročné: několik fitů na hvězdu.">Vynechání módu u hvězd A a B ve filtru</button>
               </div></details>
               <details class="menu"><summary>Export</summary><div class="menu-panel"><button id="classExport">Exportovat celý vzorek do CSV</button><button data-open="classification">Otevřít složku exportů</button></div></details></div></div>
           <div id="classCounts" class="count-grid" aria-label="Filtr podle konečné třídy"></div>
@@ -291,15 +291,15 @@
             <div class="fields class-filters">
             <label>Konečná třída<select id="classFilter"><option value="">Všechny</option></select></label>
             <label>Kadence<select id="classCadence"><option value="">Všechny</option></select></label>
-            <label>Ruční kontrola<select id="classManual"><option value="">Vše</option><option value="manual">s ručním verdiktem</option><option value="differs">ruční ≠ návrh</option><option value="none">bez ručního verdiktu</option><option value="K">revize PM: kandidát</option><option value="B">revize PM: bez změny</option></select></label>
+            <label>Ruční kontrola<select id="classManual"><option value="">Vše</option><option value="manual">s ručním verdiktem</option><option value="differs">ruční ≠ návrh</option><option value="none">bez ručního verdiktu</option><option value="rated">B podle hodnocení Dobrý</option><option value="K">revize PM: kandidát</option><option value="B">revize PM: bez změny</option></select></label>
             </div>
-            <p class="muted fine">Třída hodnotí důkazy pro společný signál. Kvalita orbity popisuje spolehlivost parametrů. Ruční verdikt má přednost před návrhem. Každé TIC je v seznamu jednou.</p>
+            <p class="muted fine">Třída hodnotí důkazy pro společný signál. Kvalita orbity popisuje spolehlivost parametrů. Ruční verdikt má přednost před návrhem. Fit ohodnocený v galerii jako <b>Dobrý</b> dá hvězdě třídu B (pokud ji aplikace nenavrhla jako A), návrh zůstane vidět vedle; vypnout to jde v Pracovních prazích. <b>Zaškrtnuté hvězdy:</b> hromadné kontroly poběží jen pro ně. Každé TIC je v seznamu jednou.</p>
             <p id="classAlt" class="muted fine"></p>
             <p id="classVersion" class="muted fine"></p>
           </details>
           <div class="line selection-line">
             <span id="classHint" role="status"></span>
-            <div class="row"><button id="classDiff" class="tiny outline" title="Jen hvězdy, u kterých návrh třídy závisí na režimu chyb.">Změny návrhu</button><button id="classReset" class="tiny outline">Zrušit filtry</button><label class="check fine"><input id="classAllCols" type="checkbox"> všechny sloupce</label><span class="row" id="classPages" hidden><button id="classPrev" class="tiny outline">Předchozí</button><span id="classPage"></span><button id="classNext" class="tiny outline">Další</button></span></div>
+            <div class="row"><button id="classUncheck" class="tiny outline" hidden>Odškrtnout vše</button><button id="classDiff" class="tiny outline" title="Jen hvězdy, u kterých návrh třídy závisí na režimu chyb.">Změny návrhu</button><button id="classReset" class="tiny outline">Zrušit filtry</button><label class="check fine"><input id="classAllCols" type="checkbox"> všechny sloupce</label><span class="row" id="classPages" hidden><button id="classPrev" class="tiny outline">Předchozí</button><span id="classPage"></span><button id="classNext" class="tiny outline">Další</button></span></div>
           </div>
           <div id="classTable" class="table-wrap"></div>
         </section>

@@ -179,9 +179,10 @@ fieldset.choice .check span{flex:1;font-weight:500}
 .class-table td {white-space:nowrap}
 .class-table .used-metric {color:var(--green2);background-color:#1478570d;font-weight:700}
 .class-table th.used-metric {background:var(--mint)}
-.class-table :is(td,th):first-child {position:sticky;left:0;background:var(--white);box-shadow:1px 0 var(--line);font-weight:650}
-.class-table th:first-child {z-index:2;background:#edf5f0}
-.class-table tr:is(.chosen,:hover) td:first-child {background:var(--mint)}
+.class-table :is(td,th):first-child {position:sticky;left:0;width:2.5rem;min-width:2.5rem;background:var(--white);cursor:default}
+.class-table :is(td,th):nth-child(2) {position:sticky;left:2.5rem;background:var(--white);box-shadow:1px 0 var(--line);font-weight:650}
+.class-table th:is(:first-child,:nth-child(2)) {z-index:2;background:#edf5f0}
+.class-table tr:is(.chosen,:hover) td:is(:first-child,:nth-child(2)) {background:var(--mint)}
 #starTable td:nth-child(2){white-space:nowrap}
 #classBody .table-wrap {margin:.5rem 0 1rem}
 #classBody, #starSummary, #statHint, #classVersion, #classReason, #alert {overflow-wrap:anywhere}

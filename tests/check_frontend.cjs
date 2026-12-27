@@ -206,6 +206,28 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'models');assert.deepEqual(b.options,{tics:['TIC_1']});}
   await x('classModelsAll').onclick();
   assert.deepEqual(reqs.findLast(r=>r.route==='/api/start').body.options,{tics:'all'});
+  // zaškrtávání: hromadné kontroly jen pro zaškrtnuté, vynechání módu i pro B podle hodnocení, hotové se přeskočí
+  {
+    const rows=vm.runInContext('classData.rows',ctx), keep=rows.map(r=>({...r})), lastStart=()=>reqs.findLast(r=>r.route==='/api/start').body;
+    const ask=ctx.window.confirm;ctx.window.confirm=()=>true;
+    rows.push(...['TIC_3','TIC_4','TIC_5'].map(t=>({...rows[0],tic:t})));
+    rows.forEach(r=>{r.fit=r.tic!=='TIC_2';r.loo='';});
+    Object.assign(rows[2],{final:'B',rated:true});Object.assign(rows[3],{final:'B',proposal:'B',loo:'hotovo'});Object.assign(rows[4],{final:'D',proposal:'B',manual:true});
+    vm.runInContext('renderClasses()',ctx);
+    assert.match(x('classLooAll').textContent,/A a B ve filtru \(zbývá 1\)/);
+    await x('classLooAll').onclick();assert.deepEqual(lastStart().options,{tics:['TIC_3']});
+    x('classManual').value='rated';vm.runInContext('renderClasses()',ctx);assert.equal(vm.runInContext('filteredClasses.map(r=>r.tic).join()',ctx),'TIC_3');
+    x('classManual').value='';vm.runInContext('renderClasses()',ctx);
+    const tick=i=>x('classTable').children[0].children[1].children[i].children[0].children[0];
+    tick(0).checked=true;tick(0).onchange();tick(3).checked=true;tick(3).onchange();
+    assert.match(x('classHint').textContent,/zaškrtnuto 2/);assert.match(x('classLooAll').textContent,/zaškrtnutých \(zbývá 1\)/);assert.equal(x('classUncheck').hidden,false);
+    await x('classLooAll').onclick();assert.deepEqual(lastStart().options,{tics:['TIC_1']});
+    await x('classModelsAll').onclick();assert.deepEqual(lastStart().options,{tics:['TIC_1','TIC_4']});
+    const all=x('classTable').children[0].children[0].children[0].children[0].children[0];
+    all.checked=true;all.onchange();assert.equal(vm.runInContext('classChecked.size',ctx),5);
+    x('classUncheck').onclick();assert.equal(vm.runInContext('classChecked.size',ctx),0);assert.match(x('classModelsAll').textContent,/všechny fity/);
+    ctx.window.confirm=ask;rows.length=0;rows.push(...keep);vm.runInContext('renderClasses()',ctx);
+  }
   x('classErrors').value='rescaled';await x('classErrors').onchange();
   const saved=reqs.findLast(r=>r.route==='/api/classification/rules').body.rules;
   assert.equal(saved.rescale_errors,true);assert.equal(saved.B.delta_bic_min,6);assert.equal(saved.manual_negative_review_as_D,true);
@@ -231,12 +253,12 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   await vm.runInContext('loadClasses()',ctx);
   // řazení kliknutím na záhlaví: největší první, pak obráceně, pak původní pořadí
   const sortBy=name=>x('classTable').children[0].children[0].children[0].children.find(t=>text(t).includes(name)).children[0].onclick();
-  const firstTic=()=>x('classTable').children[0].children[1].children[0].children[0].textContent;
+  const firstTic=()=>x('classTable').children[0].children[1].children[0].dataset.tic;
   sortBy('χ²_red');sortBy('χ²_red');assert.equal(firstTic(),'TIC_1');
   sortBy('χ²_red');assert.equal(vm.runInContext('classSort.key',ctx),'');
   sortBy('χ²_red');
   assert.equal(x('classTable').children[0].children[1].children.length,150);
-  assert.equal(x('classTable').children[0].children[1].children[0].children[0].textContent,'TIC_3010');
+  assert.equal(x('classTable').children[0].children[1].children[0].dataset.tic,'TIC_3010');
   vm.runInContext('classPage=20;renderClasses()',ctx);
   assert.equal(x('classTable').children[0].children[1].children.length,10);
   assert.equal(vm.runInContext('filteredClasses.length',ctx),3010);

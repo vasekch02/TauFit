@@ -300,7 +300,7 @@ async function switchProject(id) {
   visibleStars=[];selectAllStars=null;
   starGeneration++;starListGeneration++;runGeneration++;sampleGeneration++;tableLoading++;
   clearClasses();
-  resetClassFilters();
+  resetClassFilters();classChecked.clear();
   resultTab('gallery');
   for(const u of statUrls) URL.revokeObjectURL(u);
   statUrls=[];statFolder='';$('statBody').replaceChildren();$('statHint').textContent='';
@@ -970,7 +970,7 @@ $('classPrev').onclick=()=>{classPage--;$('classTable').scrollTop=0;renderClasse
 $('classNext').onclick=()=>{classPage++;$('classTable').scrollTop=0;renderClasses();};
 $('classClose').onclick=()=>{
   const tic=classShown;hideClass();renderClasses();
-  [...document.querySelectorAll('#classTable tbody tr')].find(tr=>tr.firstChild?.textContent===tic)?.scrollIntoView({block:'center'});
+  [...document.querySelectorAll('#classTable tbody tr')].find(tr=>tr.dataset.tic===tic)?.scrollIntoView({block:'center'});
 };
 $('classPrevStar').onclick=guard(()=>stepClass(-1));$('classNextStar').onclick=guard(()=>stepClass(1));
 $('classToStar').onclick=guard(async()=>{const tic=classShown;if(!tic) return;tabs('stars');await showStar(tic);});
@@ -989,10 +989,11 @@ try { $('sensWorkers').value=String(Math.max(1,(navigator.hardwareConcurrency||2
 $('statRun').onclick=guard(()=>start('stats',{min_segments:Number(fieldValue('statMinSeg')),bootstrap:Number(fieldValue('statBoot')),seed:Number(fieldValue('statSeed'))}));
 $('classLoo').onclick=guard(()=>startLoo(classShown?[classShown]:[]));
 $('classModels').onclick=guard(()=>startModels(classShown?[classShown]:[]));
-$('classModelsAll').onclick=guard(()=>startModels('all'));
+$('classModelsAll').onclick=guard(()=>startModels(classChecked.size?checkedClasses().filter(r=>r.fit).map(r=>r.tic):'all'));
+$('classUncheck').onclick=()=>{classChecked.clear();renderClasses();};
 $('mcPilot').onclick=guard(()=>startMc(3));$('mcRun').onclick=guard(()=>startMc(0));
 $('mcWorkers').value=String(Math.max(1,((typeof navigator!=='undefined'&&navigator.hardwareConcurrency)||2)-1));
-$('classLooAll').onclick=guard(()=>startLoo(filteredClasses.filter(r=>r.proposal==='B').map(r=>r.tic)));
+$('classLooAll').onclick=guard(()=>{const x=looStars();return startLoo(x.todo.map(r=>r.tic),x.done);});
 $('rulesSave').onclick=guard(()=>saveRules(false));$('rulesReset').onclick=guard(()=>saveRules(true));
 for(const b of document.querySelectorAll('[data-rate]')) b.addEventListener('click',guard(async()=>{b.blur();await rateOrbit(b.dataset.rate);}));
 $('rateNote').onkeydown=guard(async e=>{
@@ -1077,7 +1078,9 @@ async function loadClasses(force=false) {
     throw e;
   }
   if(gen!==classGeneration) return;
-  classData=d;classPage=page;$('classErrors').disabled=false;$('classExport').disabled=false;
+  classData=d;classPage=page;
+  {const known=new Set(d.rows.map(r=>r.tic));classChecked=new Set([...classChecked].filter(t=>known.has(t)));}
+  $('classErrors').disabled=false;$('classExport').disabled=false;
   $('classVersion').textContent='pravidla '+d.rules_version+' · '+(d.error_mode||'surové chyby');
   const counts=$('classCounts');counts.replaceChildren();
   for(const [k,name] of Object.entries(d.classes)) {
@@ -1131,7 +1134,7 @@ function classColumns(resc) {
     {key:'tic',head:'TIC',basic:true,sort:r=>Number(r.tic.slice(4)),cell:r=>r.tic},
     {key:'proposal',head:'Návrh',sort:r=>r.proposal,cell:r=>r.proposal},
     {key:'final',head:'Třída',basic:true,sort:r=>r.final,tip:'Konečná třída. Když ručně změníš verdikt, je vedle i návrh aplikace.',
-      cell:r=>{const td=el('td');td.append(classPill(r.final,r.manual?'ručně':''));if(r.final!==r.proposal) td.append(el('span',' návrh '+r.proposal,'muted'));return td;}},
+      cell:r=>{const td=el('td');td.append(classPill(r.final,r.manual?'ručně':r.rated?'Dobrý':''));if(r.final!==r.proposal) td.append(el('span',' návrh '+r.proposal,'muted'));return td;}},
     {key:'alt',head:resc?'Druhý režim (surové)':'Druhý režim (přešk.)',tip:resc?'Návrh třídy, kdyby se chyby nepřeškálovaly.':'Návrh třídy, kdyby se chyby přeškálovaly podle χ²_red (jen pro srovnání).',
       cell:r=>el('td',r.proposal_alt===r.proposal?'=':r.proposal_alt, r.proposal_alt===r.proposal?'muted':'status-todo')},
     {key:'quality',head:'Kvalita orbity',basic:true,sort:r=>({good:1,ambiguous:2,unknown:3})[r.quality],cell:r=>classData.quality[r.quality]||r.quality},
@@ -1160,13 +1163,26 @@ async function stepClass(step) {
   classPage=Math.floor((at+step)/pageSize);
   await showClass(next.tic);
 }
+let classChecked=new Set(), classHintText='';
+function checkedClasses() {return (classData?.rows||[]).filter(r=>classChecked.has(r.tic));}
+// popisky hromadných akcí říkají, kterých hvězd se týkají: zaškrtnutých, jinak vyfiltrovaných
+function updateClassActions() {
+  const some=classChecked.size, loo=looStars(), fits=checkedClasses().filter(r=>r.fit).length;
+  const hidden=some-filteredClasses.filter(r=>classChecked.has(r.tic)).length;
+  $('classLooAll').disabled=!loo.todo.length;
+  $('classLooAll').textContent='Vynechání módu u '+(some?'zaškrtnutých':'hvězd A a B ve filtru')+' ('+(loo.todo.length?'zbývá '+human(loo.todo.length):loo.done?'vše hotovo':'0')+')';
+  $('classModelsAll').disabled=!!some&&!fits;
+  $('classModelsAll').textContent=some?'Porovnat modely u zaškrtnutých ('+human(fits)+')':'Porovnat modely (všechny fity)';
+  $('classUncheck').hidden=!some;
+  $('classHint').textContent=classHintText+(some?' · zaškrtnuto '+human(some)+(hidden>0?' (mimo filtr '+human(hidden)+')':''):'');
+}
 function renderClasses() {
   if(!classData) return;
   const q=fieldValue('classQuery').replace(/^TIC[_ ]*/i,''), cls=fieldValue('classFilter'), qual=fieldValue('classQuality'),
         cad=fieldValue('classCadence'), man=fieldValue('classManual'), warn=fieldValue('classWarn');
   const rows=classData.rows.filter(r=>(!q||r.tic.includes(q))&&(!cls||r.final===cls)&&(!qual||r.quality===qual)
     &&(!cad||r.cadences.includes(cad))
-    &&(!man||man==='manual'&&r.manual||man==='differs'&&r.manual&&r.final!==r.proposal||man==='none'&&!r.manual
+    &&(!man||man==='manual'&&r.manual||man==='differs'&&r.manual&&r.final!==r.proposal||man==='none'&&!r.manual||man==='rated'&&r.rated
        ||man==='K'&&/kandidát/.test(r.review)||man==='B'&&/bez změny/.test(r.review))
     &&(!warn||warn==='yes'&&r.warnings||warn==='no'&&!r.warnings||warn==='pb2'&&r.pb2||warn==='modediff'&&r.proposal_alt!==r.proposal
         ||warn==='longp'&&r.longp||warn==='lsbad'&&r.lsbad||warn==='year'&&r.year||warn==='nomodels'&&r.P!=null&&r.models!=='aktuální'));
@@ -1186,29 +1202,37 @@ function renderClasses() {
   $('classPages').hidden=pages===1;
   $('classPage').textContent=(classPage+1)+' / '+pages;
   $('classPrev').disabled=classPage===0;$('classNext').disabled=classPage+1===pages;
-  const nB=rows.filter(r=>r.proposal==='B').length;
-  $('classLooAll').disabled=!nB;
-  $('classLooAll').textContent='Vynechání módu u návrhů B ve filtru ('+human(nB)+')';
+  updateClassActions();
   const more=['classFilter','classCadence','classManual'].filter(k=>fieldValue(k)).length;
   $('classMore').textContent='Další filtry a vysvětlení'+(more?' ('+more+' '+(more===1?'zapnutý':'zapnuté')+')':'');
   $('classDiff').setAttribute('aria-pressed',String(warn==='modediff'));
   for(const card of $('classCounts').children) card.setAttribute('aria-pressed',String(cls===card.dataset.cls));
   const table=el('table','', 'class-table'), head=el('tr');
   const shownCols=cols.filter(c=>c.basic||checked('classAllCols'));
+  const all=el('input');all.type='checkbox';all.setAttribute('aria-label','Vybrat všechny vyfiltrované');all.title='Vybere všechny hvězdy odpovídající filtru, i na dalších stránkách.';
+  const marked=rows.filter(r=>classChecked.has(r.tic)).length;
+  all.checked=!!marked&&marked===rows.length;all.indeterminate=marked>0&&marked<rows.length;
+  all.onchange=()=>{for(const r of rows) all.checked?classChecked.add(r.tic):classChecked.delete(r.tic);renderClasses();};
+  const th0=el('th');th0.append(all);head.append(th0);
   for(const c of shownCols) head.append(sortHeader(c,classSort,filterClasses));
   const thead=el('thead');thead.append(head);table.append(thead);
   const body=el('tbody');
   for(const r of visible) {
-    const tr=el('tr');tr.tabIndex=0;tr.className=r.tic===classShown?'chosen':'';
-    tr.onclick=tr.onkeydown=e=>{if(e.type==='keydown'&&e.key!=='Enter')return;guard(()=>showClass(r.tic))();};
+    const tr=el('tr');tr.tabIndex=0;tr.dataset.tic=r.tic;tr.className=r.tic===classShown?'chosen':'';
+    tr.onclick=tr.onkeydown=e=>{if(e.type==='keydown'&&(e.key!=='Enter'||e.target!==tr))return;guard(()=>showClass(r.tic))();};
+    const tick=el('input');tick.type='checkbox';tick.checked=classChecked.has(r.tic);tick.setAttribute('aria-label','Vybrat '+r.tic);
+    tick.onchange=()=>{tick.checked?classChecked.add(r.tic):classChecked.delete(r.tic);
+      const n=rows.filter(x=>classChecked.has(x.tic)).length;all.checked=n===rows.length;all.indeterminate=n>0&&n<rows.length;updateClassActions();};
+    const c0=el('td');c0.append(tick);c0.onclick=e=>{e.stopPropagation();if(e.target===c0) {tick.checked=!tick.checked;tick.onchange();}};tr.append(c0);
     tr.append(...shownCols.map(c=>{const td=c.cell(r), node=td&&td.tagName?td:el('td',td);if(c.used) node.className=(node.className?node.className+' ':'')+'used-metric';return node;}));
     tr.title=r.reason;
     body.append(tr);
   }
   table.append(body);
   $('classTable').replaceChildren(rows.length?table:el('p',classData.rows.length?'Filtrům neodpovídá žádná hvězda. Zkus zrušit filtry.':'V projektu zatím nejsou žádné hvězdy.','muted empty-row'));
-  $('classHint').textContent=human(rows.length)+' z '+human(classData.rows.length)+' hvězd'+
+  classHintText=human(rows.length)+' z '+human(classData.rows.length)+' hvězd'+
     (classData.offline.length?' · nepřipojené orbity: '+classData.offline.length+' hvězd':'')+' · seřadíš kliknutím na záhlaví';
+  updateClassActions();
 }
 function conditionTable(items) {
   const t=el('table'), h=el('tr');
@@ -1259,7 +1283,7 @@ async function showClass(tic) {
   classShown=tic;classRecord=null;
   $('classDetail').classList.toggle('loading',true);     // starý obsah zešedne a nejde na něj klikat
   updateClassPager();
-  for(const tr of document.querySelectorAll('#classTable tr')) tr.classList.toggle('chosen',tr.firstChild?.textContent===tic);
+  for(const tr of document.querySelectorAll('#classTable tr')) tr.classList.toggle('chosen',tr.dataset.tic===tic);
   let d;
   try { d=await api(endpoint('/api/classification/star',{tic})); }
   catch(e) {if(gen!==classGeneration) return;hideClass();throw e;}
@@ -1271,13 +1295,13 @@ async function showClass(tic) {
   $('classDetail').hidden=false;$('classDetail').classList.toggle('loading',false);
   $('classesPanel').classList.toggle('detail',true);     // detail nahradí seznam, zpět tlačítkem nebo Esc
   $('classTitle').textContent=d.tic.replace('_',' ');
-  $('classPills').replaceChildren(el('span',(d.manual?'návrh ':'')+d.proposal+' – '+d.classes[d.proposal],'pill class-pill '+(classColors[d.proposal]||'')),
-    ...(d.manual?[classPill(d.final,'ruční verdikt')]:[]), el('span','Orbita: '+d.quality_names[d.quality],'pill'+(d.quality==='good'?'':' warn')),
+  $('classPills').replaceChildren(el('span',(d.manual||d.rated?'návrh ':'')+d.proposal+' – '+d.classes[d.proposal],'pill class-pill '+(classColors[d.proposal]||'')),
+    ...(d.manual?[classPill(d.final,'ruční verdikt')]:d.rated?[classPill(d.final,'podle hodnocení Dobrý')]:[]), el('span','Orbita: '+d.quality_names[d.quality],'pill'+(d.quality==='good'?'':' warn')),
     ...(d.evaluation?.alternative&&d.evaluation.alternative.proposal!==d.proposal?[el('span',d.evaluation.alternative.error_mode+': '+d.evaluation.alternative.proposal,'pill'+(d.evaluation.alternative.proposal===d.proposal?'':' warn'))]:[]));
   $('classReason').textContent=d.proposal_reason||'';
   const warns=[...new Set(d.warnings||[])];
   $('classWarnings').replaceChildren(...(warns.length?[el('h3','Varování'),(()=>{const u=el('ul');for(const w of warns)u.append(el('li',w));return u;})()]:[]));
-  const sel=$('verdictClass');sel.replaceChildren();option(sel,'','— bez ručního verdiktu (platí návrh) —');
+  const sel=$('verdictClass');sel.replaceChildren();option(sel,'','— bez ručního verdiktu —');
   for(const [k,v] of Object.entries(d.classes)) option(sel,k,k+' – '+v);
   sel.value=d.manual?.verdikt||'';
   $('verdictReason').value=d.manual?.duvod||'';$('verdictMethod').value=d.manual?.metoda||'';
@@ -1420,7 +1444,7 @@ async function saveVerdict() {
       expected_manual:classRecord.manual??null,expected_fit:classRecord.fit?.id||'',expected_rules:classData.rules_version});
   } finally { $('verdictSave').disabled=false; }
   if(epoch!==projectEpoch) return;
-  say(tic+': '+(verdict?'ruční verdikt '+verdict+' uložen.':'ruční verdikt zrušen, platí návrh aplikace.'),false,true);
+  say(tic+': '+(verdict?'ruční verdikt '+verdict+' uložen.':'ruční verdikt zrušen.'),false,true);
   await loadClasses();
 }
 const ruleNames={A:'Třída A',B:'Třída B',D:'Třída D',support:'Podporující mód',residuals:'Rezidua',orbit:'Kvalita orbity',modes:'Módy',loo:'Vynechání módu',models:'Porovnání modelů'};
@@ -1446,6 +1470,8 @@ function openRules() {
   }
   const l=el('label',undefined,'check'), c=el('input');c.type='checkbox';c.id='ruleManualD';c.checked=!!r.manual_negative_review_as_D;
   l.append(c,el('span',' Doložená negativní ruční revize PM (B) bez fitu se počítá jako D (s uvedením metody)'));form.append(l);
+  const l1=el('label',undefined,'check'), c1=el('input');c1.type='checkbox';c1.id='ruleRated';c1.checked=!!r.good_rating_as_B;
+  l1.append(c1,el('span',' Fit ohodnocený v galerii jako Dobrý dá hvězdě konečnou třídu B (návrh A a ruční verdikt mají přednost)'));form.append(l1);
   const l2=el('label',undefined,'check'), c2=el('input');c2.type='checkbox';c2.id='ruleRescale';c2.checked=!!r.rescale_errors;
   l2.append(c2,el('span',' Přeškálovat chyby zpoždění podle χ²_red (volitelné; jinak surové chyby z fitu)'));form.append(l2);
   $('rulesError').hidden=true;$('rulesDialog').showModal();
@@ -1460,13 +1486,14 @@ async function saveRules(reset=false) {
       if(!i.value.trim()||!Number.isFinite(v)||v<0) {$('rulesError').hidden=false;$('rulesError').textContent='Neplatná hodnota: '+(ruleFields[i.dataset.key]||i.dataset.key);return;}
       (rules[i.dataset.section] ||= {})[i.dataset.key]=v;
     }
+    rules.good_rating_as_B=checked('ruleRated');
     rules.manual_negative_review_as_D=checked('ruleManualD');
     rules.rescale_errors=checked('ruleRescale');
   }
   try { await api('/api/classification/rules',{id:pid,rules,expected_rules:classData.rules_version}); }
   catch(e) {$('rulesError').hidden=false;$('rulesError').textContent=e.message;return;}
   if(epoch!==projectEpoch) return;
-  $('rulesDialog').close();say('Prahy uloženy. Návrhy přepočteny, ruční verdikty zůstaly.');
+  $('rulesDialog').close();say('Prahy uloženy. Třídy přepočteny, ruční verdikty zůstaly.');
   await loadClasses();
 }
 async function setErrorMode() {
@@ -1489,9 +1516,14 @@ async function startModels(tics) {
   if(tics!=='all' && !tics.length) throw new Error('Vyber hvězdu s fitem.');
   await start('models',{tics});
 }
-async function startLoo(tics) {
+// hromadné vynechání módu: zaškrtnuté hvězdy, jinak vyfiltrované s konečnou třídou A nebo B; hotové se přeskočí
+function looStars() {
+  const all=classChecked.size?checkedClasses().filter(r=>r.fit):filteredClasses.filter(r=>r.fit&&(r.final==='A'||r.final==='B'));
+  return {todo:all.filter(r=>r.loo!=='hotovo'),done:all.filter(r=>r.loo==='hotovo').length};
+}
+async function startLoo(tics,done=0) {
   if(!tics.length) throw new Error('Žádné hvězdy pro kontrolu.');
-  if(!window.confirm('Kontrola vynechání módu pro '+human(tics.length)+' hvězd.\n\nPro každou nezávislou pulsaci se orbita najde znovu ze zbývajících módů – trvá to jako několik orbitálních fitů na hvězdu (minuty až desítky minut na hvězdu). Pokračovat?')) return;
+  if(!window.confirm('Kontrola vynechání módu pro '+human(tics.length)+' hvězd.'+(done?' Hotové se přeskočí ('+human(done)+').':'')+'\n\nPro každou nezávislou pulsaci se orbita najde znovu ze zbývajících módů – trvá to jako několik orbitálních fitů na hvězdu (minuty až desítky minut na hvězdu). Pokračovat?')) return;
   await start('loo',{tics});
 }
 function mcOptions(pilot) {

@@ -47,7 +47,7 @@ TEXTS = {
     "bez průkazné detekce": "no significant detection", "nedostatečná data": "insufficient data", "dosud nevyhodnoceno": "not evaluated yet",
     "dobře určená": "well determined", "nejednoznačná": "ambiguous", "nelze posoudit": "cannot be assessed",
     "surové chyby": "raw errors", "přeškálované chyby (√χ²_red)": "rescaled errors (√χ²_red)", "přeškálované chyby": "rescaled errors",
-    "návrh aplikace": "application proposal", "ruční verdikt": "manual verdict", "ruční kontrola v TauFitu": "manual inspection in TauFit",
+    "návrh aplikace": "application proposal", "ruční verdikt": "manual verdict", "hodnocení fitu: Dobrý": "fit rating: good", "ruční kontrola v TauFitu": "manual inspection in TauFit",
     "lineární trend každé série": "linear trend per series",
     "Pracovní prahy uživatele pro předvýběr. Nejsou to publikovaná kritéria ani výsledek kalibrace.":
         "User's working thresholds for pre-selection. They are neither published criteria nor the result of a calibration.",
@@ -166,6 +166,7 @@ TEXTS = {
         "Documented negative manual review of the PM plots (B – no change), method: visual inspection of the delays in TauFit. No orbital search was performed.",
     "Fit se nepodařil: ": "The fit failed: ", "Kandidát (K) bez orbitálního fitu – čeká na fit.": "Candidate (K) without an orbital fit – waiting for the fit.",
     "Bez orbitálního fitu a bez ručního rozhodnutí.": "No orbital fit and no manual decision.",
+    "Třída B podle ručního hodnocení fitu Dobrý; návrh aplikace je {}.": "Class B from the manual fit rating good; the application proposal is {}.",
     "Ruční verdikt patří k jinému fitu. Zkontroluj ho před použitím výsledků.": "The manual verdict belongs to a different fit. Check it before using the results.",
     "Ruční verdikt {} se liší od návrhu {} (platí ruční).": "The manual verdict {} differs from the proposal {} (the manual one applies).",
     "bezrozměrné (1 = stejné zpoždění v sekundách jako společná orbita)": "dimensionless (1 = same delay in seconds as the common orbit)",

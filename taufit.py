@@ -1587,7 +1587,8 @@ def classification_summary(result):
         ev = r.get("evaluation") or {}
         c, q, f = ev.get("comparison") or {}, ev.get("quality") or {}, r.get("fit") or {}
         conds = ev.get("conditions", []) + q.get("checks", [])
-        rows.append(dict(tic=r["tic"], proposal=r["proposal"], final=r["final"], manual=bool(r.get("manual")),
+        loo = r.get("loo") or {}
+        rows.append(dict(tic=r["tic"], proposal=r["proposal"], final=r["final"], manual=bool(r.get("manual")), rated=bool(r.get("rated")),
                          quality=r["quality"], dbic=c.get("delta_bic"), daic=c.get("delta_aic"), daic_s=c.get("delta_aic_scaled"),
                          factor=c.get("sigma_factor"), dbic_s=c.get("delta_bic_scaled"),
                          chi2r=c.get("reduced_chi2_1"), proposal_alt=r.get("proposal_alt", r["proposal"]),
@@ -1596,7 +1597,8 @@ def classification_summary(result):
                          cadences=[str(x) for x in f.get("cadences_used") or []], rating=f.get("rating", ""),
                          review=r.get("review", ""), warnings=len(dict.fromkeys(r["warnings"])),
                          kp=(ev.get("models") or {}).get("kepler_vs_poly"), longp=bool(ev.get("long_period")),
-                         models=ev.get("models_state", "nespuštěno"),
+                         models=ev.get("models_state", "nespuštěno"), fit=bool(f),
+                         loo="hotovo" if loo.get("groups") else "zastaralé" if loo else "",      # kontrola vynechání módu
                          lsbad=any(x["id"] in ("ls_agree", "window") and x["vysledek"] == klasifikace.NO for x in conds),
                          year=any(x["id"] == "year_alias" and x["vysledek"] == klasifikace.NO for x in conds),
                          failed=sum(1 for x in conds if x["vysledek"] == klasifikace.NO),

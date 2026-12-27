@@ -4,6 +4,10 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.22.0 – hodnocení Dobrý jako třída B, zaškrtávání hvězd v klasifikaci** (fity, prahy ani hotové výsledky se nemění):
+  - *Dobrý → B:* hvězda, jejíž fit v galerii ohodnotíš jako **Dobrý**, má konečnou třídu **B**, i když ji aplikace navrhla jako C nebo D. Návrh A a ruční verdikt mají přednost; po zrušení hodnocení platí zase návrh. Návrh i důvod zůstávají vidět, v exportu je zdroj `class_source` = „fit rating: good“ a filtr *Ruční kontrola → B podle hodnocení Dobrý* tyto hvězdy vybere. V práci je uveď zvlášť od hvězd, které jsou B podle kritérií. Vypnout: **Pracovní prahy…**
+  - *Zaškrtávání:* políčka u hvězd a **vybrat všechny vyfiltrované** v záhlaví. **Hromadné kontroly** pak běží jen pro zaškrtnuté; bez zaškrtnutí jako dřív.
+  - *Hromadné vynechání módu i pro ruční verdikty* (Výsledky → Klasifikace dvojhvězd → Hromadné kontroly): bez zaškrtnutí bere hvězdy s **konečnou třídou A nebo B**, tedy i ty, které jsi na B změnil ručně, a vynechá ty, které jsi z B ručně vyřadil. Hvězdy s hotovou kontrolou přeskočí, takže po přidání dalších hvězd nebo po přerušení běhu stačí spustit znovu. Jednu hvězdu lze kdykoli přepočítat v jejím detailu.
 - **1.21.1 – stránka při přepínání hvězd neposkakuje:** v detailu hvězdy, v klasifikaci, v prohlížení fitů i v ruční revizi zůstane po přepnutí na další hvězdu stejná část stránky (graf, tabulka, sekce) na svém místě. Výpočty se nemění.
 - **1.21.0 – graf porovnání modelů** (výpočty, prahy ani třídy se nemění):
   - *Porovnat modely* nově ke každé hvězdě vykreslí graf: nahoře zpoždění a přes sebe **přímka, polynomy 2.–4. stupně a Keplerova orbita**, dole **zbytky po každém modelu** s jeho ΔBIC a χ²_red. Navíc to trvá zhruba půl sekundy na hvězdu.
