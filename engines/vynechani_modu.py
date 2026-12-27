@@ -172,6 +172,18 @@ def run_star(project, tic, rules=None, star_rows=None):
     return result
 
 
+def describe(g):
+    """Řádek do protokolu. Nejistoty orbity bez módu můžou chybět (perioda na okraji rozsahu, singulární kovariance)."""
+    n = lambda key, digits: "—" if K.num(g.get(key)) is None else f"{K.num(g[key]):.{digits}f}"
+    text = f"  {g['group']} ({', '.join(g['series'])}): {g['state']}"
+    if "P" not in g:
+        return text + f"; {g.get('reason', '')}"
+    return (text + f"; P = {n('P', 4)} d ({n('delta_P_sigma', 1)}σ), Δχ²_pred = {n('delta_chi2_pred', 1)}, "
+            f"s = {n('scale', 3)} ± {n('sigma_scale', 3)}"
+            + ("" if K.num(g.get("delta_P_sigma")) is not None and K.num(g.get("delta_x_sigma")) is not None
+               else "; orbita ze zbývajících módů nemá určenou nejistotu"))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Kontrola orbity vynecháním jednoho módu (znovu najde orbitu ze zbývajících módů).")
     p.add_argument("--project", required=True)
@@ -186,12 +198,10 @@ def main(argv=None):
             r = run_star(a.project, tic, rules, rows)
             print(f"  {r['summary']}", flush=True)
             for g in r["groups"]:
-                print(f"  {g['group']} ({', '.join(g['series'])}): {g['state']}"
-                      + (f"; P = {g['P']:.4f} d ({g['delta_P_sigma']:.1f}σ), Δχ²_pred = {g['delta_chi2_pred']:.1f}, s = {g['scale']:.3f} ± {g['sigma_scale']:.3f}"
-                         if "P" in g else f"; {g.get('reason', '')}"), flush=True)
-        except (ValueError, OSError, KeyError) as exc:
+                print(describe(g), flush=True)
+        except Exception as exc:            # jedna hvězda nesmí ukončit celou (noční) dávku
             errors += 1
-            print(f"  NELZE: {exc}", file=sys.stderr, flush=True)
+            print(f"  NELZE: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
     print(f"[VYNECHÁNÍ MÓDU] Hotovo: {len(a.tic) - errors} hvězd, {errors} nelze.", flush=True)
     return 1 if errors else 0
 

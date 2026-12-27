@@ -4,6 +4,7 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.22.1 – oprava:** hromadné vynechání módu skončilo chybou, když orbita bez některého módu neměla určenou nejistotu (např. perioda na okraji rozsahu). Výpočet byl v pořádku a výsledky zůstaly uložené, spadl jen výpis do protokolu. Chyba jedné hvězdy teď dávku nezastaví, ani u porovnání modelů.
 - **1.22.0 – hodnocení Dobrý jako třída B, zaškrtávání hvězd v klasifikaci** (fity, prahy ani hotové výsledky se nemění):
   - *Dobrý → B:* hvězda, jejíž fit v galerii ohodnotíš jako **Dobrý**, má konečnou třídu **B**, i když ji aplikace navrhla jako C nebo D. Návrh A a ruční verdikt mají přednost; po zrušení hodnocení platí zase návrh. Návrh i důvod zůstávají vidět, v exportu je zdroj `class_source` = „fit rating: good“ a filtr *Ruční kontrola → B podle hodnocení Dobrý* tyto hvězdy vybere. V práci je uveď zvlášť od hvězd, které jsou B podle kritérií. Vypnout: **Pracovní prahy…**
   - *Zaškrtávání:* políčka u hvězd a **vybrat všechny vyfiltrované** v záhlaví. **Hromadné kontroly** pak běží jen pro zaškrtnuté; bez zaškrtnutí jako dřív.

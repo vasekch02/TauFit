@@ -330,9 +330,9 @@ def main(argv=None):
         try:
             r = run_star(project, tic, rules, star_rows)
             ls = r.get("periodogram") or {}
-            print(f"[MODELY] {i}/{len(tics)} {tic}: Kepler − nejlepší hladký model ({r['best_poly']}) ΔBIC = {r['kepler_vs_poly']:.1f}; "
-                  f"LS {ls.get('P_LS', float('nan')):.2f} d ({ls.get('relation', '—')})", flush=True)
-        except (ValueError, OSError, KeyError, np.linalg.LinAlgError) as exc:
+            print(f"[MODELY] {i}/{len(tics)} {tic}: Kepler − nejlepší hladký model ({r['best_poly']}) ΔBIC = {K.fmt(r['kepler_vs_poly'], 4)}; "
+                  f"LS {K.fmt(ls.get('P_LS'), 5)} d ({ls.get('relation', '—')})", flush=True)
+        except Exception as exc:            # jedna hvězda nesmí ukončit celou dávku
             errors += 1
             print(f"[MODELY] {i}/{len(tics)} {tic}: nelze – {exc}", flush=True)
     print(f"[MODELY] Hotovo: {len(tics) - errors} hvězd, {errors} nelze. Výsledky: {models_dir(project)}", flush=True)

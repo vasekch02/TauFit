@@ -373,6 +373,26 @@ def project_case(base, work):
     assert see()["TIC_1"]["final"] == "C", "po zrušení hodnocení platí návrh"
     knihovna.save_rating(ratings, keys["TIC_2"], "", "")
     K.save_rules(P, {})
+    # vynechání módu: chybějící nejistota ani chyba jedné hvězdy nezastaví dávku
+    import contextlib, io
+    import vynechani_modu as V
+    bad = dict(group="P3", series=["120s:F3"], state="nelze vyhodnotit", P=891.58, delta_P_sigma=None, delta_x_sigma=None, delta_chi2_pred=12.3, scale=.9, sigma_scale=.1)
+    good = dict(bad, group="P1", state="předpověď potvrzena", delta_P_sigma=.7, delta_x_sigma=.2)
+    assert "(—σ)" in V.describe(bad) and "nemá určenou nejistotu" in V.describe(bad) and "(0.7σ)" in V.describe(good) and "nejistotu" not in V.describe(good)
+    assert V.describe(dict(group="P2", series=["x"], state="nelze vyhodnotit", reason="málo dat")).endswith("; málo dat")
+    real, done = V.run_star, []
+    def fake(project, tic, *rest):
+        done.append(tic)
+        if tic == "TIC_2":
+            raise TypeError("nečekaná chyba")
+        return dict(summary="x", groups=[bad])
+    V.run_star = fake
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as failed:
+            assert V.main(["--project", str(P), "--tic", "TIC_1", "TIC_2", "TIC_3"]) == 1
+    finally:
+        V.run_star = real
+    assert done == ["TIC_1", "TIC_2", "TIC_3"] and "Hotovo: 2 hvězd, 1 nelze" in said.getvalue() and "TypeError" in failed.getvalue()
     # export: one row per TIC, separate run folder, settings and methodology
     run, data = K.export(P, rows)
     classes = list(csv.DictReader((run / "klasifikace_dvojhvezd.csv").open(encoding="utf-8")))
