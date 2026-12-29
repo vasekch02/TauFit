@@ -4,6 +4,13 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.23.0 – nastavení grafů, starší a nové fity, číslo verze** (fity, třídy ani uložené výsledky se nemění):
+  - *Nastavení grafů* (Hvězdy → Další akce → **Nastavení grafů…**), společné pro projekt: jednotky amplitudy (% střední amplitudy módu, ppm, mmag), zpoždění (s, min), času (BTJD, rok) a frekvence (d⁻¹, µHz), velikost písma, vlastní nadpis nebo žádný, vlastní názvy os. Platí pro grafy PM, orbit a porovnání modelů. Blízké frekvence v grafu PM jsou nově v % (100 % = střední amplituda módu Ā, ta je u osy v ppm). Hotové grafy se změní až po **Překreslit hotové grafy** (nebo *Uložit a překreslit*); překreslí se jen ty, které nastavení neodpovídají. Graf porovnání modelů se překreslí novým spuštěním *Porovnat modely*. Uloženo v `.taufit/grafy.json`.
+  - *Násobky a součty* jsou i v legendě grafu orbity („F3 ≈ 2×F1“) a nad fitem v galerii. Štítky v grafech a žlutá upozornění v aplikaci jde zvlášť vypnout; klasifikace je pozná vždy.
+  - *Starší fity* (Galerie fitů pod grafem a detail klasifikace): seznam všech fitů hvězdy, **Porovnat** (P, x, e, ΔBIC, χ²_red, vynechání módu, vyřazené módy a oba grafy vedle sebe), **Odebrat** do `hvezdy/TIC_…/archiv/odebrane_fity/`, **Vrátit**, **Smazat natrvalo** (jen z archivu). Hromadně: Hvězdy → Další akce → **Uklidit starší fity…**. Aktuální fit odebrat nejde.
+  - *Porovnání všech hvězd (CSV):* `prehled/orbity/porovnani_fitu.csv` (anglické názvy sloupců); hodnoty odebraných a smazaných fitů zůstávají v `prehled/orbity/historie_fitu.csv`.
+  - *Vynechání módu a porovnání modelů* starého fitu se při novém spuštění už nepřepíše, uloží se do podsložky `starsi/`.
+  - Číslo verze je vlevo dole.
 - **1.22.1 – oprava:** hromadné vynechání módu skončilo chybou, když orbita bez některého módu neměla určenou nejistotu (např. perioda na okraji rozsahu). Výpočet byl v pořádku a výsledky zůstaly uložené, spadl jen výpis do protokolu. Chyba jedné hvězdy teď dávku nezastaví, ani u porovnání modelů.
 - **1.22.0 – hodnocení Dobrý jako třída B, zaškrtávání hvězd v klasifikaci** (fity, prahy ani hotové výsledky se nemění):
   - *Dobrý → B:* hvězda, jejíž fit v galerii ohodnotíš jako **Dobrý**, má konečnou třídu **B**, i když ji aplikace navrhla jako C nebo D. Návrh A a ruční verdikt mají přednost; po zrušení hodnocení platí zase návrh. Návrh i důvod zůstávají vidět, v exportu je zdroj `class_source` = „fit rating: good“ a filtr *Ruční kontrola → B podle hodnocení Dobrý* tyto hvězdy vybere. V práci je uveď zvlášť od hvězd, které jsou B podle kritérií. Vypnout: **Pracovní prahy…**

@@ -40,6 +40,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import anglicky
 import kombinace
+import styl_grafu
 from portable import POINTER, make_pointer, pointer_info, read_folder
 
 TIC_RE = re.compile(r"TIC_(\d+)", re.I)
@@ -1108,6 +1109,7 @@ def cmd_pm_plots(a):
     project = Path(a.project).resolve()
     tics = {t.upper() for t in read_tics(a.tic_list)} if a.tic_list else None
     counts = defaultdict(int)
+    style = styl_grafu.current()
     folders = [f for f in sorted(stars_dir(project).glob("TIC_*/analyza/*"), key=lambda f: (int(f.parent.parent.name[4:]), _cad_key(f.name)))
                if f.is_dir() and (tics is None or f.parent.parent.name.upper() in tics)]
     for index, folder in enumerate(folders, 1):
@@ -1120,10 +1122,9 @@ def cmd_pm_plots(a):
             continue
         original = source / "graphs" / "pm_evolution.png"
         fresh = output.is_file() and output.stat().st_mtime >= (source / "pm.csv").stat().st_mtime
-        if getattr(a, "redraw", False):      # jen grafy, které ještě nejsou v anglické podobě (přerušený běh pokračuje)
+        if getattr(a, "redraw", False):      # jen grafy, které neodpovídají nastavení grafů (přerušený běh pokračuje)
             shown = output if fresh else original
-            # graf hvězdy s násobky nebo součty frekvencí musí mít i jejich vyznačení (starší grafy ho nemají)
-            note = kombinace.plot_note(kombinace.from_reference(_json(source / "reference.json")))
+            note = style.note(kombinace.plot_note(kombinace.from_reference(_json(source / "reference.json"))))
             if anglicky.is_english_plot(shown, note) and png_width(shown) >= 2400:
                 counts["už překresleno"] += 1
                 continue
@@ -1162,6 +1163,18 @@ def replot_override(orbit_dir, fit_id):
     return path if path.is_file() else None
 
 
+def fit_relations(payload, star=None):
+    """Násobky a součty frekvencí mezi sériemi uloženého fitu: {'120s:F3': '2×F1'}. Jen čte reference.json analýz."""
+    joint = payload.get("joint_cadences") or None
+    folders = ({str(s.get("cadence")): s.get("source_folder") for s in joint.get("sources") or []} if joint
+               else {str(payload.get("cadence")): payload.get("source_folder")})
+
+    def reference(cadence):
+        places = [folders.get(cadence)] + ([read_folder(Path(star) / "analyza" / cadence)] if star is not None else [])
+        return next((r for r in (_json(Path(p) / "reference.json") for p in places if p) if r), None)
+    return kombinace.for_series(joint, payload.get("cadence"), payload.get("modes"), reference)
+
+
 def replot_orbit(fit_dir, output, star=None):
     """Graf orbity znovu z uloženého fitu: stejné parametry, žádný nový fit; periodogram ve frekvenci.
 
@@ -1171,7 +1184,7 @@ def replot_orbit(fit_dir, output, star=None):
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = output.with_name(output.stem + ".tmp.png")
-    compact.plot_fit(data, result, tmp, f"{payload['target']} / {payload['cadence']}")
+    compact.plot_fit(data, result, tmp, f"{payload['target']} / {payload['cadence']}", relations=fit_relations(payload, star))
     os.replace(tmp, output)
     return output
 
@@ -1251,8 +1264,8 @@ def cmd_orbit_plots(a):
             fit_id = fit_dir.relative_to(root).as_posix()
             output = orbit / REPLOTS / fit_id / "orbita.png"
             fresh = output.is_file() and output.stat().st_mtime >= path.stat().st_mtime
-            if getattr(a, "redraw", False):      # jen grafy, které ještě nejsou v anglické podobě (přerušený běh pokračuje)
-                fresh = anglicky.is_english_plot(output if fresh else fit_dir / "orbita.png")
+            if getattr(a, "redraw", False):      # jen grafy, které neodpovídají nastavení grafů (přerušený běh pokračuje)
+                fresh = anglicky.is_english_plot(output if fresh else fit_dir / "orbita.png", styl_grafu.current().note())
             if fresh:
                 counts["už překresleno"] += 1
                 continue
@@ -1485,6 +1498,8 @@ def main(argv=None):
     im.add_argument("--odkazem", dest="link", action="store_true",
                     help="Nic nekopírovat: v projektu jen odkazy na původní složky (ty se nikdy nemění)")
     a = p.parse_args(argv)
+    if getattr(a, "project", None):
+        styl_grafu.use(a.project)          # jednotky a popisky grafů projektu, i pro spuštěné výpočty
     if a.command == "analyza":
         return cmd_analyza(a)
     if a.command == "fit":

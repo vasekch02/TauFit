@@ -23,7 +23,7 @@
         <button data-view="results"><span>05</span> Výsledky <b id="badge-results" class="nav-badge" hidden></b></button>
       </nav>
       <button id="settingsOpen" class="nav-setting">Nastavení projektu</button>
-      <div class="navfoot"><span class="live-dot"></span> Místní aplikace <button id="quitStudio" class="tiny outline">Ukončit</button></div>
+      <div class="navfoot"><span class="live-dot"></span> <span title="Verze aplikace">Verze __TAUFIT_VERSION__</span> <button id="quitStudio" class="tiny outline">Ukončit</button></div>
     </aside>
     <main>
       <header class="topbar"><div id="breadcrumbs">Pracovní prostor / Cíle a data</div><div class="row"><span class="muted fine">Pracuje se s:</span><span id="scope" class="pill" title="Hvězdy, se kterými pracují tlačítka na kartách 01–05. Mění se poslední akcí na stránce Hvězdy nebo výběrem na kartě Cíle a data.">Vyber cíle</span><button id="scopeClear" class="text-btn tiny" title="Tlačítka budou zase pracovat s celým projektem. Žádná data ani výsledky se nezmění." hidden>× zrušit výběr</button><button id="activityToggle" class="tiny outline" aria-expanded="false">Průběh úloh</button></div></header>
@@ -52,9 +52,11 @@
                 <hr>
                 <button data-staraction="orbit_plots" title="Překreslí grafy starších orbitálních fitů tak, aby periodogram vpravo dole byl ve frekvenci. Nic se nefituje znovu, původní grafy zůstanou.">Překreslit starší grafy orbit</button>
                 <button data-staraction="pm_plots" title="Doplní ke grafům PM starších analýz třetí sloupec se spektrem okolí každé frekvence. Nic se nepřepočítává, původní grafy zůstanou.">Doplnit starší grafy PM</button>
-                <button data-staraction="pm_replot" title="Jen grafy PM: anglické popisky, relativní amplituda, vyznačené násobky a součty frekvencí. Z uložených výsledků, nic se nepočítá. Přerušený běh pokračuje, kde skončil.">Překreslit jen grafy PM (rychlejší)</button>
-                <button data-staraction="replot" title="Hotové grafy PM, orbit a proměnnosti vykreslí znovu s anglickými popisky (amplituda v grafech PM relativně). Jen z uložených výsledků: nic se nepočítá ani nefituje, tabulky se nemění. U velkého projektu to trvá dlouho; přerušený běh pokračuje, kde skončil.">Překreslit hotové grafy anglicky</button>
+                <button data-staraction="pm_replot" title="Jen grafy PM podle Nastavení grafů. Z uložených výsledků, nic se nepočítá. Překreslí jen grafy, které nastavení neodpovídají; přerušený běh pokračuje, kde skončil.">Překreslit jen grafy PM (rychlejší)</button>
+                <button data-staraction="replot" title="Hotové grafy PM a orbit vykreslí znovu podle Nastavení grafů, grafy proměnnosti s anglickými popisky. Jen z uložených výsledků: nic se nepočítá ani nefituje, tabulky se nemění. U velkého projektu to trvá dlouho; přerušený běh pokračuje, kde skončil.">Překreslit hotové grafy</button>
+                <button data-plots-open title="Jednotky, popisky os, nadpis, velikost písma a štítky násobků. Platí pro nové a překreslené grafy.">Nastavení grafů…</button>
                 <hr>
+                <button id="fitsCleanup" title="Starší orbitální fity zaškrtnutých (jinak všech) hvězd přesune do archivu hvězdy. Aktuální fit zůstane, nic se nemaže a jde to vrátit.">Uklidit starší fity…</button>
                 <button id="starsRemove" title="Zaškrtnuté hvězdy se přesunou do složky odebrane/ v projektu. Nic se nemaže a jde je vrátit.">Odebrat z projektu…</button>
                 <button id="starsRestore" hidden>Vrátit odebrané</button>
               </div></details>
@@ -382,7 +384,7 @@
           <div class="fields class-filters">
             <label>Najít TIC<input id="orbitQuery" type="search" placeholder="číslo TIC"></label>
             <label>Kadence<select id="orbitCadence"><option value="">Všechny</option></select></label>
-            <label>Rozsah<select id="orbitScope"><option value="current">Poslední souhrn</option><option value="all">Všechny uložené verze</option><option value="problems">Jen problémy</option></select></label>
+            <label>Rozsah<select id="orbitScope"><option value="current">Aktuální fity</option><option value="all">Aktuální i starší fity</option><option value="problems">Jen problémy</option></select></label>
             <label>Moje hodnocení<select id="orbitRating"><option value="">Všechny fity</option><option value="none">Neohodnocené</option><option value="dobry">Dobré</option><option value="kontrola">Ke kontrole</option><option value="spatny">Špatné</option></select></label>
           </div>
           <div class="gallery-nav"><button id="orbitPrev" aria-label="Předchozí orbita">←</button><select id="orbitSelect" aria-label="Vybrat orbitu"></select><button id="orbitNext" aria-label="Další orbita">→</button><span id="orbitPos" class="muted"></span></div>
@@ -398,9 +400,11 @@
               <input id="rateNote" type="text" placeholder="poznámka (nepovinné, uloží se Enterem)">
               <span id="rateCounts" class="muted fine"></span>
             </div>
+            <p id="orbitMultiples" class="notice multiples-note" hidden></p>
             <div id="orbitFacts" class="facts"></div><p id="orbitError" class="notice warn" hidden></p>
             <div id="orbitLinks" class="row"></div>
             <div id="orbitFigure" hidden><img id="orbitPlot" class="science-plot" alt="Časová zpoždění, Keplerova orbita, rezidua a periodogram"></div>
+            <details id="fitHistory" class="advanced" hidden><summary id="fitHistoryHead">Starší fity této hvězdy</summary><div id="fitHistoryBody"></div></details>
             <details id="orbitNotes" class="advanced" hidden><summary>Poznámky k fitu</summary><ul id="notesList"></ul></details>
             <div id="orbitStats" hidden></div>
           </div>
@@ -476,6 +480,33 @@
       <div class="field-pick"><input id="pickerPath" aria-label="Cesta k procházení"><button id="pickerGo" class="outline">Přejít</button></div>
       <div class="row actions"><button id="pickerUp" class="outline tiny">O úroveň výš</button><button id="pickerHome" class="outline tiny">Domů</button><button id="pickerAccept" class="primary tiny">Použít tuto složku</button></div>
       <p id="pickerError" class="error" hidden></p><div id="pickerDrives" class="row wrap"></div><div id="pickerList" class="picker-list"></div>
+    </div>
+  </dialog>
+  <dialog id="plotsDialog">
+    <div class="dialog-body wide"><div class="line"><h2>Nastavení grafů</h2><button class="icon" data-close="plotsDialog" aria-label="Zavřít">×</button></div>
+      <p class="muted fine">Platí pro celý projekt: grafy PM, orbit a porovnání modelů. Mění jen vzhled, ne výsledky. Hotové grafy se změní až po překreslení. Statistika vzorku, citlivost, proměnnost a referenční spektra mají pevné jednotky.</p>
+      <h3>Jednotky</h3>
+      <div class="fields">
+        <label>Amplituda<select id="pl-amplitude"><option value="percent">% střední amplitudy módu</option><option value="ppm">ppm</option><option value="mmag">mmag</option></select></label>
+        <label>Zpoždění<select id="pl-delay"><option value="s">sekundy</option><option value="min">minuty</option></select></label>
+        <label>Čas<select id="pl-time"><option value="btjd">BTJD</option><option value="year">rok (např. 2020,5)</option></select></label>
+        <label>Frekvence<select id="pl-frequency"><option value="d">d⁻¹</option><option value="uhz">µHz</option></select></label>
+      </div>
+      <h3>Popisky</h3>
+      <div class="fields">
+        <label>Velikost písma<input id="pl-font" type="number" min="6" max="20" step="1"></label>
+        <label>Nadpis grafu PM<input id="pl-title_pm" maxlength="300" placeholder="výchozí; např. {tic}, {cadence}"></label>
+        <label>Nadpis grafu orbity<input id="pl-title_orbit" maxlength="300" placeholder="výchozí; např. {tic}: P = {P}"></label>
+      </div>
+      <p class="muted fine">Do nadpisu jde vložit {tic} a {cadence}, u orbity i {P}, {e}, {x} a {chi2}.</p>
+      <label class="check"><input id="pl-title" type="checkbox"> Kreslit nadpis (do diplomky obvykle bez něj)</label>
+      <details class="advanced"><summary>Vlastní názvy os</summary><p class="muted fine">Prázdné pole = výchozí název. Jednotku v závorce doplní aplikace.</p><div id="plotLabels" class="fields"></div></details>
+      <h3>Násobky a součty frekvencí</h3>
+      <label class="check"><input id="pl-tags" type="checkbox"> Vyznačit přímo v grafech PM a orbit</label>
+      <label class="check"><input id="pl-app_warnings" type="checkbox"> Ukazovat žlutá upozornění v aplikaci (hvězda, revize, galerie)</label>
+      <p class="muted fine">Klasifikace je pozná vždy a nepočítá je jako nezávislé módy. V otevřené ruční revizi se změna projeví po jejím novém otevření.</p>
+      <p id="plotsError" class="error" hidden></p>
+      <div class="row actions"><button id="plotsSave" class="primary">Uložit</button><button id="plotsSaveRedraw" class="outline" title="Překreslí grafy zaškrtnutých hvězd, jinak celého projektu.">Uložit a překreslit hotové grafy</button><button id="plotsReset" class="text-btn">Výchozí hodnoty</button></div>
     </div>
   </dialog>
   <dialog id="rulesDialog">

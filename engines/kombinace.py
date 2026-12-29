@@ -63,6 +63,21 @@ def from_reference(reference, tol=TOLERANCE):
     return {name: text for name, text in label_modes(modes, tol).items() if text}
 
 
+def for_series(joint, cadence, modes, reference_of):
+    """Vztahy sérií orbitálního fitu ({'120s:F3': '2×F1'}); reference_of(kadence) vrátí obsah reference.json (nebo None)."""
+    if joint:
+        series = [(s.get("series"), str(s.get("cadence")), s.get("original_mode")) for s in joint.get("series") or []]
+    else:
+        series = [(m, str(cadence), m) for m in modes or []]
+    labels, out = {}, {}
+    for name, cad, mode in series:
+        if cad not in labels:
+            labels[cad] = from_reference(reference_of(cad))
+        if labels[cad].get(mode):
+            out[name] = labels[cad][mode]
+    return out
+
+
 def describe(labels):
     """{'F3': '2×F1', 'F5': '3×F1'} → 'F3 ≈ 2×F1, F5 ≈ 3×F1'"""
     return ", ".join(f"{name} ≈ {text}" for name, text in labels.items())

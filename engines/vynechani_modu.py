@@ -167,6 +167,8 @@ def run_star(project, tic, rules=None, star_rows=None):
         result["note"] += " Soubory podkladů byly od fitu znovu zapsány; měření ověřena shodou χ² s uloženými parametry."
     folder = K.classification_dir(project) / "vynechani_modu"
     folder.mkdir(parents=True, exist_ok=True)
+    import historie_fitu
+    historie_fitu.keep_older(folder, tic, result["fit"])      # výsledek předchozího fitu zůstane pro porovnání
     with knihovna.atomic_output(folder / f"{tic}.json") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=1, default=float, allow_nan=False)
     return result

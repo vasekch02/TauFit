@@ -48,6 +48,15 @@ def main():
             post("/api/targets", {"id": pid, "mode": "txt", "text": "260353074\nTIC 279613634"})
             st = get(f"/api/state?id={pid}")
             assert st["library"] is True, st
+            # nastavení grafů: výchozí, uložení do projektu, odmítnutí nesmyslu; fity neznámé hvězdy
+            assert st["plots"] == st["plots_default"] and st["plots"]["amplitude"] == "percent" and "delay" in st["plots_labels"]
+            assert post("/api/plots", {"id": pid, "values": {"delay": "min", "labels": {"delay": "O − C"}}})["plots"]["delay"] == "min"
+            assert get(f"/api/state?id={pid}")["plots"]["labels"] == {"delay": "O − C"} and (folder / ".taufit" / "grafy.json").is_file()
+            post("/api/plots", {"id": pid, "values": {"font": 500}}, 400); post("/api/plots", {"id": pid, "values": None}, 400)
+            assert post("/api/fits/cleanup", {"id": pid, "tics": None, "dry": True})["fits"] == 0
+            post("/api/fits", {"id": pid, "tic": "TIC_1", "action": "delete", "refs": ["odebrane:../fit_a"]}, 400)
+            post("/api/fits", {"id": pid, "tic": "TIC_1", "action": "format", "refs": ["x"]}, 400); post("/api/fits/cleanup", {"id": pid, "tics": []}, 400)
+            assert http(url + f"/api/fits/export?id={pid}", headers=hj)[0] == 404
             stars = get(f"/api/stars?id={pid}")
             assert stars["library"] and stars["stars"] == [] and stars["selected"] == ["260353074", "279613634"], stars
             assert get(f"/api/runs?id={pid}") == {"runs": []}

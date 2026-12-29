@@ -299,3 +299,11 @@ body.activity-open main {padding-bottom:54vh}
 
 .multiples {color:var(--brown);font-weight:620;white-space:nowrap}
 #starMultiples {background:var(--sand);color:var(--brown);font-weight:600}
+.multiples-note {background:var(--sand);color:var(--brown);font-weight:600}
+.fit-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(26rem,1fr));gap:1rem;margin-top:.8rem}
+.fit-pair figure {margin:0;min-width:0}
+.fit-pair figcaption {font-weight:600;font-size:.86rem;margin-bottom:.3rem}
+.fit-pair .science-plot {width:100%}
+#fitHistory .table-wrap td {white-space:nowrap}
+#fitHistory .table-wrap td:nth-child(4) {white-space:normal;min-width:9rem}
+#fitHistoryBody td .row, .section td .row {margin:0;flex-wrap:nowrap}

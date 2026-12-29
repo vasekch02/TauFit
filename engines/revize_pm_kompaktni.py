@@ -372,7 +372,9 @@ def detail_data(e):
             ref=json.loads(e.side('reference.json').read_text(encoding='utf-8-sig'))
             freqs={m.get('mode'):number(m.get('frequency_d_inv')) for m in (ref or {}).get('modes',[]) if m.get('mode')}
             labels=kombinace.label_modes(freqs,kombinace.TOLERANCE)
-            for m in result['modes']: m['combination']=labels.get(m['mode'],'')
+            import styl_grafu
+            show=styl_grafu.current().app_warnings      # vypnutelná upozornění (Nastavení grafů)
+            for m in result['modes']: m['combination']=labels.get(m['mode'],'') if show else ''
         except (OSError, ValueError, ImportError): pass
         if not e.side('exports_state.json').is_file(): raise ValueError('Chybí exports_state.json.')
         st=json.loads(e.side('exports_state.json').read_text(encoding='utf-8-sig'))

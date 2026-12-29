@@ -113,6 +113,8 @@ def plot_models(F, data, result, table, fits, output, title):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import anglicky
+    import styl_grafu
+    st = styl_grafu.current()
     output = Path(output)
     signed = f"{table['kepler_vs_poly']:+.1f}".replace("-", "−")
     rows = {r["model"]: r for r in table["models"]}
@@ -159,8 +161,8 @@ def plot_models(F, data, result, table, fits, output, title):
     detrended = data.tau - h0_pred
 
     def points(ax, y):
-        ax.plot(data.time, y, "o", ms=2.6, color="#b9bec2", mew=0, label="Single modes", zorder=1)
-        ax.errorbar(times, mean(y), yerr=1 / np.sqrt(total), fmt="o", ms=3.6, color="#5a6064", elinewidth=.7,
+        ax.plot(st.t(data.time), st.tau(y), "o", ms=2.6, color="#b9bec2", mew=0, label="Single modes", zorder=1)
+        ax.errorbar(st.t(times), st.tau(mean(y)), yerr=st.tau(1 / np.sqrt(total)), fmt="o", ms=3.6, color="#5a6064", elinewidth=.7,
                     label="Mean of modes", zorder=2)
 
     def limits(ax, series):
@@ -168,9 +170,9 @@ def plot_models(F, data, result, table, fits, output, title):
         inner = np.concatenate([mean(y) for y in series])
         lo, hi = min(lo, inner.min()), max(hi, inner.max())
         pad = .12 * max(hi - lo, 1e-9)
-        ax.set_ylim(lo - pad, hi + pad)
+        ax.set_ylim(st.tau(lo - pad), st.tau(hi + pad))
 
-    with plt.rc_context({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#8a8a8a"}):
+    with plt.rc_context({"font.size": st.font, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#8a8a8a"}):
         fig = plt.figure(figsize=(15, 8.6), constrained_layout=True)
         spec = fig.add_gridspec(2, len(shown), height_ratios=(1.55, 1))
         top = fig.add_subplot(spec[0, :])
@@ -178,11 +180,11 @@ def plot_models(F, data, result, table, fits, output, title):
         for m in shown:
             name, color, style, width = PLOT_STYLE[m]
             label = name + (" (H0)" if rows[m].get("h0") else "")
-            top.plot(grid, curves[m], color=color, ls=style, lw=width, label=label, zorder=4 if m == "Kepler" else 3)
+            top.plot(st.t(grid), st.tau(curves[m]), color=color, ls=style, lw=width, label=label, zorder=4 if m == "Kepler" else 3)
         limits(top, [detrended])
         removed = "zero point and trend" if h0.get("degree") == 1 else "zero point"
-        top.set(xlabel="Time [BTJD]", ylabel=f"Delay − {removed} of each mode [s]")
-        top.legend(fontsize=9, ncol=len(shown) + 2, loc="lower center", bbox_to_anchor=(.5, 1), frameon=False)
+        top.set(xlabel=st.label("time", "time"), ylabel=st.label("orbit_delay", "delay", f"Delay − {removed} of each mode"))
+        top.legend(fontsize=st.size(9), ncol=len(shown) + 2 if st.font <= 11 else 4, loc="lower center", bbox_to_anchor=(.5, 1), frameon=False)
         first = None
         for i, m in enumerate(shown):
             ax = fig.add_subplot(spec[1, i], sharex=top, sharey=first)
@@ -190,22 +192,27 @@ def plot_models(F, data, result, table, fits, output, title):
             ax.axhline(0, color=PLOT_STYLE[m][1], ls=PLOT_STYLE[m][2], lw=1.6, zorder=3)
             gain = "H0" if rows[m].get("h0") else f"ΔBIC vs H0 = {rows[m]['delta_bic_vs_H0']:+.1f}".replace("-", "−")
             dof = len(data.rows) - rows[m]["k"]
-            ax.set_title(f"{PLOT_STYLE[m][0]}\n{gain},  " + rf"$\chi^2_\nu$ = {rows[m]['chi2'] / max(dof, 1):.2f}", fontsize=9.5)
-            ax.set_xlabel("Time [BTJD]")
-            ax.locator_params(axis="x", nbins=4)
+            ax.set_title(f"{PLOT_STYLE[m][0]}\n{gain}" + (",  " if st.font <= 10 else "\n") + rf"$\chi^2_\nu$ = {rows[m]['chi2'] / max(dof, 1):.2f}", fontsize=st.size(9.5))
+            ax.set_xlabel(st.label("time", "time"))
+            st.ticks(ax, nbins=3 if st.time == "year" else 4)
             if first is None:
                 first = ax
-                ax.set_ylabel("Data − model [s]")
+                ax.set_ylabel(st.label("residual", "delay", "Data − model"))
                 limits(ax, [residuals[k] for k in shown])
             else:
                 ax.tick_params(labelleft=False)
         for ax in fig.axes:
             ax.grid(alpha=.18)
         best = PLOT_STYLE.get(table["best_poly"], ("constant",))[0].lower()
-        fig.suptitle(f"{title} | orbit vs best smooth model ({best}): ΔBIC = {signed} "
-                     "(positive = orbit is better; formal errors)", fontsize=11.5)
+        tic, _, cadence = str(title).partition("/")
+        p = result.parameters
+        heading = st.heading("orbit", f"{title} | orbit vs best smooth model ({best}): ΔBIC = {signed} (positive = orbit is better; formal errors)",
+                             tic=tic.replace("_", " ").strip(), cadence=cadence.strip(), P=f"{p[0]:.4f} d", e=f"{p[2]:.3f}",
+                             x=f"{p[1]:.2f} s", chi2=f"{rows['Kepler']['chi2'] / max(len(data.rows) - rows['Kepler']['k'], 1):.2f}")
+        if heading:
+            fig.suptitle(heading, fontsize=st.size(11.5))
         tmp = output.with_name(output.stem + ".tmp.png")
-        fig.savefig(tmp, dpi=130, metadata=anglicky.png_metadata())
+        fig.savefig(tmp, dpi=130, metadata=anglicky.png_metadata(st.note()))
         plt.close(fig)
     tmp.replace(output)
 
@@ -297,6 +304,8 @@ def run_star(project, tic, rules=None, star_rows=None):
     out.update(tic=tic, fit=row["fit"]["id"])
     folder = models_dir(project)
     folder.mkdir(parents=True, exist_ok=True)
+    import historie_fitu
+    historie_fitu.keep_older(folder, tic, out["fit"])         # výsledek předchozího fitu zůstane pro porovnání
     try:
         plot_models(F, timing, result, out, fits, folder / f"{tic}.png", f"{tic} / {payload.get('cadence', '')}")
         out["plot"] = True
@@ -321,6 +330,8 @@ def main(argv=None):
     g.add_argument("--all", action="store_true", help="Všechny hvězdy s aktuálním orbitálním fitem")
     a = p.parse_args(argv)
     project = Path(a.project).resolve()
+    import styl_grafu
+    styl_grafu.use(project)
     rules = K.load_rules(project)
     star_rows = knihovna.star_status(project)
     tics = fitted_stars(project) if a.all else [knihovna.tic_name(t) for t in a.tic]

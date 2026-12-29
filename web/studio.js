@@ -481,8 +481,8 @@ async function poll() {
           fit:'Orbitální fit je hotový. Orbitu najdeš v detailu hvězdy nebo na kartě Výsledky.',
           pm_plots:'Grafy PM jsou doplněné o okolí frekvencí. Najdeš je v detailu hvězdy (PM graf) i v ruční revizi.',
           complete:'Dopočítání je hotové. Co u hvězd ještě zbývá, ukazuje sloupec Další krok (filtr „Něco chybí nebo je zastaralé“).',
-          pm_replot:'Grafy PM jsou překreslené: anglicky, amplituda relativně, násobky a součty frekvencí vyznačené. Výsledky se nezměnily.',
-          replot:'Hotové grafy jsou překreslené s anglickými popisky. Výsledky ani tabulky se nezměnily.',
+          pm_replot:'Grafy PM jsou překreslené podle Nastavení grafů. Výsledky se nezměnily.',
+          replot:'Hotové grafy jsou překreslené podle Nastavení grafů. Výsledky ani tabulky se nezměnily.',
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.',
           models:'Porovnání modelů je hotové. Výsledek je v detailu hvězdy v klasifikaci a promítá se do návrhu třídy.',
           stats:'Statistika vzorku je spočtená. Najdeš ji na kartě Výsledky → Statistika vzorku.',
@@ -496,6 +496,7 @@ async function poll() {
         else if(view==='stars') loadStars().catch(error);
         if(starShown) showStar(starShown).catch(()=>{});
         if(classData) loadClasses().catch(error);
+        if(['fit','complete','replot','orbit_plots'].includes(j.kind)) refreshGallery().catch(error);
         if(j.kind==='stats') loadStats().catch(error);
         if(j.kind==='sensitivity') {$('sensBox').open=true;loadSensitivity().catch(error);}
       }
@@ -847,6 +848,18 @@ async function showOrbit() {
   fact(facts,'Segmenty',row.segments??'—');
   fact(facts,'Pulsace',Array.isArray(row.modes)?row.modes.join(', '):row.modes||'—');
   $('orbitError').textContent=row.error||'';$('orbitError').hidden=!row.error;
+  $('orbitMultiples').hidden=true;
+  $('fitHistory').hidden=!projectState?.library||!/^TIC_\d+$/.test(row.tic);
+  if(!$('fitHistory').hidden) {
+    $('fitHistory').open=historyOpen;$('fitHistoryHead').textContent='Starší fity této hvězdy';$('fitHistoryBody').replaceChildren();
+    fitHistory(row.tic,$('fitHistoryBody'),d=>{
+      const n=d.fits.filter(f=>f.state!=='aktuální').length, me=d.fits.find(f=>row.id===row.tic+'/'+f.cadence+'/'+f.fit);
+      $('fitHistoryHead').textContent='Starší fity této hvězdy ('+human(n)+')';
+      const known=Object.entries(me?.relations||{}).map(([k,v])=>k+' ≈ '+v);
+      $('orbitMultiples').hidden=!known.length||!showsWarnings();
+      $('orbitMultiples').textContent='Násobky a součty frekvencí: '+known.join(', ')+'. Pravděpodobně to nejsou nezávislé pulsace, shodu módů samy nepotvrzují.';
+    },()=>gen===statsGeneration).catch(error);
+  }
   $('notesList').replaceChildren(...(row.notes||[]).map(n=>el('li',n)));
   $('orbitNotes').hidden=!row.notes?.length;$('orbitNotes').open=false;
   const links=$('orbitLinks');links.replaceChildren();
@@ -864,6 +877,124 @@ async function showOrbit() {
       if(gen===statsGeneration) {$('orbitError').hidden=false;$('orbitError').textContent=e.message;}
     }
   } else stay?.();
+}
+// ---------- Starší fity hvězdy ----------
+const showsWarnings=()=>projectState?.plots?.app_warnings!==false;
+let historyOpen=false, historyUrls=new Map();
+const modesText=f=>f.modes.length?f.modes.join(', '):'—';
+function fitWord(n) {return n===1?'starší fit':n>1&&n<5?'starší fity':'starších fitů';}
+function loadComparison(tic,old,now,notes,box) {
+  for(const u of historyUrls.get(box)||[]) URL.revokeObjectURL(u);
+  const urls=[];historyUrls.set(box,urls);box.replaceChildren();
+  const c=old.compare, row=(label,key,digits)=>({'Veličina':label,'Starší':param({value:old[key],sigma:old['sigma_'+key]}),'Aktuální':param({value:now[key],sigma:now['sigma_'+key]}),
+    'Rozdíl':human(c['delta_'+key],digits),'Rozdíl [σ]':human(c['delta_'+key+'_sigma'],2)});
+  const plain=(label,a,b,d)=>({'Veličina':label,'Starší':a??'—','Aktuální':b??'—','Rozdíl':d??'','Rozdíl [σ]':''});
+  const minus=(key,digits)=>old[key]==null||now[key]==null?'':human(now[key]-old[key],digits);
+  box.append(el('h3','Starší fit ze dne '+stamp(old.created)+' a aktuální fit'),
+    el('p',(c.removed.length?'Vyřazené módy: '+c.removed.join(', ')+'. ':'')+(c.added.length?'Přidané módy: '+c.added.join(', ')+'. ':'')+(!c.removed.length&&!c.added.length?'Módy jsou stejné. ':'')+(notes.length?'Poznámka z revize: '+notes.join('; ')+'.':'')),
+    makeTable(['Veličina','Starší','Aktuální','Rozdíl','Rozdíl [σ]'],[row('Perioda [d]','P',4),row('a₁ sin i / c [s]','x',4),row('Excentricita','e',3),
+      plain('ΔBIC (orbita proti přímce)',human(old.delta_bic,5),human(now.delta_bic,5),minus('delta_bic',4)),
+      plain('Orbita − nejlepší polynom (ΔBIC)',human(old.kepler_vs_poly,4),human(now.kepler_vs_poly,4),minus('kepler_vs_poly',4)),
+      plain('χ²_red',human(old.chi2_red,3),human(now.chi2_red,3),minus('chi2_red',2)),plain('Měření',old.N,now.N,minus('N',6)),plain('Segmenty',old.segments,now.segments,minus('segments',6)),
+      plain('Vynechání módu',old.loo||'—',now.loo||'—')]),
+    el('p','σ rozdílu = √(σ₁² + σ₂²). Oba fity sdílejí většinu dat, takže stabilní orbita se má lišit výrazně méně než o 1σ. ΔBIC s méně módy obvykle klesne, protože ubylo měření; samo to neznamená horší fit.','muted fine'));
+  const pair=el('div',undefined,'fit-pair');
+  for(const [f,title] of [[old,'Starší'],[now,'Aktuální']]) {
+    const figure=el('figure'), img=el('img');img.className='science-plot';img.alt=title+' fit '+tic;
+    figure.append(el('figcaption',title+' · '+modesText(f)));pair.append(figure);
+    if(!f.image) {figure.append(el('p','Graf není k dispozici.','muted'));continue;}
+    figure.append(img);
+    request(endpoint('/api/fits/image',{tic,ref:f.ref})).then(r=>r.blob()).then(b=>{const u=URL.createObjectURL(b);urls.push(u);img.src=u;})
+      .catch(()=>{img.hidden=true;figure.append(el('p','Graf se nepodařilo načíst.','muted'));});
+  }
+  box.append(pair);
+}
+// vykreslí přehled fitů hvězdy do box; done(d) dostane data (počet do nadpisu, násobky frekvencí)
+async function fitHistory(tic,box,done,alive=()=>true) {
+  const epoch=projectEpoch;
+  let d;
+  try {d=await api(endpoint('/api/fits',{tic}));}
+  catch(e) {if(alive()&&epoch===projectEpoch) box.replaceChildren(el('p',e.message,'muted'));return;}
+  if(!alive()||epoch!==projectEpoch) return;
+  done(d);
+  const older=d.fits.filter(f=>f.state==='starší'), others=d.fits.filter(f=>f.state!=='aktuální');
+  if(!others.length) {box.replaceChildren(el('p','Hvězda má jen aktuální fit. Když ji znovu nafituješ s jinými módy, předchozí fit zůstane tady.','muted fine'));return;}
+  const table=el('table'), head=el('tr'), thead=el('thead'), body=el('tbody'), compareBox=el('div');
+  for(const h of ['Stav','Vytvořeno','Kadence','Módy','P [d]','x [s]','e','ΔBIC','χ²_red','Hodnocení','']) head.append(el('th',h));
+  thead.append(head);table.append(thead,body);
+  const act=(action,refs,text)=>guard(async()=>{
+    if(text&&!window.confirm(text)) return;
+    await api('/api/fits',{id:pid,tic,action,refs});
+    if(epoch!==projectEpoch) return;
+    say(action==='remove'?'Fit odebrán do archivu hvězdy. Vrátit ho můžeš tady v přehledu.':action==='restore'?'Fit vrácen mezi starší.':'Fit smazán. Jeho hodnoty zůstaly v tabulce porovnání.');
+    await refreshGallery();
+    if(alive()) await fitHistory(tic,box,done,alive);
+  });
+  for(const f of d.fits) {
+    const tr=el('tr'), now=f.compare&&d.fits.find(x=>x.ref===f.compare.ref), actions=el('td'), line=el('div',undefined,'row');
+    tr.className=f.state==='aktuální'?'chosen':'';
+    if(now) line.append(button('Porovnat',()=>{loadComparison(tic,f,now,d.notes,compareBox);},'tiny outline'));
+    if(f.state==='starší') line.append(button('Odebrat',act('remove',[f.ref]),'tiny outline'));
+    if(f.state==='odebraný') line.append(button('Vrátit',act('restore',[f.ref]),'tiny outline'),
+      button('Smazat natrvalo',act('delete',[f.ref],'Smazat tento fit natrvalo?\n\n'+tic+', '+modesText(f)+', P = '+human(f.P,6)+' d\n\nSoubory fitu už nepůjde vrátit. Jeho hodnoty zůstanou v tabulce porovnání.'),'tiny text-btn'));
+    actions.append(line);
+    tr.append(el('td',f.state),el('td',stamp(f.created)),el('td',f.cadence),el('td',modesText(f)),el('td',param({value:f.P,sigma:f.sigma_P})),el('td',param({value:f.x,sigma:f.sigma_x})),
+      el('td',param({value:f.e,sigma:f.sigma_e})),el('td',human(f.delta_bic,5)),el('td',human(f.chi2_red,3)),el('td',rateNames[f.rating]||'—'),actions);
+    body.append(tr);
+  }
+  const wrap=el('div',undefined,'table-wrap'), tools=el('div',undefined,'row actions');wrap.append(table);
+  if(older.length>1) tools.append(button('Odebrat všechny starší ('+human(older.length)+')',act('remove',older.map(f=>f.ref)),'outline tiny'));
+  tools.append(button('Porovnání všech hvězd (CSV)',guard(()=>download(endpoint('/api/fits/export'),'porovnani_fitu.csv')),'outline tiny'));
+  box.replaceChildren(wrap,tools,compareBox);
+}
+async function refreshGallery() {
+  if(!currentGallery) return;
+  const gen=++galleryGeneration, d=await api(endpoint('/api/gallery',{directory:currentGallery.directory}));
+  if(gen!==galleryGeneration) return;
+  currentGallery=d;filterGallery();
+}
+async function cleanupFits() {
+  const epoch=projectEpoch, tics=starChecked.size?[...starChecked]:null;
+  const found=await api('/api/fits/cleanup',{id:pid,tics,dry:true});
+  if(epoch!==projectEpoch) return;
+  if(!found.fits) {say((tics?'U zaškrtnutých hvězd':'V projektu')+' nejsou žádné starší fity k úklidu.');return;}
+  if(!window.confirm('Odebrat '+human(found.fits)+' '+fitWord(found.fits)+' u '+human(found.stars)+' '+(found.stars===1?'hvězdy':'hvězd')+(tics?' (jen zaškrtnuté)':' (celý projekt)')+'?\n\nPřesunou se do archivu hvězd a jdou vrátit. Aktuální fity zůstanou.')) return;
+  const r=await api('/api/fits/cleanup',{id:pid,tics});
+  if(epoch!==projectEpoch) return;
+  say('Odebráno '+human(r.fits)+' '+fitWord(r.fits)+' u '+human(r.stars)+' '+(r.stars===1?'hvězdy':'hvězd')+'.'+(r.problems.length?' Nešlo: '+r.problems.slice(0,5).join(' | '):''),r.problems.length>0);
+  await refreshGallery();
+}
+// ---------- Nastavení grafů ----------
+const plotFields=['amplitude','delay','time','frequency','font','title_pm','title_orbit'], plotChecks=['title','tags','app_warnings'];
+function fillPlots(v) {
+  for(const k of plotFields) $('pl-'+k).value=String(v[k]);
+  for(const k of plotChecks) $('pl-'+k).checked=v[k];
+  $('plotLabels').replaceChildren(...Object.entries(projectState.plots_labels).map(([k,name])=>{
+    const label=el('label',plotAxes[k]||name), input=el('input');
+    input.id='pll-'+k;input.maxLength=120;input.placeholder=name;input.value=v.labels[k]||'';label.append(input);return label;
+  }));
+}
+const plotAxes={time:'Čas',delay:'Zpoždění (graf PM)',amplitude_change:'Relativní změna amplitudy',amplitude:'Amplituda',offset:'Okolí frekvence',orbit_delay:'Zpoždění (graf orbity)',
+  residual:'Rezidua orbity',phase:'Orbitální fáze',orbital_frequency:'Orbitální frekvence'};
+function openPlots() {
+  if(!projectState?.plots) throw new Error('Nejdřív vyber projekt.');
+  fillPlots(projectState.plots);$('plotsError').hidden=true;$('plotsDialog').showModal();
+}
+async function savePlots(redraw) {
+  const values={labels:{}}, epoch=projectEpoch;
+  for(const k of plotFields) values[k]=fieldValue('pl-'+k);
+  values.font=Number(values.font);
+  for(const k of plotChecks) values[k]=checked('pl-'+k);
+  for(const k of Object.keys(projectState.plots_labels)) values.labels[k]=fieldValue('pll-'+k);
+  let r;
+  try {r=await api('/api/plots',{id:pid,values});}
+  catch(e) {$('plotsError').textContent=e.message;$('plotsError').hidden=false;return;}
+  if(epoch!==projectEpoch) return;
+  projectState.plots=r.plots;$('plotsDialog').close();
+  if(view==='stars'&&starShown) await showStar(starShown);
+  if(view==='results'&&currentGallery) await showOrbit();
+  if(redraw) await starAction('replot');
+  else say('Nastavení grafů uloženo. Nové grafy se podle něj kreslí hned, hotové po překreslení (Hvězdy → Další akce).');
 }
 async function showStats(row,gen) {
   const dst=$('orbitStats');dst.hidden=false;dst.replaceChildren(el('p','Načítám podrobnosti…','muted'));
@@ -1400,6 +1531,11 @@ async function showClass(tic) {
         el('p','Spolehlivá orbita vychází stejně (P, x, e) ze všech podmnožin módů a ΔBIC zůstává vysoké i bez kteréhokoli z nich. Když ΔBIC výrazně klesne po vynechání jediné pulsace, orbitu „táhne“ hlavně ona. ΔBIC podmnožin nejsou přímo srovnatelná mezi sebou (jiný počet měření N).','muted fine'),
         el('p',(d.loo.note||'')+(d.loo.dependent_removed?.length?' Harmonické/kombinační série vyřazené ze všech běhů: '+d.loo.dependent_removed.join(', ')+'.':'')+' Spočteno '+stamp(d.loo.created)+'.','muted fine'));
     }
+    section('fity','Starší fity a porovnání','…');
+    {
+      const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
+      fitHistory(tic,box,x=>{const n=x.fits.filter(f=>f.state!=='aktuální').length;if(digest) digest.textContent=n?human(n)+' '+fitWord(n):'žádné';},()=>classShown===tic).catch(error);
+    }
     const mc=Object.entries(d.mc||{});
     if(mc.length) {
       section('mc','Monte Carlo kalibrace','');
@@ -1904,7 +2040,7 @@ async function showStar(tic) {
   $('starNext').textContent=row?.next_text?(['done','removed'].includes(row.next)?'':'další krok: ')+row.next_text:'';
   $('starNext').className='pill'+(row?.next==='done'?'':' warn');$('starNext').hidden=!row?.next_text;
   if(row?.issues) $('starSummary').textContent+=' · '+row.issues+'.';
-  $('starMultiples').hidden=!row?.multiples;
+  $('starMultiples').hidden=!row?.multiples||!showsWarnings();
   $('starMultiples').textContent=row?.multiples?'Násobky a součty frekvencí: '+row.multiples+'. Pravděpodobně to nejsou nezávislé pulsace, shodu módů samy nepotvrzují.':'';
   $('starToClass').hidden=!row?.orbits;$('starComplete').disabled=!row||row.next==='removed';
   $('starOpen').onclick=guard(()=>api('/api/open',{id:pid,path:d.folder}));
@@ -1990,6 +2126,11 @@ $('starToClass').onclick=guard(async()=>{const tic=starShown;tabs('results');res
 for(const b of document.querySelectorAll('[data-staraction]')) b.addEventListener('click',guard(()=>starAction(b.dataset.staraction)));
 $('starsReload').onclick=guard(()=>loadStars(true));
 $('starsRemove').onclick=guard(removeStars);
+$('fitsCleanup').onclick=guard(cleanupFits);
+for(const b of document.querySelectorAll('[data-plots-open]')) b.addEventListener('click',guard(openPlots));
+$('plotsSave').onclick=guard(()=>savePlots(false));$('plotsSaveRedraw').onclick=guard(()=>savePlots(true));
+$('plotsReset').onclick=()=>fillPlots(projectState.plots_default);
+$('fitHistory').addEventListener('toggle',()=>{historyOpen=$('fitHistory').open;});
 $('starClearSel').onclick=guard(clearSelection);
 $('starsRestore').onclick=guard(restoreStars);
 $('starFilter').oninput=filterStars;

@@ -1020,62 +1020,85 @@ def mode_diagnostics(data, result):
     return output
 
 
-def plot_fit(data, result, output, title, show=False):
+def fit_relations(data, job):
+    """Násobky a součty frekvencí mezi sériemi fitu (jen popisky v grafu; chybějící podklady → bez nich)."""
+    import kombinace
+    folders = {str(s.get('cadence')): s.get('source_folder') for s in (data.joint_info or {}).get('sources', [])}
+    if not folders and job.get('folder'):
+        folders = {str(job['cadence']): job['folder']}
+    def reference(cadence):
+        try: return json.loads((Path(folders[cadence])/'reference.json').read_text(encoding='utf-8'))
+        except (KeyError, TypeError, OSError, ValueError): return None
+    return kombinace.for_series(data.joint_info, job.get('cadence'), data.modes, reference)
+
+
+def plot_fit(data, result, output, title, show=False, relations=None):
+    """relations: {'120s:F3': '2×F1'} – vztahy frekvencí do legendy. Jednotky a popisky určuje styl_grafu."""
     import matplotlib
     if not show: matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import anglicky
+    import styl_grafu
+    st = styl_grafu.current()
     p = result.parameters; offset = data.nuisance_design(result.drift)@p[5:]
     observed = data.tau-offset; averaged = result.predict(data)-offset
     grid = np.linspace(np.min(data.time), np.max(data.time), 3000)
     exact = ltte_model(grid, *p[:5], 0., t_ref=data.t_ref)
     phases = ((data.time-p[4])/p[0]) % 1
     pg = np.linspace(0, 1, 1000)
-    with plt.rc_context({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False}):
+    with plt.rc_context({"font.size": st.font, "axes.spines.top": False, "axes.spines.right": False}):
         fig, axs = plt.subplots(2, 2, figsize=(13, 8.5), constrained_layout=True)
-        fig.suptitle(f"{title} | P={p[0]:.4f} d, e={p[2]:.3f}, x={p[1]:.2f} s, "
-                     rf"$\chi^2_\nu$={result.chi2/result.dof:.2f}")
+        tic, _, cadence = str(title).partition("/")
+        heading = st.heading("orbit", f"{title} | P={p[0]:.4f} d, e={p[2]:.3f}, x={p[1]:.2f} s, "
+                             rf"$\chi^2_\nu$={result.chi2/result.dof:.2f}", tic=tic.replace("_", " ").strip(), cadence=cadence.strip(),
+                             P=f"{p[0]:.4f} d", e=f"{p[2]:.3f}", x=f"{p[1]:.2f} s", chi2=f"{result.chi2/result.dof:.2f}")
+        if heading: fig.suptitle(heading)
         palette = plt.get_cmap("tab10")
         for i, mode in enumerate(data.modes):
             mask = data.mode_index == i
             style = dict(fmt="o", ms=3, color=palette(i % 10), alpha=.75, elinewidth=.65, capsize=0)
-            axs[0, 0].errorbar(data.time[mask], observed[mask], yerr=data.sigma[mask], label=mode, **style)
-            axs[0, 1].errorbar(phases[mask], observed[mask], yerr=data.sigma[mask], **style)
-            axs[1, 0].errorbar(data.time[mask], (data.tau-result.predict(data))[mask], yerr=data.sigma[mask], **style)
-        axs[0, 0].plot(grid, exact, "k-", lw=1.2, label="Instantaneous orbit")
-        axs[0, 0].plot(data.time, averaged, "kx", ms=3, alpha=.5, label="PM segment model")
-        axs[0, 0].set(xlabel="Time [input days, pipeline BTJD]", ylabel="Delay − zero point and trend [s]")
-        axs[0, 0].legend(fontsize=7 if len(data.modes)>8 else 8, ncol=3 if len(data.modes)>8 else 2)
-        axs[0, 1].plot(pg, ltte_model(p[4]+pg*p[0], *p[:5], 0., t_ref=data.t_ref), "k-", lw=1.2)
-        axs[0, 1].set(xlabel="Orbital phase from periastron", ylabel="Delay − zero point and trend [s]", xlim=(0, 1))
+            relation = (relations or {}).get(mode) if st.tags else None
+            label = f"{mode} ≈ {relation}" if relation else mode
+            axs[0, 0].errorbar(st.t(data.time[mask]), st.tau(observed[mask]), yerr=st.tau(data.sigma[mask]), label=label, **style)
+            axs[0, 1].errorbar(phases[mask], st.tau(observed[mask]), yerr=st.tau(data.sigma[mask]), **style)
+            axs[1, 0].errorbar(st.t(data.time[mask]), st.tau((data.tau-result.predict(data))[mask]), yerr=st.tau(data.sigma[mask]), **style)
+        axs[0, 0].plot(st.t(grid), st.tau(exact), "k-", lw=1.2, label="Instantaneous orbit")
+        axs[0, 0].plot(st.t(data.time), st.tau(averaged), "kx", ms=3, alpha=.5, label="PM segment model")
+        axs[0, 0].set(xlabel=st.label("time", "time"), ylabel=st.label("orbit_delay", "delay"))
+        axs[0, 0].legend(fontsize=st.size(7 if len(data.modes)>8 else 8), ncol=3 if len(data.modes)>8 else 2)
+        axs[0, 1].plot(pg, st.tau(ltte_model(p[4]+pg*p[0], *p[:5], 0., t_ref=data.t_ref)), "k-", lw=1.2)
+        axs[0, 1].set(xlabel=st.label("phase"), ylabel=st.label("orbit_delay", "delay"), xlim=(0, 1))
         axs[1, 0].axhline(0, color="k", lw=.8, ls="--")
-        axs[1, 0].set(xlabel="Time [input days]", ylabel="Observed − segment model [s]")
+        axs[1, 0].set(xlabel=st.label("time", "time"), ylabel=st.label("residual", "delay"))
+        st.ticks(axs[0, 0], axs[1, 0])
         # Periodogram ve frekvenci (rovnoměrná mřížka), perioda pro orientaci na horní ose.
         order = np.argsort(result.frequency)
-        axs[1, 1].plot(result.frequency[order], result.power[order], color="#176b91", lw=1)
-        axs[1, 1].axvline(1/p[0], color="#cb4a25", lw=1.2, label=f"Best orbit: f = {1/p[0]:.5f} d⁻¹ (P = {p[0]:.2f} d)")
-        axs[1, 1].set(xlabel="Orbital frequency [d⁻¹]", ylabel="LS power (initialisation only)")
+        axs[1, 1].plot(st.f(result.frequency[order]), result.power[order], color="#176b91", lw=1)
+        axs[1, 1].axvline(st.f(1/p[0]), color="#cb4a25", lw=1.2,
+                          label=f"Best orbit: f = {st.f(1/p[0]):.5f} {st.unit('frequency')} (P = {p[0]:.2f} d)")
+        axs[1, 1].set(xlabel=st.label("orbital_frequency", "frequency"), ylabel="LS power (initialisation only)")
+        turn = float(st.f(1.))      # osa period: P = turn / f v kterékoli jednotce frekvence
         def _inverse(x):
             x = np.asarray(x, dtype=float)
             with np.errstate(divide="ignore", invalid="ignore"):
-                return np.where(np.abs(x) > 1e-12, 1/np.where(np.abs(x) > 1e-12, x, 1), np.inf)
+                return np.where(np.abs(x) > 1e-12, turn/np.where(np.abs(x) > 1e-12, x, 1), np.inf)
         top = axs[1, 1].secondary_xaxis("top", functions=(_inverse, _inverse))
-        top.set_xlabel("Period [d]", fontsize=9)
+        top.set_xlabel("Period [d]", fontsize=st.size(9))
         # Popisky period rozmístěné tak, aby se na ose frekvence nepřekrývaly.
         f_lo, f_hi = axs[1, 1].get_xlim()
         width = max(f_hi - f_lo, 1e-12)
         nice = sorted({m * 10**k for k in range(-1, 5) for m in (1, 1.5, 2, 3, 5, 7)}, reverse=True)
         ticks, last = [], None
         for period in nice:
-            f = 1/period
+            f = turn/period
             if f_lo < f < f_hi and (last is None or f - last > .09*width):
                 ticks.append(period); last = f
         if ticks:
             top.set_xticks(ticks)
-            top.set_xticklabels([f"{t:g}" for t in ticks], fontsize=8)
-        axs[1, 1].legend(fontsize=8)
+            top.set_xticklabels([f"{t:g}" for t in ticks], fontsize=st.size(8))
+        axs[1, 1].legend(fontsize=st.size(8))
         for ax in axs.flat: ax.grid(alpha=.18)
-        fig.savefig(output, dpi=170, metadata=anglicky.png_metadata())
+        fig.savefig(output, dpi=170, metadata=anglicky.png_metadata(st.note()))
         if show: plt.show()
         plt.close(fig)
 
@@ -1164,7 +1187,7 @@ def save_outputs(data, result, output, job, args, snapshot, key):
             rms = float(np.sqrt(np.average((data.tau[mask]-model[mask])**2, weights=1/data.sigma[mask]**2))) if np.any(mask) else None
             cadence_checks.append(dict(source, chi2_contribution=float(np.sum(whitened[mask]**2)), weighted_residual_rms_s=rms))
         payload['cadence_checks'] = cadence_checks
-    plot_fit(data, result, output/'orbita.png', f"{job['tic']} / {job['cadence']}", args.show)
+    plot_fit(data, result, output/'orbita.png', f"{job['tic']} / {job['cadence']}", args.show, fit_relations(data, job))
     save_rejections(output, data, job)
     snapshot.verify()
     save_json(output/'fit_result.json', payload)

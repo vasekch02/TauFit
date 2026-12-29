@@ -986,7 +986,23 @@ def amplitude_spectrum(t,y,freq):
     return np.sqrt(np.maximum(4*power/len(t),0))
 
 
-def neighbourhood_panels(axes,modes,curve,reference):
+def mean_amplitude(rows):
+    """Vážená střední amplituda módu; nan, když ji nejde určit."""
+    good=[(r["amplitude"],r["sigma_amplitude"]) for r in rows
+          if r.get("amplitude") is not None and r.get("sigma_amplitude") is not None
+          and np.isfinite(r["amplitude"]) and np.isfinite(r["sigma_amplitude"]) and r["sigma_amplitude"]>0]
+    mean=(sum(a/e**2 for a,e in good)/sum(1/e**2 for a,e in good)) if good else float("nan")
+    return float(mean) if np.isfinite(mean) and mean>0 else float("nan")
+
+
+def amplitude_label(style,name,mean):
+    kind=style.amp_kind(mean)
+    if kind!="percent": return f"{style.text('amplitude')} [{kind}]"
+    unit="[%]" if name=="amplitude_change" else "[% of Ā]"
+    return f"{style.text(name)} {unit}\n(Ā = {mean*1e6:.0f} ppm)"
+
+
+def neighbourhood_panels(axes,modes,curve,reference,means,style):
     """Třetí sloupec: okolí každé frekvence – spektrum dat a reziduí po odečtení všech módů."""
     freqs=np.asarray(reference["frequencies"],dtype=float)
     span=float(np.ptp(curve.t))
@@ -1000,75 +1016,83 @@ def neighbourhood_panels(axes,modes,curve,reference):
             ax.set_axis_off(); continue
         f0=freqs[k]
         grid=np.linspace(max(f0-half,1e-6),f0+half,900)
-        data=amplitude_spectrum(curve.t,curve.y,grid)*1e6
-        rest=amplitude_spectrum(curve.t,residual,grid)*1e6
-        offset=grid-f0
+        mean=means.get(identity,float("nan"))
+        data=style.amp(amplitude_spectrum(curve.t,curve.y,grid),mean)
+        rest=style.amp(amplitude_spectrum(curve.t,residual,grid),mean)
+        offset=style.f(grid-f0)
         ax.plot(offset,data,color="#9aa5a2",lw=.8,label="data")
         ax.plot(offset,rest,color="#cb4a25",lw=.9,label="residuals (all modes removed)")
         ax.axvline(0,color="#285f8f",ls="--",lw=.9)
         for j,other in enumerate(freqs):
             if j!=k and abs(other-f0)<half:
-                ax.axvline(other-f0,color="#285f8f",ls=":",lw=.8)
-                ax.text(other-f0,ax.get_ylim()[1]*.92,f"F{j+1}",fontsize=7,color="#285f8f",ha="center")
-        res=1/span
+                ax.axvline(style.f(other-f0),color="#285f8f",ls=":",lw=.8)
+                ax.text(style.f(other-f0),ax.get_ylim()[1]*.92,f"F{j+1}",fontsize=style.size(7),color="#285f8f",ha="center")
+        res=style.f(1/span)
         ax.axvspan(-res/2,res/2,color="#285f8f",alpha=.16,lw=0)
         for edge in (-res/2,res/2): ax.axvline(edge,color="#285f8f",lw=.6,alpha=.45)
-        ax.set(xlim=(-half,half),xlabel=f"f − {f0:.5f} [d⁻¹]  (band = resolution 1/T)",ylabel=f"{identity}\nAmplitude [ppm]")
-        ax.legend(fontsize=7,loc="upper right")
+        ax.set(xlim=(-style.f(half),style.f(half)),
+               xlabel=style.label("offset","frequency",f"f − {style.f(f0):.5f}")+"  (band = resolution 1/T)",
+               ylabel=f"{identity}\n{amplitude_label(style,'amplitude',mean)}")
+        ax.legend(fontsize=style.size(7),loc="upper right")
 
 
-def evolution_plot(rows,mode,output,title,curve=None,reference=None):
+def evolution_plot(rows,mode,output,title,curve=None,reference=None,force=False):
+    """force: překreslit i graf, který má stejný klíč (jednotky a popisky se mění bez nového výpočtu)."""
+    import styl_grafu
+    style=styl_grafu.current()
     spectrum=curve is not None and reference is not None and mode=="pm"
     import kombinace
     multiples=kombinace.from_reference(reference)     # {'F3':'2×F1','F4':'F1+F2'}: násobky a součty jiných módů
     key=digest([rows,mode,"evolution_v5",
                 [list(map(float,reference["frequencies"])),float(np.ptp(curve.t)),len(curve.t)] if spectrum else None]
-               +([multiples] if multiples else []))
-    if figure_cached(output,key): return str(output)
+               +([multiples] if multiples else [])+([style.key()] if style.key()!=styl_grafu.Style().key() else []))
+    if not force and figure_cached(output,key): return str(output)
     plt=plot_modules(); modes=list(dict.fromkeys(row["mode"] for row in rows))
     if not modes: return None
     columns=3 if spectrum else 2
+    previous_font=plt.rcParams["font.size"]; plt.rcParams["font.size"]=style.font
+    means={}
     fig,axes=plt.subplots(len(modes),columns,figsize=(6*columns,max(3,2.5*len(modes))),squeeze=False,constrained_layout=True)
     for index,identity in enumerate(modes):
         selected=sorted([r for r in rows if r["mode"]==identity],key=lambda r:r["t_mid_btjd"])
         # amplituda jako relativní změna vůči vážené střední hodnotě módu – módy různé síly jsou srovnatelné
-        good=[(r["amplitude"],r["sigma_amplitude"]) for r in selected
-              if np.isfinite(r["amplitude"]) and np.isfinite(r["sigma_amplitude"]) and r["sigma_amplitude"]>0]
-        mean_amp=(sum(a/e**2 for a,e in good)/sum(1/e**2 for a,e in good)) if good else float("nan")
-        if not (np.isfinite(mean_amp) and mean_amp>0): mean_amp=float("nan")
-        value,error,ylabel=(("time_delay_wrapped_s","sigma_time_delay_conditional_s","Time delay [s]") if mode=="pm"
-                            else ("delta_f_d_inv","sigma_frequency_d_inv","f − f_ref [d⁻¹]"))
+        mean_amp=means[identity]=mean_amplitude(selected)
+        relative=style.amp_kind(mean_amp)=="percent"
+        value,error,ylabel,scaled=(("time_delay_wrapped_s","sigma_time_delay_conditional_s",style.label("delay","delay"),style.tau) if mode=="pm"
+                                   else ("delta_f_d_inv","sigma_frequency_d_inv",f"f − f_ref [{style.unit('frequency')}]",style.f))
         # body se stejnou barvou jedním voláním (rychlejší než po jednom)
         for flagged,color in ((False,"#285f8f"),(True,"#b84a37")):
             part=[r for r in selected if bool(r["flags"])==flagged]
             if not part: continue
             col=lambda name: np.array([np.nan if r[name] is None else r[name] for r in part],dtype=float)
-            mid=col("t_mid_btjd"); xerr=np.array([mid-col("t_start_btjd"),col("t_end_btjd")-mid])
-            style=dict(xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
-            axes[index,0].errorbar(mid,col(value),yerr=col(error),**style)
-            if np.isfinite(mean_amp):
-                axes[index,1].errorbar(mid,100*(col("amplitude")/mean_amp-1),yerr=100*col("sigma_amplitude")/mean_amp,**style)
-            else: axes[index,1].errorbar(mid,col("amplitude")*1e6,yerr=col("sigma_amplitude")*1e6,**style)
+            mid=col("t_mid_btjd"); xerr=style.dt(np.array([mid-col("t_start_btjd"),col("t_end_btjd")-mid])); x=style.t(mid)
+            look=dict(xerr=xerr,fmt="o",ms=3,lw=.6,color=color)
+            axes[index,0].errorbar(x,scaled(col(value)),yerr=scaled(col(error)),**look)
+            axes[index,1].errorbar(x,style.amp(col("amplitude"),mean_amp)-(100 if relative else 0),
+                                   yerr=style.amp(col("sigma_amplitude"),mean_amp),**look)
         axes[index,0].axhline(0,color="gray",ls=":",lw=.7)
-        axes[index,0].set(ylabel=f"{identity}\n{ylabel}",xlabel="BTJD (TDB)")
-        if np.isfinite(mean_amp):
-            axes[index,1].axhline(0,color="gray",ls=":",lw=.7)
-            axes[index,1].set(ylabel=f"{identity}\nΔA / Ā [%]\n(Ā = {mean_amp*1e6:.0f} ppm)",xlabel="BTJD (TDB)")
-        else:
-            axes[index,1].set(ylabel=f"{identity}\nAmplitude [ppm]",xlabel="BTJD (TDB)")
+        axes[index,0].set(ylabel=f"{identity}\n{ylabel}",xlabel=style.label("time","time"))
+        if np.isfinite(mean_amp): axes[index,1].axhline(0 if relative else style.amp(mean_amp,mean_amp),color="gray",ls=":",lw=.7)
+        axes[index,1].set(ylabel=f"{identity}\n{amplitude_label(style,'amplitude_change',mean_amp)}",xlabel=style.label("time","time"))
+        style.ticks(*axes[index,:2])
         for ax in axes[index]: ax.grid(alpha=.2)
-        if multiples.get(identity):
+        if style.tags and multiples.get(identity):
             axes[index,0].set_title(f"{identity} ≈ {multiples[identity]}: "+("sum of two frequencies, probably not an independent mode"
                                         if kombinace.is_sum(multiples[identity]) else "multiple of another frequency, not an independent mode"),
-                                    loc="left",fontsize=9,fontweight="bold",color="#8a4b00",
+                                    loc="left",fontsize=style.size(9),fontweight="bold",color="#8a4b00",
                                     bbox=dict(facecolor="#fdecc8",edgecolor="#d9a441",lw=.7,pad=3))
     if spectrum:
-        try: neighbourhood_panels(axes,modes,curve,reference)
+        try: neighbourhood_panels(axes,modes,curve,reference,means,style)
         except Exception as exc:
             for index in range(len(modes)):
                 axes[index,2].text(.5,.5,f"Neighbourhood spectrum not available:\n{exc}",ha="center",va="center",fontsize=8,transform=axes[index,2].transAxes)
-    fig.suptitle(f"{title} | {mode.upper()} | red = point with a diagnostic flag\nDelays are defined modulo the pulsation period; error bars = formal segment errors (no correlated noise or reference error)",fontsize=11)
-    save_figure(fig,output,key,kombinace.plot_note(multiples)); plt.close(fig); return str(output)
+    tic,_,cadence=str(title).partition("/")
+    heading=style.heading("pm",f"{title} | {mode.upper()} | red = point with a diagnostic flag\nDelays are defined modulo the pulsation period; error bars = formal segment errors (no correlated noise or reference error)",
+                          tic=tic.replace("_"," ").strip(),cadence=cadence.strip())
+    if heading: fig.suptitle(heading,fontsize=style.size(11))
+    try: save_figure(fig,output,key,style.note(kombinace.plot_note(multiples)))
+    finally: plt.close(fig); plt.rcParams["font.size"]=previous_font
+    return str(output)
 
 
 PM_NUMERIC=("t_start_btjd","t_end_btjd","t_mid_btjd","time_delay_wrapped_s","sigma_time_delay_conditional_s",
@@ -1099,7 +1123,7 @@ def replot_pm_neighbourhood(source,stitched,cadence_s,output,title):
     if expected and file_hash(stitched)!=expected:
         raise ValueError("data (stitched.txt) se liší od dat, ze kterých analýza vznikla")
     curve=read_curve(stitched,cadence_s)
-    return evolution_plot(rows,"pm",output,title,curve=curve,reference=reference)
+    return evolution_plot(rows,"pm",output,title,curve=curve,reference=reference,force=True)
 
 
 def combined_evolution_plot(rows_by_mode,output,title):
@@ -1115,7 +1139,9 @@ def combined_evolution_plot(rows_by_mode,output,title):
     payload={str(mode): rows for mode,rows in rows_by_mode.items() if rows}
     all_rows=[row for rows in payload.values() for row in rows]
     if not all_rows: return None
-    key=digest([payload,"combined_evolution_v1"])
+    import styl_grafu
+    style=styl_grafu.current()
+    key=digest([payload,"combined_evolution_v1"]+([style.key()] if style.key()!=styl_grafu.Style().key() else []))
     if figure_cached(output,key): return str(output)
     plt=plot_modules()
     analyses=sorted(payload)
@@ -1129,29 +1155,35 @@ def combined_evolution_plot(rows_by_mode,output,title):
     colors=plt.get_cmap("tab10")(np.linspace(0,1,max(1,len(identities))))
     color_by_mode={mode:colors[index] for index,mode in enumerate(identities)}
     plotted=set()
+    mean_by_mode={(analysis,mode):mean_amplitude([r for r in payload[analysis] if str(r.get("mode","?"))==mode])
+                  for analysis in analyses for mode in identities}
+    # procenta jen když jde střední amplituda určit u všech módů – jednotky se v jednom panelu nesmí míchat
+    relative=style.amplitude=="percent" and all(np.isfinite(mean_by_mode[(a,str(r.get("mode","?")))]) for a in analyses for r in payload[a])
     for analysis in analyses:
         for row in sorted(payload[analysis],key=lambda item:item.get("t_mid_btjd",0)):
             mode=str(row.get("mode","?")); color=color_by_mode[mode]
             flagged=bool(row.get("flags")); point_color="#b84a37" if flagged else color
             marker="o" if analysis=="pm" else "s"
             x=float(row["t_mid_btjd"])
-            xerr=np.array([[x-float(row["t_start_btjd"])],
-                           [float(row["t_end_btjd"])-x]])
+            xerr=style.dt(np.array([[x-float(row["t_start_btjd"])],
+                                    [float(row["t_end_btjd"])-x]]))
+            x=style.t(x)
             label=f"{analysis.upper()} {mode}" if (analysis,mode) not in plotted else None
             plotted.add((analysis,mode))
             frequency=float(row.get("frequency_d_inv"))
             frequency_error=row.get("sigma_frequency_d_inv")
             frequency_error=0.0 if frequency_error is None else float(frequency_error)
-            axes[0].errorbar(x,frequency,yerr=frequency_error,xerr=xerr,fmt=marker,
+            axes[0].errorbar(x,style.f(frequency),yerr=style.f(frequency_error),xerr=xerr,fmt=marker,
                              ms=4,lw=.7,color=point_color,label=label,alpha=.9)
-            amplitude=float(row.get("amplitude",np.nan))*1e6
-            amplitude_error=float(row.get("sigma_amplitude",0.0))*1e6
+            mean=mean_by_mode[(analysis,mode)] if relative else float("nan")
+            amplitude=style.amp(float(row.get("amplitude",np.nan)),mean)-(100 if relative else 0)
+            amplitude_error=style.amp(float(row.get("sigma_amplitude",0.0)),mean)
             axes[1].errorbar(x,amplitude,yerr=amplitude_error,xerr=xerr,fmt=marker,
                              ms=4,lw=.7,color=point_color,label=label,alpha=.9)
             if has_pm and "time_delay_wrapped_s" in row:
                 delay=float(row["time_delay_wrapped_s"])
                 delay_error=float(row.get("sigma_time_delay_conditional_s",0.0))
-                axes[2].errorbar(x,delay,yerr=delay_error,xerr=xerr,fmt=marker,
+                axes[2].errorbar(x,style.tau(delay),yerr=style.tau(delay_error),xerr=xerr,fmt=marker,
                                  ms=4,lw=.7,color=point_color,label=label,alpha=.9)
     # Reference lines make the relation between the modes visible in the top
     # panel without changing any fitted values.
@@ -1159,16 +1191,16 @@ def combined_evolution_plot(rows_by_mode,output,title):
         references=[float(row["f_reference_d_inv"]) for row in all_rows
                     if str(row.get("mode","?"))==mode and row.get("f_reference_d_inv") is not None]
         if references:
-            axes[0].axhline(float(np.median(references)),color=color_by_mode[mode],
+            axes[0].axhline(style.f(float(np.median(references))),color=color_by_mode[mode],
                             ls=":",lw=.8,alpha=.7)
-    axes[0].set_ylabel("Frequency [d$^{-1}$]")
-    axes[1].set_ylabel("Amplitude [ppm]")
+    axes[0].set_ylabel(f"Frequency [{style.unit('frequency')}]")
+    axes[1].set_ylabel(style.text("amplitude_change")+" [%]" if relative else amplitude_label(style,"amplitude",float("nan")))
     if has_pm:
         axes[2].axhline(0,color="gray",ls=":",lw=.8)
-        axes[2].set_ylabel("PM delay [s]")
-        axes[2].set_xlabel("BTJD (TDB)")
+        axes[2].set_ylabel(style.label("delay","delay"))
+        axes[2].set_xlabel(style.label("time","time"))
     else:
-        axes[1].set_xlabel("BTJD (TDB)")
+        axes[1].set_xlabel(style.label("time","time"))
     axes[0].set_title("All fitted modes together; dotted lines = stitched reference")
     for ax in axes:
         ax.grid(alpha=.2)

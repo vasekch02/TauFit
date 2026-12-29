@@ -37,12 +37,15 @@ import prohlizet_orbity as orbit_gallery
 import anglicky
 import knihovna
 import klasifikace_dvojhvezd as klasifikace
+import historie_fitu
+import styl_grafu
 import portable
 import okno
 
 DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
 PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
 # TESS: 2 min, 200 s, 10 min; Kepler: long cadence (29.4 min) a short cadence (58.8 s).
+VERSION = "1.23.0"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
 CADENCES = {"120", "200", "600", "1765", "59"}
 FIT_FILES = set(orbit_gallery.FILES) | {"kontrola_kadenci.csv", "periodogram.csv"}
 CAP = 12 * 1024 * 1024
@@ -55,8 +58,8 @@ ACTIONS = {
     "import": "Import starších výsledků", "gallery_export": "Export HTML galerie",
     "catalog": "Parametry z katalogů", "legacy_triage": "Původní třídění tabulek",
     "legacy_gallery": "Sběr obrázků PM", "review": "Ruční revize PM",
-    "replot": "Překreslení hotových grafů (anglické popisky)",
-    "pm_replot": "Překreslení grafů PM (anglicky, násobky a součty frekvencí)",
+    "replot": "Překreslení hotových grafů",
+    "pm_replot": "Překreslení grafů PM",
     "pm_plots": "Grafy PM se třetím sloupcem", "orbit_plots": "Grafy orbit s periodogramem ve frekvenci",
     "complete": "Dopočítat, co chybí",
     "loo": "Kontrola vynechání módu",
@@ -603,6 +606,11 @@ def state_for(p):
                 fit_ready_dirs=list(dict.fromkeys(str(d) for d in adjacents if (d/"souhrn_orbit.csv").is_file())),
                 orbit_dirs=list(dict.fromkeys(str(d) for d in adjacents if (d/"souhrn_orbit.csv").is_file() or d==orbit)),
                 review_dirs=list(dict.fromkeys(str(d) for d in review_dirs if (d/"revize.sqlite3").is_file() or d==rev)))
+
+
+def plot_settings_path(p, pid, state):
+    """Jednotky a popisky grafů: v knihovně .taufit/grafy.json, jinak v nastavení aplikace."""
+    return styl_grafu.settings_path(lib_root(p)) if is_library(p) else state / "grafy" / f"{pid}.json"
 
 
 def normalized_fit_dir(p, request):
@@ -1247,7 +1255,7 @@ def limited(path, cap=CAP):
 
 
 class Job:
-    def __init__(self, project, kind, cmd, python):
+    def __init__(self, project, kind, cmd, python, plots=None):
         self.id = secrets.token_hex(7)
         self.project, self.kind, self.cmd = project, kind, cmd
         self.argv = cmd.argv(python)
@@ -1259,6 +1267,8 @@ class Job:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["MPLBACKEND"] = "Agg"
+        if plots:
+            env[styl_grafu.ENV] = json.dumps(plots, ensure_ascii=False)
         # UTF-8 režim: stejné kódování souborů i výpisů na Linuxu i v české Windows (cp1250).
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -1345,7 +1355,7 @@ class Jobs:
         self.lock = threading.RLock()
         self.jobs = []
 
-    def start(self, pid, kind, cmd):
+    def start(self, pid, kind, cmd, plots=None):
         with self.lock:
             for j in self.jobs:
                 if j.cmd.role == cmd.role and j.active():
@@ -1353,7 +1363,7 @@ class Jobs:
                         return j
                     raise Problem("Už běží jedna revize. Nejdřív ji zastav." if cmd.role == "review"
                                   else "Už běží jedna výpočetní úloha. Počkej nebo ji zastav.", 409)
-            job = Job(pid, kind, cmd, self.python)
+            job = Job(pid, kind, cmd, self.python, plots)
             self.jobs = [job] + [j for i, j in enumerate(self.jobs) if i < 19 or j.active()]
             return job
 
@@ -1746,7 +1756,7 @@ class StudioServer(ThreadingHTTPServer):
         self.window_manager = None
         self.busy = lambda: False
         self.projects, self.jobs = projects, jobs
-        self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii"))
+        self.html = (WEB / "index.html").read_bytes().replace(b"__TESS_SESSION__", self.token.encode("ascii")).replace(b"__TAUFIT_VERSION__", VERSION.encode("ascii"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1870,7 +1880,7 @@ class Handler(BaseHTTPRequestHandler):
                         and not ids and not single_fit and not flag(options, "all_confirmed")):
                     raise Problem("Vyber TIC nebo TXT. Pro celý existující projekt výslovně povol hromadný běh.")
                 cmd = build(profile, kind, options, server.origin, tfile)
-                return self.obj(server.jobs.start(pid, kind, cmd).view(), 201)
+                return self.obj(server.jobs.start(pid, kind, cmd, styl_grafu.load(plot_settings_path(profile, pid, server.projects.state))).view(), 201)
             if route in {"/api/classification/verdict", "/api/classification/rules", "/api/classification/export"}:
                 profile = server.projects.get(body.get("id"))
                 if not is_library(profile):
@@ -1916,6 +1926,35 @@ class Handler(BaseHTTPRequestHandler):
                         StarCache.changed()
                         knihovna.apply_ratings(lib_root(profile), ratings)
                 return self.obj({"key": body["key"], "rating": value, "file": str(path)})
+            if route == "/api/plots":
+                profile = server.projects.get(body.get("id"))
+                saved = styl_grafu.save(plot_settings_path(profile, body.get("id"), server.projects.state), body.get("values"))
+                return self.obj({"plots": saved})
+            if route in {"/api/fits", "/api/fits/cleanup"}:
+                profile = server.projects.get(body.get("id"))
+                if not is_library(profile):
+                    raise Problem("Starší fity jde uklízet jen v knihovně hvězd.")
+                root = lib_root(profile)
+                if route == "/api/fits/cleanup":
+                    tics = body.get("tics")
+                    if tics is not None and (not isinstance(tics, list) or not tics or len(tics) > 100000):
+                        raise Problem("Vyber hvězdy, u kterých se mají starší fity uklidit.")
+                    if body.get("dry") is True:
+                        return self.obj(historie_fitu.cleanup(root, tics, dry=True))
+                if any(j["status"] in {"running", "stopping"} and j["role"] != "review" for j in server.jobs.summaries(body.get("id"))):
+                    raise Problem("V projektu právě běží úloha. Počkej na její konec, nebo ji zastav.", 409)
+                try:
+                    if route == "/api/fits/cleanup":
+                        result = historie_fitu.cleanup(root, tics)
+                    else:
+                        action = {"remove": historie_fitu.remove, "restore": historie_fitu.restore, "delete": historie_fitu.delete}.get(body.get("action"))
+                        refs = body.get("refs")
+                        if action is None or not isinstance(refs, list) or not refs or not all(isinstance(r, str) for r in refs):
+                            raise Problem("Neplatná akce s fity.")
+                        result = {"fits": action(root, body.get("tic", ""), refs)}
+                finally:
+                    StarCache.changed()
+                return self.obj(result)
             if route in {"/api/stars/remove", "/api/stars/restore"}:
                 profile = server.projects.get(body.get("id"))
                 if not is_library(profile):
@@ -1959,7 +1998,26 @@ class Handler(BaseHTTPRequestHandler):
         pid = q.get("id")
         p = server.projects.get(pid)
         if route == "/api/state":
-            return self.obj(state_for(p))
+            return self.obj(state_for(p) | {"plots": styl_grafu.load(plot_settings_path(p, pid, server.projects.state)),
+                                            "plots_default": styl_grafu.DEFAULTS, "plots_labels": styl_grafu.LABELS})
+        if route in {"/api/fits", "/api/fits/image", "/api/fits/export"}:
+            if not is_library(p):
+                raise Problem("Přehled starších fitů je v knihovně hvězd.")
+            if route == "/api/fits/export":
+                path, count = historie_fitu.export(lib_root(p))
+                if not count:
+                    raise Problem("Žádná hvězda zatím nemá starší fit k porovnání.", 404)
+                self.send(200, limited(path), "text/csv; charset=utf-8", filename="porovnani_fitu.csv")
+                return
+            tic = knihovna.tic_name(q.get("tic", ""))
+            existing(lib_stars(p) / tic, "dir", "Hvězda")
+            if route == "/api/fits":
+                return self.obj(historie_fitu.history(lib_root(p), tic))
+            path = historie_fitu.image_path(lib_root(p), tic, q.get("ref", ""))
+            if path is None:
+                raise Problem("Graf fitu není k dispozici.", 404)
+            self.send(200, limited(path, 32 * 1024 * 1024), "image/png")
+            return
         if route == "/api/jobs":
             return self.obj(server.jobs.summaries(pid))
         if route in {"/api/table", "/api/table-file"}:
@@ -2021,7 +2079,8 @@ class Handler(BaseHTTPRequestHandler):
             variability = [r for r in knihovna.read_csv(lib_overview(p) / "promennost" / "charakteristiky_modu.csv")
                            if r.get("tic", "").upper() == tic.upper()]
             orbit = star / "orbita"
-            archive = sorted((d.parent.name + "/" + d.name for d in star.glob("archiv/*/*") if d.is_dir()), reverse=True)
+            archive = sorted((d.parent.name + "/" + d.name for d in star.glob("archiv/*/*")
+                              if d.is_dir() and d.parent.name != historie_fitu.REMOVED), reverse=True)
             return self.obj(dict(
                 tic=tic, folder=str(star), groups=analysis_index(lib_stars(p), {tic[4:]}),
                 data=sorted({d.name for d in star.glob("data/*") if (knihovna.read_folder(d) / "metadata.json").is_file()},

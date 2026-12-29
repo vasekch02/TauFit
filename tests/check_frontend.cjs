@@ -69,13 +69,20 @@ const classStar={tic:'TIC_1',proposal:'C',final:'C',manual:null,quality:'good',p
         per_mode:[{series:'F1',P_LS:401,power:0.9,relation:'2P'}]}}},
   loo:{summary:'stabilní',created:'dnes',full:{P:200,x:60,e:0.2,delta_bic:9021,N:100,reduced_chi2:4},
     groups:[{group:'P1',series:['F1'],state:'předpověď potvrzena',P:201,x:59,e:0.21,delta_bic:4000,N:60,reduced_chi2:3.5,delta_P_sigma:0.5}]}};
+const fit=(name,state,extra)=>({ref:(state==='odebraný'?'odebrane':'orbita')+':120s/'+name,cadence:'120s',fit:name,state,rating:'',rating_note:'',image:false,created:'2026-01-01T00:00:00Z',modes:['F1','F2'],
+  P:100,sigma_P:1,x:50,sigma_x:2,e:0.1,sigma_e:0.05,delta_bic:900,chi2_red:1.1,N:80,segments:40,loo:'',kepler_vs_poly:20,relations:{},compare:null,...extra});
+let fits=[];
+const plotsDefault={amplitude:'percent',delay:'s',time:'btjd',frequency:'d',font:10,title:true,title_pm:'',title_orbit:'',tags:true,labels:{},app_warnings:true};
 const result=obj=>new Response(JSON.stringify(obj),{headers:{'Content-Type':'application/json'}});
 const req=async (url,opt)=>{
   const u=new URL(url,'http://127.0.0.1:8765/'),body=opt?.body?JSON.parse(opt.body):undefined;
   reqs.push({route:u.pathname,body,headers:opt?.headers});
   if(u.pathname==='/api/projects')return result({sever:proj});
   if(u.pathname==='/api/state')return result({paths:proj,tables:{},analysis_used:proj.analysis+'/vyber',candidate_path:proj.review+'/kandidati_pro_fit.csv',
-    data_exists:true,scoped_pm_exists:false,review_is_union:false,orbit_dirs:[proj.orbits],library});
+    data_exists:true,scoped_pm_exists:false,review_is_union:false,orbit_dirs:[proj.orbits],library,plots:{...plotsDefault},plots_default:plotsDefault,plots_labels:{time:'Time',delay:'Time delay'}});
+  if(u.pathname==='/api/plots')return result({plots:body.values});
+  if(u.pathname==='/api/fits')return result(body?{fits:1}:{tic:u.searchParams.get('tic'),fits,notes:['120s: F4 má zázněje']});
+  if(u.pathname==='/api/fits/cleanup')return result({fits:body.dry?3:2,stars:1,problems:[]});
   if(u.pathname==='/api/stars')return result({library:true,stars:[
     {tic:'TIC_1',data:'1765s',analysis:'1765s',imported:'',variability:'',review:'',orbits:0,archived:0},
     {tic:'TIC_22',data:'120s',analysis:'',imported:'',variability:'',review:'',orbits:0,archived:0}]});
@@ -272,6 +279,28 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'replot');assert.deepEqual(Object.keys(b.options),[]);assert.deepEqual(proj.targets,['22']);}
   await vm.runInContext("starAction('pm_replot')",ctx);
   {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'pm_replot');assert.deepEqual(Object.keys(b.options),[]);}
+  // Starší fity: přehled, porovnání, odebrání; nastavení grafů
+  {
+    const last=route=>reqs.findLast(r=>r.route===route&&r.body).body, buttons=n=>[n,...n.children.flatMap(buttons)].filter(c=>c.tagName==='BUTTON');
+    const box=new Node('div'), ask=ctx.window.confirm, c={removed:['F4'],added:[],delta_P:0.5,delta_P_sigma:0.3,delta_x:0,delta_x_sigma:0,delta_e:0,delta_e_sigma:0,ref:'orbita:120s/fit_b'};
+    fits=[fit('fit_b','aktuální')];ctx.box=box;
+    await vm.runInContext("fitHistory('TIC_1',box,()=>{})",ctx);assert.match(text(box),/má jen aktuální fit/);assert.equal(buttons(box).length,0);
+    fits=[fit('fit_b','aktuální'),fit('fit_a','starší',{modes:['F1','F2','F4'],compare:c}),fit('fit_c','odebraný',{compare:c})];
+    await vm.runInContext("fitHistory('TIC_1',box,d=>{window.seen=d.fits.length;})",ctx);assert.equal(ctx.window.seen,3);
+    assert.deepEqual(buttons(box).map(b=>b.textContent),['Porovnat','Odebrat','Porovnat','Vrátit','Smazat natrvalo','Porovnání všech hvězd (CSV)']);
+    buttons(box)[0].onclick();assert.match(text(box),/Vyřazené módy: F4\..*F4 má zázněje/);
+    await buttons(box)[1].onclick();assert.deepEqual({...last('/api/fits')},{id:'sever',tic:'TIC_1',action:'remove',refs:['orbita:120s/fit_a']});
+    ctx.window.confirm=()=>false;await buttons(box)[4].onclick();assert.equal(last('/api/fits').action,'remove','bez potvrzení se nemaže');
+    ctx.window.confirm=()=>true;await buttons(box)[4].onclick();assert.deepEqual([last('/api/fits').action,...last('/api/fits').refs],['delete','odebrane:120s/fit_c']);
+    vm.runInContext("starChecked=new Set(['TIC_22'])",ctx);await x('fitsCleanup').onclick();
+    assert.deepEqual({...last('/api/fits/cleanup')},{id:'sever',tics:['TIC_22']});ctx.window.confirm=ask;
+    vm.runInContext('openPlots()',ctx);assert.equal(x('pl-amplitude').value,'percent');assert.equal(x('pl-tags').checked,true);
+    x('pl-delay').value='min';x('pl-app_warnings').checked=false;x('pll-delay').value='O − C';
+    await x('plotsSave').onclick();const v=last('/api/plots').values;
+    assert.deepEqual([v.delay,v.font,v.app_warnings,v.labels.delay],['min',10,false,'O − C']);assert.equal(vm.runInContext('showsWarnings()',ctx),false);
+    await x('plotsSaveRedraw').onclick();assert.equal(last('/api/start').kind,'replot');
+    vm.runInContext('starChecked=new Set()',ctx);
+  }
   // Přehled nahoře, doporučený krok, řazení a pole Přidat hvězdy
   vm.runInContext(`starRows=[{tic:'TIC_1',next:'rate',next_text:'ohodnotit fit',issues:'',orbits:1,P_orb_days:300},{tic:'TIC_22',next:'review',next_text:'posoudit',issues:'',orbits:0},
     {tic:'TIC_3',next:'review',next_text:'posoudit',issues:'',orbits:1,P_orb_days:20}];starChecked=new Set();renderStars()`,ctx);
