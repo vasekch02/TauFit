@@ -307,15 +307,28 @@
         </section>
         <section class="card">
           <details class="advanced" id="sensBox"><summary>Obecná citlivost metody – simulace na umělých datech (volitelné, náročné)</summary>
-            <p class="muted fine">Jak velkou orbitu metoda spolehlivě najde – obecně, ne jen u jedné hvězdy. Simuluje se v bezrozměrných veličinách: <b>Q = x·√(N/2)/σ_τ</b> (síla signálu vůči šumu zpoždění; očekávané Δχ² ≈ Q²) a <b>P/T</b> (perioda vůči délce pozorování). Šablony pozorování (základna, délka segmentu, počet módů, pokrytí dat) se odvodí ze vzorku. Do umělých dat se vloží orbita a proběhne stejné hledání jako u fitu; detekce = ΔBIC nad prahem třídy B. Výsledek: mapa úspěšnosti detekce a pro každou hvězdu limit <b>x₉₀</b> – nejmenší orbita, kterou by metoda u jejích dat našla v 90 % případů (podle jejího N, σ_τ, základny a pokrytí; v režimu přeškálovaných chyb s σ_τ·√χ²_red).</p>
-            <p class="muted fine">Jedna realizace trvá zhruba jako jeden orbitální fit; výchozí nastavení je asi 1300 realizací. Nejdřív spusť <b>pilot</b> (odhad času). Přerušený běh se stejným nastavením pokračuje; když jsou simulace hotové, nové spuštění jen přepočítá limity hvězd (např. po změně režimu chyb nebo po nových analýzách). Ověř to simulací citlivosti na datech 2–3 konkrétních hvězd (Monte Carlo v detailu hvězdy).</p>
+            <p class="muted">Zkouška, jak moc se dá hledání orbit věřit. TauFit si vymyslí data, u kterých zná správnou odpověď, a pustí na ně stejné hledání jako na skutečné hvězdy:</p>
+            <ol class="muted sens-steps">
+              <li>vytvoří umělá zpoždění – segmenty s náhodnými mezerami, několik módů, náhodný šum,</li>
+              <li>přidá orbitu známé velikosti a periody (a u části dat schválně <b>žádnou</b>),</li>
+              <li>nechá orbitu hledat a porovná výsledek s tím, co tam opravdu bylo.</li>
+            </ol>
+            <p class="muted">Z mnoha opakování vyjde, jak velkou orbitu metoda spolehlivě najde, jestli najde i správnou periodu a jak často „najde“ orbitu tam, kde žádná není. Tvoje hvězdy do simulace nevstupují a nic se na nich nemění.</p>
             <div class="fields">
-              <label>Opakování v každé buňce mřížky<input id="sensReps" type="number" min="1" max="200" value="6"></label>
+              <label>Tvar pozorování<select id="sensShape"><option value="general">obecný (čísla vpravo)</option><option value="sample">podle mediánů mého projektu</option></select></label>
+              <label>Délka pozorování [d]<input id="sensT" type="number" min="100" max="5000" value="800"></label>
+              <label>Délka segmentu [d]<input id="sensW" type="number" min="1" max="60" step="0.5" value="10"></label>
+              <label>Počet módů<input id="sensM" type="number" min="1" max="8" value="3"></label>
+              <label title="Vyšší počet později naváže na hotový běh.">Opakování<input id="sensReps" type="number" min="1" max="200" value="10"></label>
               <label>Pracovníci (jádra)<input id="sensWorkers" type="number" min="1" value="1"></label>
-              <label>Semínko<input id="sensSeed" type="number" min="0" value="1"></label>
-              <label class="check"><input id="sensEcc" type="checkbox" checked> i výstředné orbity (e = 0,5)</label>
+              <label title="Jiné číslo = jiná náhodná data.">Semínko<input id="sensSeed" type="number" min="0" value="1"></label>
             </div>
-            <div class="row actions"><button id="sensPilot" class="outline tiny">Pilot: odhad času (3 realizace)</button><button id="sensRun" class="primary tiny">Spustit simulace</button><button id="sensReload" class="outline tiny">Načíst výsledky</button><button data-open="sensitivity" class="text-btn">Otevřít složku výstupů</button></div>
+            <div class="row">
+              <label class="check"><input id="sensEcc" type="checkbox"> i výstředné orbity (e = 0,5; skoro dvakrát delší)</label>
+              <label class="check"><input id="sensStars" type="checkbox"> převést výsledek i na hvězdy projektu</label>
+            </div>
+            <p class="muted fine">Nejdřív spusť <b>pilot</b> – odhadne čas. Běh jde kdykoliv zastavit a se stejným nastavením dokončit. Když pak zvýšíš počet opakování, přidají se jen chybějící. Deset opakování stačí na celkový výsledek, na mapu podle periody je lepší 20 a víc.</p>
+            <div class="row actions"><button id="sensPilot" class="outline tiny">Pilot: odhad času (12 realizací)</button><button id="sensRun" class="primary tiny">Spustit simulace</button><button id="sensReload" class="outline tiny">Načíst výsledky</button><button data-open="sensitivity" class="text-btn">Otevřít složku výstupů</button></div>
             <p id="sensHint" class="muted fine"></p>
             <div id="sensBody"></div>
           </details>
@@ -329,6 +342,7 @@
           <div id="classFigure" hidden><img id="classPlot" class="science-plot" alt="Orbitální fit použitý pro klasifikaci"></div>
           <div class="manual-verdict">
             <h3>Ruční verdikt</h3>
+            <div id="verdictRisks"></div>
             <div class="fields">
               <label>Konečná třída<select id="verdictClass"><option value="">— bez ručního verdiktu (platí návrh) —</option></select></label>
               <label>Metoda<input id="verdictMethod" maxlength="200" placeholder="např. kontrola grafů zpoždění a reziduí"></label>

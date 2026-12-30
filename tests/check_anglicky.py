@@ -138,6 +138,17 @@ def main():
         cz = "; ".join(V.label_mode(metrics, group)); en = EN.translate(cz)
         assert not EN.CZECH.search(en) and EN.cesky(en) == cz and EN.cesky(cz) == cz, (cz, en, EN.cesky(en))
     print("[6] variability labels: English in files, Czech in the app")
+    # 7) spojené podmínky: šablona „{} % od {} d“ smí zachytit už přeložený kus (dřív pád exportu nebo ztracený text)
+    year = "Perioda není blízko ½, 1 nebo 2 let (cyklus pozorování TESS) [0.8 % od 365.25 d vs ≥ 5.000 %]"
+    en = "Period is not close to ½, 1 or 2 years (TESS observing cycle) [0.8 % from 365.25 d vs ≥ 5.000 %]"
+    others = ["x/σx (třída A) [132.5 vs ≥ 5.000]", "Bez nesouhlasu ruční kontroly (revize PM, hodnocení fitu) [žádný vs žádný]",
+              "Nejdelší segment vůči orbitální periodě [12.5 % P vs ≤ 10.000 % P]", "Největší mezera v orbitální fázi [0.53 vs ≤ 0.350]"]
+    for k in range(1, len(others) + 1):
+        for text in ("; ".join([*others[:k], year]), "; ".join([year, *others[:k]]), "; ".join([others[k - 1], year])):
+            out = EN.translate(text)
+            assert en in out and not EN.CZECH.search(out) and not EN.HELD.search(out) and out.count("; ") == text.count("; "), (text, out)
+    assert EN.translate("\ue005 x; třída A") == "\ue005 x; třída A"        # cizí zástupný znak nesmí shodit export
+    print("[7] joined conditions with nested templates")
     print("Anglické výstupy ověřeny.")
 
 

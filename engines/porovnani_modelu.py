@@ -104,11 +104,39 @@ PLOT_STYLE = {"přímka": ("Line", "#8a8a8a", "--", 1.6), "polynom 2": ("Polynom
               "Kepler": ("Keplerian orbit", "#111111", "-", 2.2)}
 
 
-def plot_models(F, data, result, table, fits, output, title):
-    """Zpoždění a všechny modely v jednom grafu, pod ním zbytky po každém modelu. Jen kreslí spočtené fity.
+CADENCE_COLORS = ("#5a6064", "#e2703a", "#7b52ab", "#2a9d8f")
+PLOT_VERSION = 2          # 2: každý model nahoře se svými body (verze 1 kreslila křivky posunuté mimo body)
 
-    Od dat i křivek je odečten H0 (posun a trend každé série), aby šly módy položit přes sebe. Zbytky jsou
-    přesné; křivka nahoře je průměr přes série (jejich posuny a trendy se u každého modelu mírně liší)."""
+
+def own_view(F, data, result, model, fits, grid):
+    """(body, křivka na grid, zbytky) v souřadnicích jednoho modelu.
+
+    Posun a trend si každý model fituje u každé série zvlášť, a každému vyjdou jinak. Od bodů se proto odečtou
+    právě přímky tohoto modelu; pak křivka prochází body i u kadencí, které se časově nepřekrývají."""
+    if model == "Kepler":
+        p = result.parameters
+        own_lines = data.nuisance_design(result.drift) @ p[5:]
+        residual = data.tau - result.predict(data)
+        curve = F.ltte_model(grid, *p[:5], 0., t_ref=data.t_ref)
+    else:
+        design, coef = fits[model]
+        n = min(len(coef), len(data.modes) * (2 if result.drift else 1))
+        own_lines = design[:, :n] @ coef[:n]
+        residual = data.tau - design @ coef
+        x = (grid - data.t_ref) / max(data.span / 2, 1e-9)
+        first = 2 if result.drift else 1
+        curve = sum((c * x ** (first + i) for i, c in enumerate(coef[n:])), np.zeros_like(grid))
+    points = data.tau - own_lines
+    if model != "Kepler" and result.drift and np.any(curve):
+        # Rozdělení „přímka série + polynom“ není jednoznačné: společnou přímku polynomu odečíst od bodů i křivky stejně.
+        line = np.polyfit(data.time - data.t_ref, points - residual, 1)
+        points = points - np.polyval(line, data.time - data.t_ref)
+        curve = curve - np.polyval(line, grid - data.t_ref)
+    return points, curve, residual
+
+
+def plot_models(F, data, result, table, fits, output, title):
+    """Nahoře orbita a nejlepší hladký model, každý se svými body; dole zbytky po každém modelu. Jen kreslí spočtené fity."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -119,95 +147,73 @@ def plot_models(F, data, result, table, fits, output, title):
     signed = f"{table['kepler_vs_poly']:+.1f}".replace("-", "−")
     rows = {r["model"]: r for r in table["models"]}
     shown = [m for m in PLOT_STYLE if m == "Kepler" or m in fits]
+    looks = dict(PLOT_STYLE, konstanta=("Constant", "#8a8a8a", ":", 1.6))
     h0 = next(r for r in table["models"] if r.get("h0"))
-    h0_pred = fits[h0["model"]][0] @ fits[h0["model"]][1]
     grid = np.linspace(np.min(data.time), np.max(data.time), 2000)
-    rel = grid - data.t_ref
-    share = np.bincount(data.mode_index, minlength=len(data.modes)) / len(data.rows)
-    scale = max(data.span / 2, 1e-9)
+    views = {m: own_view(F, data, result, m, fits, grid) for m in dict.fromkeys([*shown, table["best_poly"]])}
 
-    def common_line(prediction):
-        """Rozdíl posunů a trendů proti H0: přímka každé série, zprůměrovaná podle počtu měření."""
-        total = np.zeros_like(grid)
-        for j, weight in enumerate(share):
-            at = data.mode_index == j
-            x = data.time[at] - data.t_ref
-            total += weight * np.polyval(np.polyfit(x, prediction[at], 1 if len(np.unique(x)) > 1 else 0), rel)
-        return total
-
-    curves, residuals = {}, {}
-    for m in shown:
-        if m == "Kepler":
-            p = result.parameters
-            pred = result.predict(data)
-            smooth = pred - data.nuisance_design(result.drift) @ p[5:]
-            curve = F.ltte_model(grid, *p[:5], 0., t_ref=data.t_ref)
-        else:
-            design, coef = fits[m]
-            pred = design @ coef
-            degree = rows[m].get("degree", 1)
-            powers = range(2, degree + 1)
-            own = coef[len(coef) - len(powers):] if len(powers) else np.zeros(0)
-            smooth = design[:, len(coef) - len(powers):] @ own if len(powers) else np.zeros(len(data.rows))
-            curve = sum((c * (rel / scale) ** q for c, q in zip(own, powers)), np.zeros_like(grid))
-        curves[m] = curve + common_line(pred - smooth - h0_pred)
-        residuals[m] = data.tau - pred
-
-    # vážený průměr módů v segmentu: společné zpoždění je pak vidět i mezi rozptýlenými body
+    # vážený průměr módů v segmentu (zvlášť v každé kadenci): společné zpoždění je vidět i mezi rozptýlenými body
+    names = [str(m).partition(":")[0] if ":" in str(m) else "" for m in data.modes]
+    cadences = list(dict.fromkeys(names))
+    cadence = np.array([cadences.index(n) for n in names])[data.mode_index]
     weight = 1 / data.sigma ** 2
-    times, at = np.unique(data.time, return_inverse=True)
+    keys, at = np.unique(np.column_stack([cadence, data.time]), axis=0, return_inverse=True)
+    at = np.asarray(at).reshape(-1)
     total = np.bincount(at, weight)
     mean = lambda y: np.bincount(at, weight * y) / total
-    detrended = data.tau - h0_pred
 
     def points(ax, y):
+        average = mean(y)
         ax.plot(st.t(data.time), st.tau(y), "o", ms=2.6, color="#b9bec2", mew=0, label="Single modes", zorder=1)
-        ax.errorbar(st.t(times), st.tau(mean(y)), yerr=st.tau(1 / np.sqrt(total)), fmt="o", ms=3.6, color="#5a6064", elinewidth=.7,
-                    label="Mean of modes", zorder=2)
+        for i, name in enumerate(cadences):
+            sel = keys[:, 0] == i
+            ax.errorbar(st.t(keys[sel, 1]), st.tau(average[sel]), yerr=st.tau(1 / np.sqrt(total[sel])), fmt="o", ms=3.6, elinewidth=.7,
+                        color=CADENCE_COLORS[i % len(CADENCE_COLORS)], label="Mean of modes" + (f", {name}" if len(cadences) > 1 else ""), zorder=2)
 
-    def limits(ax, series):
+    def limits(ax, series, curve=None):
         lo, hi = np.percentile(np.concatenate(series), [.5, 99.5])
-        inner = np.concatenate([mean(y) for y in series])
+        inner = np.concatenate([mean(y) for y in series] + ([curve] if curve is not None else []))
         lo, hi = min(lo, inner.min()), max(hi, inner.max())
-        pad = .12 * max(hi - lo, 1e-9)
+        pad = .08 * max(hi - lo, 1e-9)
         ax.set_ylim(st.tau(lo - pad), st.tau(hi + pad))
+
+    def quality(m):
+        gain = "H0" if rows[m].get("h0") else f"ΔBIC vs H0 = {rows[m]['delta_bic_vs_H0']:+.1f}".replace("-", "−")
+        return gain, rf"$\chi^2_\nu$ = {rows[m]['chi2'] / max(len(data.rows) - rows[m]['k'], 1):.2f}"
 
     with plt.rc_context({"font.size": st.font, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#8a8a8a"}):
         fig = plt.figure(figsize=(15, 8.6), constrained_layout=True)
-        spec = fig.add_gridspec(2, len(shown), height_ratios=(1.55, 1))
-        top = fig.add_subplot(spec[0, :])
-        points(top, detrended)
-        for m in shown:
-            name, color, style, width = PLOT_STYLE[m]
-            label = name + (" (H0)" if rows[m].get("h0") else "")
-            top.plot(st.t(grid), st.tau(curves[m]), color=color, ls=style, lw=width, label=label, zorder=4 if m == "Kepler" else 3)
-        limits(top, [detrended])
+        upper, lower = fig.subfigures(2, 1, height_ratios=(1.45, 1))
         removed = "zero point and trend" if h0.get("degree") == 1 else "zero point"
-        top.set(xlabel=st.label("time", "time"), ylabel=st.label("orbit_delay", "delay", f"Delay − {removed} of each mode"))
-        top.legend(fontsize=st.size(9), ncol=len(shown) + 2 if st.font <= 11 else 4, loc="lower center", bbox_to_anchor=(.5, 1), frameon=False)
-        first = None
-        for i, m in enumerate(shown):
-            ax = fig.add_subplot(spec[1, i], sharex=top, sharey=first)
-            points(ax, residuals[m])
+        pair = upper.subplots(1, 2, sharex=True)
+        for ax, m, lead in ((pair[0], "Kepler", ""), (pair[1], table["best_poly"], "Best smooth model: ")):
+            values, curve, _ = views[m]
+            name, color, style, width = looks[m]
+            points(ax, values)
+            ax.plot(st.t(grid), st.tau(curve), color=color, ls=style, lw=max(2.2, min(width, 2.8)), label=name, zorder=4)
+            limits(ax, [values], curve)
+            gain, chi = quality(m)
+            ax.set_title(lead + (name.lower() if lead else name) + f"   ({gain},  {chi})", fontsize=st.size(10.5))
+            ax.set_xlabel(st.label("time", "time"))
+            ax.legend(fontsize=st.size(8.5), ncol=4, loc="upper center", bbox_to_anchor=(.5, -.12), frameon=False, columnspacing=1.2, handletextpad=.5)
+        pair[0].set_ylabel(st.label("orbit_delay", "delay", f"Delay − {removed} of each mode"))
+        below = lower.subplots(1, len(shown), sharex=True, sharey=True, squeeze=False)[0]
+        for i, (ax, m) in enumerate(zip(below, shown)):
+            points(ax, views[m][2])
             ax.axhline(0, color=PLOT_STYLE[m][1], ls=PLOT_STYLE[m][2], lw=1.6, zorder=3)
-            gain = "H0" if rows[m].get("h0") else f"ΔBIC vs H0 = {rows[m]['delta_bic_vs_H0']:+.1f}".replace("-", "−")
-            dof = len(data.rows) - rows[m]["k"]
-            ax.set_title(f"{PLOT_STYLE[m][0]}\n{gain}" + (",  " if st.font <= 10 else "\n") + rf"$\chi^2_\nu$ = {rows[m]['chi2'] / max(dof, 1):.2f}", fontsize=st.size(9.5))
+            gain, chi = quality(m)
+            ax.set_title(f"{PLOT_STYLE[m][0]}\n{gain}" + (",  " if st.font <= 10 else "\n") + chi, fontsize=st.size(9.5))
             ax.set_xlabel(st.label("time", "time"))
             st.ticks(ax, nbins=3 if st.time == "year" else 4)
-            if first is None:
-                first = ax
-                ax.set_ylabel(st.label("residual", "delay", "Data − model"))
-                limits(ax, [residuals[k] for k in shown])
-            else:
-                ax.tick_params(labelleft=False)
-        for ax in fig.axes:
+        below[0].set_ylabel(st.label("residual", "delay", "Data − model"))
+        limits(below[0], [views[m][2] for m in shown])
+        for ax in [*pair, *below]:
             ax.grid(alpha=.18)
-        best = PLOT_STYLE.get(table["best_poly"], ("constant",))[0].lower()
-        tic, _, cadence = str(title).partition("/")
+        best = looks[table["best_poly"]][0].lower()
+        tic, _, cad = str(title).partition("/")
         p = result.parameters
         heading = st.heading("orbit", f"{title} | orbit vs best smooth model ({best}): ΔBIC = {signed} (positive = orbit is better; formal errors)",
-                             tic=tic.replace("_", " ").strip(), cadence=cadence.strip(), P=f"{p[0]:.4f} d", e=f"{p[2]:.3f}",
+                             tic=tic.replace("_", " ").strip(), cadence=cad.strip(), P=f"{p[0]:.4f} d", e=f"{p[2]:.3f}",
                              x=f"{p[1]:.2f} s", chi2=f"{rows['Kepler']['chi2'] / max(len(data.rows) - rows['Kepler']['k'], 1):.2f}")
         if heading:
             fig.suptitle(heading, fontsize=st.size(11.5))
@@ -308,7 +314,7 @@ def run_star(project, tic, rules=None, star_rows=None):
     historie_fitu.keep_older(folder, tic, out["fit"])         # výsledek předchozího fitu zůstane pro porovnání
     try:
         plot_models(F, timing, result, out, fits, folder / f"{tic}.png", f"{tic} / {payload.get('cadence', '')}")
-        out["plot"] = True
+        out.update(plot=True, plot_version=PLOT_VERSION)
     except Exception as exc:                # bez grafu je výsledek pořád platný
         out["plot"] = False
         print(f"[MODELY] {tic}: graf nejde vykreslit: {exc}", flush=True)

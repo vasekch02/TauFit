@@ -141,7 +141,7 @@ async function request(path, body) {
   try { resp=await fetch(path,opt); }
   catch(e) {
     // Program za oknem neběží (byl ukončen nebo spadl): srozumitelná zpráva místo „Failed to fetch“.
-    throw new Error('Spojení s TauFitem se přerušilo – program pravděpodobně už neběží. Zavři toto okno a spusť TauFit znovu z ikony. Rozpracované výpočty zůstaly uložené.');
+    throw new Error('TauFit neodpověděl. Zkus akci znovu; když se hláška opakuje u všeho, program už neběží – zavři okno a spusť TauFit z ikony. Hotové výpočty zůstaly uložené.');
   }
   if(!resp.ok) {
     let details;
@@ -1114,7 +1114,7 @@ $('classExport').onclick=guard(exportClasses);
 $('classRules').onclick=guard(openRules);
 $('verdictSave').onclick=guard(saveVerdict);
 $('statReload').onclick=guard(loadStats);
-$('sensPilot').onclick=guard(()=>startSensitivity(3));$('sensRun').onclick=guard(()=>startSensitivity(0));$('sensReload').onclick=guard(loadSensitivity);
+$('sensPilot').onclick=guard(()=>startSensitivity(12));$('sensShape').onchange=sensShapeChanged;$('sensRun').onclick=guard(()=>startSensitivity(0));$('sensReload').onclick=guard(loadSensitivity);
 $('sensBox').addEventListener('toggle',()=>{if($('sensBox').open&&!sensLoaded) loadSensitivity().catch(error);});
 try { $('sensWorkers').value=String(Math.max(1,(navigator.hardwareConcurrency||2)-2)); } catch(e) {}
 $('statRun').onclick=guard(()=>start('stats',{min_segments:Number(fieldValue('statMinSeg')),bootstrap:Number(fieldValue('statBoot')),seed:Number(fieldValue('statSeed'))}));
@@ -1409,6 +1409,18 @@ function classSummaryView(d) {
   list('Nesplněno',bad,'bad');list('Zatím nevyhodnoceno',rest,'unknown');
   if(!bad.length&&!rest.length) $('classFails').append(el('p','Všechny podmínky i kontroly orbity jsou splněné.','status-ok'));
 }
+// Falešná perioda: přímo u ručního verdiktu, jen upozornění (třídu nemění).
+function verdictRisksView(ev) {
+  const box=$('verdictRisks');box.replaceChildren();
+  if(!ev) return;
+  const risks=ev.period_risks||[];
+  if(risks.length) {
+    const u=el('ul');for(const r of risks) u.append(el('li',r));
+    const note=el('div',undefined,'fail-list bad');note.append(el('strong','Než uložíš verdikt, ověř, že perioda není falešná'),u);box.append(note);
+  } else box.append(el('p','Kontroly falešné periody: bez nálezu.','muted fine'));
+  if((ev.nyquist_missing||[]).length) box.append(el('p','Bez Kontroly Nyquistu (analýza ji neobsahuje a frekvenci nepotvrzuje jiná kadence): '+ev.nyquist_missing.join(', ')+'.','muted fine'));
+  if(!ev.models) box.append(el('p','Rytmus měření a periodogram zatím nejsou zkontrolované. Spusť Porovnat modely.','muted fine'));
+}
 async function showClass(tic) {
   const gen=++classGeneration, stay=$('classDetail').hidden?null:holdPlace($('classDetail'));
   classShown=tic;classRecord=null;
@@ -1439,6 +1451,7 @@ async function showClass(tic) {
   $('verdictInfo').textContent=d.manual?'Uloženo '+stamp(d.manual.zmeneno)+' (pravidla '+d.manual.verze_pravidel+', návrh tehdy '+d.manual.navrh_aplikace+')':'';
   const body=$('classBody');body.replaceChildren();
   const ev=d.evaluation;
+  verdictRisksView(ev);
   classSummaryView(d);
   for(const k of ['classLoo','classModels','mcPilot','mcRun']) $(k).disabled=!d.fit;
   let into=body;                                         // kam se právě skládá obsah (rozbalovací sekce)
@@ -1504,7 +1517,7 @@ async function showClass(tic) {
       const modelsUrl=endpoint('/api/classification/models-plot',{tic:d.tic});
       if(mv.plot) {
         const img=el('img');img.className='science-plot';img.alt='Přímka, polynomy a orbita ve zpoždění '+d.tic;
-        into.append(img,el('p','Nahoře zpoždění po odečtení posunu a trendu každého módu a všechny modely přes sebe (šedé body = jednotlivé módy, tmavé = jejich průměr v segmentu). Dole zbytky po každém modelu: co v nich ještě zůstává za tvar, to model nevysvětlil. ΔBIC v grafu platí pro surové chyby.','muted fine'),
+        into.append(img,el('p',mv.plot_version>=2?'Nahoře vlevo orbita, vpravo nejlepší hladký model. Každý má odečtené svoje vlastní přímky jednotlivých sérií, proto se body v obou grafech trochu liší. Světlé body = jednotlivé módy, tmavší = jejich průměr v segmentu, barva = kadence. Dole zbytky po každém modelu: co v nich ještě zůstává za tvar, to model nevysvětlil. ΔBIC v grafu platí pro surové chyby.':'Graf je ze starší verze: nahoře můžou být křivky u spojených kadencí posunuté mimo body (spodní řada a čísla platí). Spusť znovu Porovnat modely, graf se překreslí.',mv.plot_version>=2?'muted fine':'notice warn'),
           button('Stáhnout graf',guard(()=>download(modelsUrl,d.tic+'_models.png'))));
         request(modelsUrl).then(r=>r.blob()).then(b=>{img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b);})
           .catch(()=>img.replaceWith(el('p','Graf modelů se nepodařilo načíst. Spusť Porovnat modely znovu.','muted')));
@@ -1720,15 +1733,39 @@ async function loadStats() {
 }
 // ---------- Obecná citlivost metody ----------
 let sensFolder='', sensUrls=[], sensLoaded=false;
+function sensShapeChanged() {for(const n of ['sensT','sensW','sensM']) $(n).disabled=$('sensShape').value==='sample';}
 function sensOptions(pilot) {
-  return {reps:Number(fieldValue('sensReps')),workers:Number(fieldValue('sensWorkers')),seed:Number(fieldValue('sensSeed')),
-          eccentric:checked('sensEcc'),pilot};
+  const o={reps:Number(fieldValue('sensReps')),workers:Number(fieldValue('sensWorkers')),seed:Number(fieldValue('sensSeed')),
+          eccentric:checked('sensEcc'),stars:checked('sensStars'),shape:fieldValue('sensShape')||'general',pilot};
+  if(o.shape!=='sample') Object.assign(o,{baseline:Number(fieldValue('sensT')),segment:Number(fieldValue('sensW')),modes:Number(fieldValue('sensM'))});
+  return o;
 }
 async function startSensitivity(pilot) {
   const o=sensOptions(pilot);
   if(!(o.reps>=1)||!(o.workers>=1)) throw new Error('Zadej počet opakování a pracovníků.');
-  if(!pilot&&!window.confirm('Spustit obecnou simulaci citlivosti ('+o.workers+' pracovníků)?\n\nJedna realizace trvá zhruba jako jeden orbitální fit; výchozí běh má asi 1300 realizací a může trvat hodiny. Odhad dá pilot. Přerušený běh lze se stejným nastavením dokončit později.')) return;
+  if(!pilot&&!window.confirm('Spustit obecnou simulaci citlivosti ('+o.workers+' pracovníků, '+o.reps+' opakování)?\n\nMůže trvat i hodiny; odhad dá pilot. Přerušený běh lze se stejným nastavením dokončit později.')) return;
   await start('sensitivity',o);
+}
+const percent=v=>v==null?'—':human(100*v,v>0&&v<0.1?2:3)+' %';
+function sensQ(r,k='Q90') {      // „11,2 (10,5–12,0)“
+  if(!r||r[k]==null) return '—';
+  const f=r[k+'_flag'],ci=r[k+'_ci95'];
+  if(f==='>') return 'nedosaženo do '+human(r[k],3);
+  return (f==='≤'?'≤ ':'')+human(r[k],3)+(ci&&!f?' ('+human(ci[0],3)+'–'+human(ci[1],3)+')':'');
+}
+function sensCalculator(all) {   // převod na sekundy pro zadané N a σ
+  const box=el('div','','fields sens-calc'),out=el('p','','reason');
+  const field=(label,id,value)=>{const l=el('label',label),i=el('input');i.type='number';i.min='1';i.id=id;i.value=value;i.oninput=show;l.append(i);box.append(l);return i;};
+  const n=field('Počet měření zpoždění N','sensCalcN','100'),s=field('Typická chyba zpoždění σ [s]','sensCalcS','35');
+  function show() {
+    const N=Number(n.value),sig=Number(s.value);
+    if(!(N>0)||!(sig>0)) {out.textContent='';return;}
+    const x=k=>all[k]==null||all[k+'_flag']==='>'?null:all[k]*sig/Math.sqrt(N/2);
+    out.textContent='Nejmenší spolehlivě nalezená orbita: a₁ sin i / c ≈ '+human(x('Q90'),3)+' s'+
+      (x('Q90_period')==null?'':'; i se správnou periodou ≈ '+human(x('Q90_period'),3)+' s')+'.';
+  }
+  show();
+  return [box,out];
 }
 async function loadSensitivity() {
   const epoch=projectEpoch;
@@ -1739,34 +1776,57 @@ async function loadSensitivity() {
   for(const u of sensUrls) URL.revokeObjectURL(u);sensUrls=[];
   const m=d.summary;
   if(!m) {$('sensHint').textContent='Simulace zatím neproběhla. Začni pilotem.';return;}
+  const old=!m.false_alarms;       // výsledek simulace z verze do 1.23
   $('sensHint').textContent='Běh '+m.run+' · '+m.created+' · '+human(m.done)+' z '+human(m.planned)+' realizací'+
     (m.complete?'':' (neúplné – spusť znovu se stejným nastavením, pokračuje)')+' · detekce ΔBIC > '+human(m.threshold,3)+
-    ' · chyby '+(m.rescale_errors?'přeškálované podle χ²_red':'surové')+' · limity pro '+human(m.sample.hvezd)+' hvězd'+
-    (m.seconds_per_realization?' · '+human(m.seconds_per_realization,3)+' s na realizaci, celý běh ≈ '+human(m.estimate_hours_all,2)+' h':'');
+    (old||!m.seconds_per_realization?'':' · '+human(m.seconds_per_realization,3)+' s na realizaci'+
+      (m.complete?'':', zbývá ≈ '+human(m.estimate_hours_left,2)+' h (pracovníků: '+human(m.workers)+')'));
   for(const w of m.warnings||[]) body.append(el('p',w,'notice warn'));
-  body.append(el('h3','Šablony pozorování (odvozené ze vzorku)'),makeTable(['Šablona'],m.templates.map(t=>({'Šablona':t.label}))));
-  const pts=[...new Set(m.q_table.map(r=>r.PT))].sort((a,b)=>a-b);
-  for(const e of [...new Set(m.q_table.map(r=>r.e))]) {
-    const cols=['P/T',...m.templates.map(t=>'pokrytí '+Math.round(100*t.coverage)+' %')];
-    body.append(el('h3','Potřebné Q pro 90% detekci (e = '+human(e,2)+')'),makeTable(cols,pts.map(pt=>Object.fromEntries([['P/T',human(pt,3)],
-      ...m.templates.map((t,i)=>{const r=m.q_table.find(x=>x.template===t.id&&x.PT===pt&&x.e===e);
-        return [cols[i+1],!r||r.Q90==null?'—':(r.Q90_flag||'')+human(r.Q90,3)];})]))));
+  if(old) {
+    body.append(el('p','Tento výsledek je ze starší verze simulace. Vkládala i periody, které hledání vůbec neprochází, takže část nul v mapě nic neznamená. Do práce ho nepoužívej a spusť novou simulaci; starý běh zůstane ve své složce.','notice warn'));
+    return;
   }
-  body.append(el('p','Q = x·√(N/2)/σ_τ, limit hvězdy x₉₀ = Q₉₀ · σ_τ / √(N/2). „>“ = 90 % nedosaženo ani při největším Q (typicky perioda mimo rozsah hledání, P > T/2); „≤“ = dosaženo už při nejmenším Q. Neúspěšné hledání se počítá jako nenalezená orbita.','muted fine'));
-  const fmtIqr=v=>v?human(v[0],3)+' – '+human(v[1],3):'—';
-  body.append(el('h3','Nejmenší spolehlivě detekovatelná orbita podle tříd (nejcitlivější kadence každé hvězdy)'),
-    makeTable(['Třída','hvězd','x₉₀ při P = 100 d: medián [s]','kvartily [s]','x₉₀ při P = 200 d: medián [s]','kvartily [s] '],
-      m.classes.map(c=>({'Třída':c.trida,'hvězd':c.hvezd,'x₉₀ při P = 100 d: medián [s]':human(c.x90_P100d_median_s,3),'kvartily [s]':fmtIqr(c.x90_P100d_kvartily_s),
-        'x₉₀ při P = 200 d: medián [s]':human(c.x90_P200d_median_s,3),'kvartily [s] ':fmtIqr(c.x90_P200d_kvartily_s)}))));
+  const e0=m.params.e_grid[0],find=(t,bin='',e=e0)=>m.q_table.find(r=>r.template===t&&r.bin===bin&&r.e===e),all=find('all');
+  const nul=m.false_alarms.find(r=>r.template==='all');
+  if(m.done<m.planned/2) body.append(el('p','Zatím je hotová jen menší část, čísla níž jsou předběžná.','notice warn'));
+  body.append(el('h3','Co z toho plyne'));
+  const list=el('ul','','sens-result');
+  if(all&&all.Q90!=null) list.append(el('li',all.Q90_flag==='>'?'Ani nejsilnější zkoušená orbita (Q = '+human(all.Q90,3)+') se nenašla v 90 % případů.':
+    'Orbitu metoda najde v 90 % případů, když je síla signálu Q aspoň '+sensQ(all)+'.'));
+  if(all&&all.Q90_period!=null) list.append(el('li',all.Q90_period_flag==='>'?'Správnou periodu (do 10 %) nenašla v 90 % případů ani při Q = '+human(all.Q90_period,3)+'.':
+    'I se správnou periodou (do 10 %) ji najde od Q = '+sensQ(all,'Q90_period')+'.'));
+  if(nul) list.append(el('li','Když v datech žádná orbita není, ΔBIC > '+human(m.threshold,3)+' ji přesto ohlásí v '+human(nul.hits)+' z '+human(nul.n)+' případů (95% interval '+
+    percent(nul.rate_ci95[0])+' až '+percent(nul.rate_ci95[1])+').'));
+  body.append(list,el('p','Q říká, kolikrát je orbita silnější než šum po složení všech měření: Q = x·√(N/2)/σ. Čísla v závorce jsou 95% interval – zužují se s počtem opakování.','muted fine'));
+  if(all&&all.Q90!=null&&all.Q90_flag!=='>') body.append(el('h3','Převod na sekundy pro konkrétní data'),...sensCalculator(all));
+  body.append(el('h3','Podle množství mezer v datech'),makeTable(['Pokrytí dat','N','Hledané periody','Q pro 90% nalezení','Q pro 90% nalezení se správnou periodou','Falešné detekce'],
+    m.templates.flatMap(t=>m.params.e_grid.map(e=>{const r=find(t.id,'',e),z=m.false_alarms.find(x=>x.template===t.id);
+      return {'Pokrytí dat':Math.round(100*t.coverage)+' %'+(m.params.e_grid.length>1?', e = '+human(e,2):''),'N':human(t.N),'Hledané periody':human(t.P_min,3)+'–'+human(t.P_max,3)+' d',
+        'Q pro 90% nalezení':sensQ(r),'Q pro 90% nalezení se správnou periodou':sensQ(r,'Q90_period'),'Falešné detekce':z?human(z.hits)+' z '+human(z.n):'—'};}))));
+  const captions={'krivka_detekce.png':'Vlevo: kolik vložených orbit se našlo podle jejich síly. Vpravo: kolik z nich mělo i správnou periodu. Šedý čtverec u nuly jsou data bez orbity.',
+    'mapa_detekce.png':'Totéž rozdělené podle periody (P/T = perioda vůči délce pozorování). Čísla jsou procenta; šedá pole hledání neprochází, proto se nesimulují'+(m.complete?'.':', nebo ještě nejsou spočítaná.'),
+    'prevod_na_sekundy.png':'Nejmenší spolehlivě nalezená orbita v sekundách podle počtu měření N a jejich chyby σ.',
+    'limity.png':'Limity skutečných hvězd projektu při periodě 100 d.'};
   for(const name of m.grafy||[]) {
     try {
       const blob=await (await request(endpoint('/api/sensitivity/figure',{name}))).blob();
       if(epoch!==projectEpoch) return;
       const u=URL.createObjectURL(blob);sensUrls.push(u);
       const img=el('img');img.src=u;img.className='science-plot';img.alt=name;body.append(img);
+      if(captions[name]) body.append(el('p',captions[name],'muted fine'));
     } catch(e) {}
   }
-  body.append(el('p','Tabulky ve složce výstupů: limity_hvezd.csv (hvězda, nejcitlivější kadence, x₉₀ pro P/T a pro P = 50–400 d), limity_hvezd_kadence.csv, prahy_Q.csv, mapa_detekce.csv, vlastnosti_dat.csv. Bílý šum: v korelovaném šumu bývá citlivost horší.','muted fine'));
+  if((m.classes||[]).length) {
+    const fmtIqr=v=>v?human(v[0],3)+' – '+human(v[1],3):'—';
+    body.append(el('h3','Nejmenší spolehlivě nalezená orbita u hvězd projektu'),
+      makeTable(['Třída','hvězd','P = 100 d: medián [s]','kvartily [s]','P = 200 d: medián [s]','kvartily [s] '],
+        m.classes.map(c=>({'Třída':c.trida,'hvězd':c.hvezd,'P = 100 d: medián [s]':human(c.x90_P100d_median_s,3),'kvartily [s]':fmtIqr(c.x90_P100d_kvartily_s),
+          'P = 200 d: medián [s]':human(c.x90_P200d_median_s,3),'kvartily [s] ':fmtIqr(c.x90_P200d_kvartily_s)}))),
+      el('p','Chyby '+(m.rescale_errors?'přeškálované podle χ²_red':'surové')+'. Tabulka jednotlivých hvězd: limity_hvezd.csv. Prázdné místo = perioda mimo simulovaný rozsah dané hvězdy.','muted fine'));
+  }
+  const ratio=m.self_check&&m.self_check.ratio_median;
+  body.append(el('p',(ratio?'Kontrola výpočtu: nalezené Δχ² je '+human(ratio,3)+'násobek teoreticky očekávaného (má být blízko 1). ':'')+
+    'Co simulace nezkouší: korelovaný šum a vlastní změny pulsací. Ty falešných detekcí přidávají, takže skutečná spolehlivost je nižší; u důležitých hvězd na to je Monte Carlo v detailu hvězdy. Zkouší se samotné kritérium ΔBIC, ne celá pravidla tříd A a B.','muted fine'));
 }
 async function exportClasses() {
   say('Exportuji klasifikaci…');

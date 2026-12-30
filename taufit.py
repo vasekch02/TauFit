@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from urllib.parse import parse_qs, urlsplit
 
 BASE = Path(__file__).resolve().parent
@@ -45,7 +46,7 @@ import okno
 DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
 PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
 # TESS: 2 min, 200 s, 10 min; Kepler: long cadence (29.4 min) a short cadence (58.8 s).
-VERSION = "1.23.0"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
+VERSION = "1.24.0"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
 CADENCES = {"120", "200", "600", "1765", "59"}
 FIT_FILES = set(orbit_gallery.FILES) | {"kontrola_kadenci.csv", "periodogram.csv"}
 CAP = 12 * 1024 * 1024
@@ -873,14 +874,22 @@ def build_library(p, kind, o, url, target_file):
     if kind == "sensitivity":
         # Volitelné simulace na umělých datech (bezrozměrně); nic se nespouští samo.
         try:
-            reps, seed, workers, pilot = (int(o.get(k, d)) for k, d in (("reps", 6), ("seed", 1), ("workers", 1), ("pilot", 0)))
+            reps, seed, workers, pilot = (int(o.get(k, d)) for k, d in (("reps", 10), ("seed", 1), ("workers", 1), ("pilot", 0)))
+            shape = str(o.get("shape", "general"))
+            baseline, segment, modes = float(o.get("baseline", 800)), float(o.get("segment", 10)), int(o.get("modes", 3))
         except (ValueError, TypeError) as exc:
             raise Problem("Neplatné nastavení simulací.") from exc
         if not (1 <= reps <= 200 and 1 <= workers <= 256 and 0 <= pilot <= 100 and 0 <= seed < 2**32):
             raise Problem("Neplatný počet opakování, pracovníků, pilotních realizací nebo semínko.")
-        params = dict(reps=reps)
-        if o.get("eccentric") is False:
-            params["e_grid"] = [0.0]
+        if shape not in {"general", "sample"}:
+            raise Problem("Neplatný tvar pozorování.")
+        params = dict(reps=reps, shape=shape, star_limits=o.get("stars") is True, e_grid=[0.0, 0.5] if o.get("eccentric") is True else [0.0])
+        if shape == "general":
+            if not (100 <= baseline <= 5000 and 1 <= segment <= 60 and 1 <= modes <= 8):
+                raise Problem("Délka pozorování musí být 100–5000 d, segment 1–60 d a módů 1–8.")
+            if baseline < 16 * segment:
+                raise Problem(f"Pro segmenty po {segment:g} d je potřeba pozorování aspoň {16 * segment:g} d; kratší nedá hledání žádný rozsah period.")
+            params.update(baseline_d=baseline, segment_d=segment, modes=modes)
         return Command("citlivost_obecna.py", ["--project", str(lib_root(p)), "--seed", str(seed), "--workers", str(workers),
                                                "--pilot", str(pilot), "--params", json.dumps(params)],
                        lib_overview(p) / "kalibrace" / "obecna")
@@ -2175,6 +2184,15 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.obj({"error": str(exc)}, status)
             except (BrokenPipeError, ConnectionResetError):
+                return
+        except Exception as exc:       # chyba v programu: říct to, ne zavřít spojení (okno by hlásilo, že TauFit neběží)
+            detail = traceback.format_exc()
+            print(f"[TauFit] Neočekávaná chyba při {method} {urlsplit(self.path).path}:\n{detail}", file=sys.stderr, flush=True)
+            place = traceback.extract_tb(exc.__traceback__)[-1]
+            try:
+                self.obj({"error": f"Neočekávaná chyba programu (TauFit běží dál): {type(exc).__name__}: {str(exc)[:200]} "
+                                   f"[{Path(place.filename).name}:{place.lineno}]. Zkopíruj tuhle hlášku."}, 500)
+            except (BrokenPipeError, ConnectionResetError, OSError):
                 return
 
     def do_GET(self):

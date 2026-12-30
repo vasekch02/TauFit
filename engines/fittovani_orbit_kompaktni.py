@@ -252,17 +252,24 @@ def solve_kepler(mean_anomaly: np.ndarray, eccentricity: float) -> np.ndarray:
         anomaly = np.where(done, anomaly, trial)
     raise RuntimeError("Kepler solver did not converge.")
 
-def orbital_geometry(time: np.ndarray, period: float, e: float, T0: float):
-    """Return eccentric anomaly E, true anomaly f, and r/a at each epoch."""
+def orbital_geometry(time: np.ndarray, period: float, e: float, T0: float, last=None):
+    """Return eccentric anomaly E, true anomaly f, and r/a at each epoch.
+
+    ``last`` is an optional one-entry memo owned by the caller for ONE fixed time grid: the
+    optimizer asks for the model and then for its derivatives at the same orbit.
+    """
+    key = (period, e, T0)
+    if last and last["key"] == key: return last["value"]
     if not np.isfinite(period) or period <= 0:
         raise ValueError("Orbital period must be positive.")
     E = solve_kepler(TWO_PI * (np.asarray(time) - T0) / period, e)
     f = np.arctan2(np.sqrt(1.0 - e * e) * np.sin(E), np.cos(E) - e)
     # Exactly (1-e**2)/(1+e*cos(f)); this form is better conditioned near e=1.
     radius_over_a = 1.0 - e * np.cos(E)
+    if last is not None: last.update(key=key, value=(E, f, radius_over_a))
     return E, f, radius_over_a
 
-def ltte_model(time, P_orb, a1_sini_c, e, omega, T0, tau_0, drift=0.0, *, t_ref=0.0):
+def ltte_model(time, P_orb, a1_sini_c, e, omega, T0, tau_0, drift=0.0, *, t_ref=0.0, last=None):
     """Exact requested Keplerian LTTE model, with output in seconds.
 
     tau = -x*(1-e**2)/(1+e*cos(f))*sin(f+omega) + tau_0 + drift*(t-t_ref).
@@ -271,11 +278,11 @@ def ltte_model(time, P_orb, a1_sini_c, e, omega, T0, tau_0, drift=0.0, *, t_ref=
     no relativistic or implicit emission-time corrections are included.
     """
     relative_time = np.asarray(time, dtype=np.float64) - t_ref
-    _, f, radius_over_a = orbital_geometry(relative_time, P_orb, e, T0 - t_ref)
+    _, f, radius_over_a = orbital_geometry(relative_time, P_orb, e, T0 - t_ref, last)
     return (-a1_sini_c * radius_over_a * np.sin(f + omega)
             + tau_0 + drift * relative_time)
 
-def ltte_jacobian(time, P_orb, a1_sini_c, e, omega, T0, tau_0, drift=0.0, *, t_ref=0.0):
+def ltte_jacobian(time, P_orb, a1_sini_c, e, omega, T0, tau_0, drift=0.0, *, t_ref=0.0, last=None):
     """Analytic, UNWEIGHTED model derivatives in PARAMETER_NAMES order.
 
     Use the equivalent eccentric-anomaly form
@@ -284,7 +291,7 @@ def ltte_jacobian(time, P_orb, a1_sini_c, e, omega, T0, tau_0, drift=0.0, *, t_r
     and dE/de=sin(E)/(1-e*cos(E)). curve_fit applies the sigma weighting.
     """
     time = np.asarray(time, dtype=np.float64)
-    E, _, radius = orbital_geometry(time-t_ref, P_orb, e, T0-t_ref)
+    E, _, radius = orbital_geometry(time-t_ref, P_orb, e, T0-t_ref, last)
     sin_E, cos_E = np.sin(E), np.cos(E)
     q = np.sqrt(1-e*e)
     sin_w, cos_w = np.sin(omega), np.cos(omega)
@@ -368,6 +375,10 @@ class TimingData:
         self.widths = ends - starts
         self.sample_times = (0.5*(starts+ends))[:, None] + 0.5*self.widths[:, None]*QUAD_NODES
         self.relative_samples = self.sample_times - self.t_ref
+        # Módy téhož segmentu mají stejné časy: orbita se počítá jednou pro každé okno a pak rozkopíruje.
+        _, first, back = np.unique(np.column_stack([starts, ends]), axis=0, return_index=True, return_inverse=True)
+        self.window_samples, self.window_of_row = self.relative_samples[first], np.asarray(back).reshape(-1)
+        self.last_geometry = {}
         # Overlapping segments of the same light curve violate block independence.
         intervals = {}
         for row in self.rows:
@@ -734,11 +745,11 @@ def synthetic_data(seed=42):
 
 def orbit_average(data, orbital, jac=False):
     """Orbital T0 is relative to t_ref here. No ephemeris terms in this function."""
-    samples = data.relative_samples
+    samples = data.window_samples
     if jac:
-        values = ltte_jacobian(samples, *orbital, 0.)[..., :5]
-        return .5*np.sum(values*QUAD_WEIGHTS[None, :, None], axis=1)
-    return .5*np.sum(ltte_model(samples, *orbital, 0.)*QUAD_WEIGHTS, axis=1)
+        values = ltte_jacobian(samples, *orbital, 0., last=data.last_geometry)[..., :5]
+        return (.5*np.sum(values*QUAD_WEIGHTS[None, :, None], axis=1))[data.window_of_row]
+    return (.5*np.sum(ltte_model(samples, *orbital, 0., last=data.last_geometry)*QUAD_WEIGHTS, axis=1))[data.window_of_row]
 
 
 def fit_linear(design, y, W):

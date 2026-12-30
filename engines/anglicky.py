@@ -328,21 +328,26 @@ def _backward():
     return _table((b, a) for a, b in VARIABILITY.items())
 
 
+HELD = re.compile("([\ue000-\uf8ff])")       # zástupný znak za hotový kus (pořadí v seznamu kept)
+
+
 def _apply(text, table, inner):
     kept = []
+    if HELD.search(text):
+        return text
 
     def replace(target):
         def run(match):
             out = target
-            for group in match.groups():
-                out = out.replace("{}", inner(group), 1)
+            for group in match.groups():         # skupina může obsahovat už hotové kusy: ty nechat, přeložit jen zbytek
+                out = out.replace("{}", "".join(x if HELD.fullmatch(x) else inner(x) if x else "" for x in HELD.split(group)), 1)
             kept.append(out)
             return chr(0xE000 + len(kept) - 1)       # hotový kus se už znovu nepřekládá
         return run
     for pattern, target in table:
         text = pattern.sub(replace(target), text)
-    for _ in range(3):
-        text = re.sub("[\ue000-\uf8ff]", lambda m: kept[ord(m[0]) - 0xE000], text)
+    while kept and HELD.search(text):
+        text = HELD.sub(lambda m: kept[ord(m[0]) - 0xE000], text)
     return text
 
 

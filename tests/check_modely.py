@@ -79,7 +79,26 @@ def main():
             image = Path(folder) / f"{name}.png"
             M.plot_models(F, dat, fitted, again, fits, image, name)
             assert anglicky.is_english_plot(image) and image.stat().st_size > 30000 and len(list(Path(folder).glob("*.tmp*"))) == 0
-    print("[3] pure trend: the line wins; without drifts the line is a common one")
+        # dvě kadence, které se časově nepřekrývají, každá se svým posunem a trendem: křivka každého modelu
+        # musí procházet svými body, tj. body − křivka = zbytky (dřív byla křivka posunutá i o stovky sekund)
+        rng = np.random.default_rng(2); rows, blocks = [], []
+        for cad, times, off, slope in (("600s", np.arange(2590., 2822, 12), 40, .3), ("200s", np.arange(2834., 3300, 12), -70, -.2)):
+            for i, t in enumerate(times):
+                for j, sg in enumerate((9., 14.)):
+                    signal = F.ltte_model(np.array([t]), 330., 110., .2, 1., 2700., 0.)[0]
+                    rows.append(dict(time=t, start=t - 6, end=t + 6, tau=signal + (off + slope * (t - 2900)) * (1 + .3 * j) + rng.normal(0, sg), sigma=sg,
+                                     mode=f"{cad}:F{j + 1}", segment=f"{cad}_{i}", frequency=10. + j, source_flags=[]))
+                blocks.append(np.diag([81., 196.]))
+        two = F.TimingData(rows, blocks, [], [], "test"); two.initialize()
+        r2, fits = fit(two), {}
+        t2 = M.analyse(F, two, r2, {"key": "x"}, ARGS, rules, fits)
+        grid = np.linspace(two.time.min(), two.time.max(), 5000)
+        for model in ["Kepler", *fits]:
+            points, curve, left = M.own_view(F, two, r2, model, fits, grid)
+            assert np.max(np.abs(points - np.interp(two.time, grid, curve) - left)) < 1, model
+        M.plot_models(F, two, r2, t2, fits, Path(folder) / "two.png", "TIC_1 / joint_200s_600s")
+        assert t2["kepler_vs_poly"] > 0 and (Path(folder) / "two.png").stat().st_size > 30000
+    print("[3] pure trend: the line wins; without drifts the line is a common one; every curve passes through its own points")
 
     # 4) vztah period a spektrální okno
     T = 1000.0

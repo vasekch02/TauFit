@@ -14,7 +14,24 @@ def http(url, method="GET", headers=None, data=None):
     except HTTPError as e:
         return e.code, e.read()
 
+def unexpected_error():
+    """Chyba v programu se má vrátit jako srozumitelná odpověď 500, ne jako zavřené spojení."""
+    sys.path[:0] = [str(STUDIO), str(STUDIO / "engines")]
+    import contextlib, io, taufit
+    handler = next(v for v in vars(taufit).values() if isinstance(v, type) and "call" in vars(v) and "route" in vars(v))
+    h = handler.__new__(handler); sent = []
+    h.path = "/api/classification/export?id=x"
+    h.route = lambda method: [][1]
+    h.obj = lambda data, status=200: sent.append((status, data["error"]))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        h.call("POST")
+    assert len(sent) == 1 and sent[0][0] == 500 and "TauFit běží dál" in sent[0][1] and "IndexError" in sent[0][1] and "check_server.py" in sent[0][1], sent
+    assert "Traceback" in err.getvalue() and "/api/classification/export" in err.getvalue()
+
+
 def main():
+    unexpected_error()
     with tempfile.TemporaryDirectory(prefix="studio_server_") as name:
         # resolve(): Windows may hand out the short 8.3 form (C:/Users/RUNNER~1/...);
         # the app stores full paths, so compare against the full form too.

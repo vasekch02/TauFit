@@ -85,7 +85,33 @@ def unit_cases(base, work):
     ev = K.evaluate_fit(copy.deepcopy(base), star, RULES, models=bad)
     assert by_id(ev)["ls_agree"] == "ne" and by_id(ev)["window"] == "ne" and ev["quality"]["state"] == "ambiguous"
     year = copy.deepcopy(base); year["parameters"]["P_orb_days"]["value"] = 370.0
-    assert by_id(K.evaluate_fit(year, star, RULES))["year_alias"] == "ne"
+    ev = K.evaluate_fit(year, star, RULES)
+    assert by_id(ev)["year_alias"] == "ne"
+    # upozornění na falešnou periodu u ručního verdiktu: jen text, třída ani kontroly se nemění
+    def risks(payload, models=None, folder=star):
+        return K.evaluate_fit(payload, folder, RULES, models=models)["period_risks"]
+    assert risks(base) == [] and len(ev["period_risks"]) == 1 and "jednomu roku" in ev["period_risks"][0], ev["period_risks"]
+    for P, word in ((27.0, "sektoru"), (181.7, "půl roku"), (735.0, "dvěma rokům")):
+        year["parameters"]["P_orb_days"]["value"] = P
+        assert [word in r for r in risks(year)] == [True], (P, risks(year))
+    text = " ".join(risks(base, bad))
+    assert "spektrální okno 0.8" in text and "roční dvojici" in text, text
+    modes = [dict(mode=m, observed_d_inv=f, best_d_inv=b, status=s) for m, f, b, s in (("F1", 15.088, 128.9, "super_nyquist"), ("F2", 12.299, 12.299, "ambiguous"), ("F3", 17.020, 17.020, "sub_nyquist"))]
+    report = work / "unit_nyquist" / "analyza"
+    analysis(report / "synthetic")
+    (report / "synthetic" / "nyquist.json").write_text(json.dumps(dict(modes=modes)), encoding="utf-8")
+    found = risks(base, folder=report)
+    assert len(found) == 2 and "F1 (skutečná frekvence nejspíš 128.9" in found[0] and found[1].endswith("skutečná: F2."), found
+    assert K.evaluate_fit(copy.deepcopy(base), report, RULES)["proposal"] == K.evaluate_fit(copy.deepcopy(base), star, RULES)["proposal"]
+    (report / "synthetic" / "nyquist.json").write_text(json.dumps(dict(modes=[dict(modes[0], observed_d_inv=128.9, best_d_inv=15.088)])), encoding="utf-8")
+    assert risks(base, folder=report) == []                       # odraz už byl v analýze nahrazen skutečnou frekvencí
+    (report / "synthetic" / "nyquist.json").write_text("{poškozené", encoding="utf-8")
+    assert risks(base, folder=report) == []
+    groups = [dict(rows=[dict(series="a:F1", cadence="a"), dict(series="b:F1", cadence="b")])]     # potvrzeno druhou kadencí
+    (report / "synthetic" / "nyquist.json").write_text(json.dumps(dict(modes=modes)), encoding="utf-8")
+    assert K.nyquist_risks({}, {"a:F1": dict(cadence="synthetic", frequency=15.088)}, groups, report) == ([], [], [])
+    lone = {"600s:F3": dict(cadence="10min", frequency=9.5), "200s:F3": dict(cadence="200s", frequency=9.5)}
+    assert K.nyquist_risks({}, lone, [], report) == ([], [], ["600s:F3"])
     # 5) ΔBIC = BIC0 − BIC1 = Δχ² − 5 ln N, sign agrees with the fitter, positive favours the orbit
     assert c["k1"] - c["k0"] == 5 and math.isclose(c["delta_bic"], c["delta_chi2"] - 5 * math.log(c["N"]))
     assert c["stored_matches"] is True and c["delta_bic"] > 0

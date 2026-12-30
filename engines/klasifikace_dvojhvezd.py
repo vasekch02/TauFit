@@ -627,7 +627,7 @@ def models_view(models, comparison, rules, rescale):
     long_period = kp is not None and ph is not None and kp <= rules["models"]["poly_delta_bic_min"] and ph > rules["B"]["delta_bic_min"]
     return dict(table=table, kepler_vs_poly=kp, poly_vs_H0=ph, best_poly=best["model"] if best else None, long_period=long_period,
                 scaled=s > 1, periodogram=models.get("periodogram"), created=models.get("created"), version=models.get("version"),
-                plot=bool(models.get("plot")))
+                plot=bool(models.get("plot")), plot_version=models.get("plot_version", 1))
 
 
 def K_num(value):
@@ -682,6 +682,65 @@ def summarize_loo(out):
     return dict(out, stable=stable, summary=title + " (" + ", ".join(f"{k}: {v}" for k, v in counts.items()) + ")")
 
 
+SECTOR_D = 27.4          # délka sektoru TESS
+
+
+def nyquist_risks(payload, info, groups, star_analysis):
+    """Módy fitu, které můžou být odrazem frekvence nad Nyquistem (nyquist.json analýzy). Odraz vytváří falešnou
+    „orbitu“ s periodou kolem roku. Stejná frekvence ve dvou různých kadencích odraz vylučuje."""
+    confirmed = {r["series"] for g in groups if len({r["cadence"] for r in g["rows"]}) > 1 for r in g["rows"]}
+    folders = {str(s.get("cadence")): s.get("source_folder") for s in (payload.get("joint_cadences") or {}).get("sources", [])}
+    reports, reflected, unclear, missing = {}, [], [], []
+    for series, meta in info.items():
+        f, cadence = meta.get("frequency"), str(meta.get("cadence"))
+        if f is None or series in confirmed:
+            continue
+        if cadence not in reports:
+            source = folders.get(cadence) or payload.get("source_folder")
+            places = ([Path(source)] if source else []) + [read_folder(Path(star_analysis) / cadence)]
+            reports[cadence] = next((r for r in (_json(p / "nyquist.json") for p in places) if isinstance(r, dict)), {})
+        if not reports[cadence] and _cadence_seconds(cadence) >= 590:     # u kratší kadence je Nyquist nad 145 d⁻¹
+            missing.append(series)
+        for row in reports[cadence].get("modes") or []:
+            seen, best = num(row.get("observed_d_inv")), num(row.get("best_d_inv"))
+            tol = 0.002
+            if row.get("status") == "super_nyquist" and seen is not None and abs(seen - f) <= tol and not (best is not None and abs(best - f) <= tol):
+                reflected.append(f"{series} (skutečná frekvence nejspíš {fmt(best, 5)} d⁻¹)")
+            elif row.get("status") == "ambiguous" and seen is not None and min(abs(seen - f), abs((best if best is not None else seen) - f)) <= tol:
+                unclear.append(series)
+    return reflected, unclear, missing
+
+
+def _cadence_seconds(name):
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)(s|min)", str(name).strip())
+    return float(match[1]) * (60 if match[2] == "min" else 1) if match else 0.0
+
+
+def period_risks(payload, info, groups, models, star_analysis):
+    """(upozornění na falešnou periodu k ručnímu verdiktu, módy bez kontroly Nyquistu). Třídu, kvalitu orbity ani
+    uložené verdikty nemění."""
+    P = num(((payload.get("parameters") or {}).get("P_orb_days") or {}).get("value"))
+    if not P or P <= 0:
+        return [], []
+    out = []
+    for value, text in ((SECTOR_D, "délce sektoru TESS"), (YEAR_D / 2, "půl roku"), (YEAR_D, "jednomu roku"), (2 * YEAR_D, "dvěma rokům")):
+        if abs(P - value) / value < 0.05:
+            out.append(f"Perioda {fmt(P, 4)} d je blízko {text} ({fmt(value, 4)} d). Může jít o vliv rytmu pozorování.")
+    ls = (models or {}).get("periodogram") or {}
+    window, relation = num(ls.get("window_at_orbit")), ls.get("relation")
+    if window is not None and window >= 0.5:
+        out.append(f"Perioda odpovídá rytmu samotného měření (spektrální okno {fmt(window, 2)}, má být pod 0,5).")
+    if relation and relation not in ("shoda", "harmonická (P/2)", "nelze"):
+        what = {"roční alias": "roční dvojici téhle periody", "2P": "dvojnásobnou periodu"}.get(relation, "jinou periodu")
+        out.append(f"Periodogram ukazuje {what}: {fmt(num(ls.get('P_LS')), 4)} d.")
+    reflected, unclear, missing = nyquist_risks(payload, info, groups, star_analysis)
+    if reflected:
+        out.append("Kontrola Nyquistu: odraz frekvence místo skutečné pulsace – " + ", ".join(reflected) + ". Takový mód ukáže falešnou orbitu kolem jednoho roku.")
+    if unclear:
+        out.append("Kontrola Nyquistu nerozhodla, jestli je frekvence skutečná: " + ", ".join(unclear) + ".")
+    return out, missing
+
+
 def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False, fit_rating="", models=None):
     """Důkazy pro společnou orbitu (třída) a kvalita orbity – odděleně. Nic se nepočítá znovu z dat.
     Vyhodnotí se v režimu chyb podle pravidel (rescale_errors) a pro srovnání i v druhém režimu (jen návrh)."""
@@ -694,6 +753,7 @@ def evaluate_fit(payload, star_analysis, rules, loo=None, review_negative=False,
     q = ev["quality"]
     q["scaled_errors"] = {key: q[key] * factor if factor is not None and q.get(key) is not None else None
                           for key in ("sP", "sx", "se", "somega", "sT0", "sfm")}
+    ev["period_risks"], ev["nyquist_missing"] = period_risks(payload, info, ev["groups"], models, star_analysis)
     ev["error_mode"] = ERROR_MODES[active]
     ev["rescaled"] = active
     ev["alternative"] = dict(rescaled=not active, error_mode=ERROR_MODES[not active], proposal=other["proposal"],

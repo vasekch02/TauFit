@@ -271,6 +271,9 @@ body.activity-open main {padding-bottom:54vh}
 .pager .tiny {font-size:1rem;line-height:1.1;padding:.3rem .65rem}
 #starFiles .chosen {background:var(--mint);border-color:var(--green);color:var(--green2)}
 .reason {margin:.5rem 0 0}
+.sens-steps,.sens-result {margin:.4rem 0 .8rem;padding-left:1.4rem}
+.sens-steps li,.sens-result li {margin:.25rem 0}
+#sensBody h3 {margin-top:1.4rem}
 .fail-list {border-left:4px solid #c9d4d0;background:#f5f8f7;border-radius:0 8px 8px 0;padding:.55rem .85rem;margin:.5rem 0}
 .fail-list.bad {border-color:#c98a1c;background:var(--sand)}
 .fail-list ul {margin:.25rem 0 0;padding-left:1.15rem;font-size:.88rem}

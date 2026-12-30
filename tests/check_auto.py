@@ -233,7 +233,7 @@ def main():
             assert png[:4] == b"\x89PNG"
             print("Sample statistics through the app:", stats["pocet_rad_modu"], "mode rows,", len(stats["grafy"]), "figures")
             # generic sensitivity (synthetic data): pilot through the app reads the real PM data of the sample
-            job = call("/api/start", {"id": pid, "kind": "sensitivity", "options": {"reps": 1, "workers": 1, "pilot": 1, "eccentric": False}})
+            job = call("/api/start", {"id": pid, "kind": "sensitivity", "options": {"reps": 1, "workers": 1, "pilot": 1, "shape": "sample", "stars": True}})
             while time.time() < deadline + 3600:
                 v = call(f"/api/job?job={job['id']}")
                 if v["code"] is not None: break

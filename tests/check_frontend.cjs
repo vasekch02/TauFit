@@ -61,6 +61,7 @@ const classStar={tic:'TIC_1',proposal:'C',final:'C',manual:null,quality:'good',p
     quality:{state:'good',checks:[],xsnr:40,xsnr_scaled:20,alternatives:[]},
     modes:[{series:'F1',group:'P1',frequency:15,n_segments:20,scale:0.85,sigma_scale:0.03,sigma_scale_used:0.03,error_factor:1,rescaled:false,
       scale_snr:28,deviation_sigma:5,reduced_chi2:6,status:'neshoda',warnings:[]}],
+    nyquist_missing:['600s:F5'],period_risks:['Perioda 372 d je blízko jednomu roku (365.2 d).'],
     models_state:'aktuální',long_period:true,
     models:{scaled:false,best_poly:'polynom 2',kepler_vs_poly:-12.5,long_period:true,created:'dnes',
       table:[{model:'přímka',popis:'posuny a trendy',k:6,chi2:9400,delta_bic_vs_H0:0,h0:true},{model:'polynom 2',popis:'společná parabola',k:7,chi2:300,delta_bic_vs_H0:9095},
@@ -98,9 +99,13 @@ const req=async (url,opt)=>{
   if(u.pathname==='/api/classification/star')return result(classStar);
   if(u.pathname==='/api/artifact')return new Response('',{status:404});
   if(u.pathname==='/api/sensitivity')return result({folder:'/k/prehled/kalibrace/obecna/abc',summary:{run:'abc',created:'dnes',done:10,planned:12,complete:false,
-    threshold:6,rescale_errors:true,sample:{hvezd:5},seconds_per_realization:20,estimate_hours_all:1.5,grafy:[],
-    templates:[{id:'t1',coverage:1,label:'pokrytí 100 %'},{id:'t2',coverage:0.25,label:'pokrytí 25 %'}],
-    q_table:[{template:'t1',PT:0.1,e:0,Q90:6.2,Q90_flag:''},{template:'t2',PT:0.1,e:0,Q90:16,Q90_flag:'>'}],
+    threshold:6,rescale_errors:true,sample:{hvezd:5},seconds_per_realization:20,estimate_hours_left:1.5,workers:4,grafy:[],
+    params:{e_grid:[0]},self_check:{n:30,ratio_median:1.02},
+    templates:[{id:'t1',coverage:1,N:120,P_min:40,P_max:395},{id:'t2',coverage:0.25,N:60,P_min:40,P_max:395}],
+    q_table:[{template:'all',bin:'',e:0,Q90:10,Q90_flag:'',Q90_ci95:[9.5,10.6],Q90_period:12.5,Q90_period_flag:'',Q90_period_ci95:[11.8,13.4]},
+      {template:'t1',bin:'',e:0,Q90:6.2,Q90_flag:'',Q90_ci95:[6,7],Q90_period:9,Q90_period_flag:'',Q90_period_ci95:[8,10]},
+      {template:'t2',bin:'',e:0,Q90:16,Q90_flag:'>',Q90_ci95:[15,20],Q90_period:16,Q90_period_flag:'>',Q90_period_ci95:[15,20]}],
+    false_alarms:sensOld?undefined:[{template:'all',n:150,hits:1,rate:1/150,rate_ci95:[0.001,0.037]},{template:'t1',n:75,hits:1},{template:'t2',n:75,hits:0}],
     classes:[{trida:'D',hvezd:4,x90_P100d_median_s:21.5,x90_P100d_kvartily_s:[15,30],x90_P200d_median_s:25,x90_P200d_kvartily_s:[18,35]}]}});
   if(u.pathname==='/api/start'){
     const j={id:'test',title:body.kind,project:body.id,status:'running',role:'job',age:0,log:[],output:''};
@@ -108,6 +113,7 @@ const req=async (url,opt)=>{
   }
   throw new Error('Unexpected request: '+url);
 };
+let sensOld=false;
 const globals={console,URL,URLSearchParams,TextDecoder,fetch:req,setTimeout,clearTimeout,setInterval:()=>{},
   localStorage:{getItem:()=>null,setItem(){}},
   window:{scrollTo(){},confirm(){throw new Error('Filtered run unexpectedly requests confirmation.');},addEventListener(){}},
@@ -196,6 +202,7 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   // souhrn nahoře: hodnoty podle chyby, nesplněné a nevyhodnocené podmínky; sekce jsou rozbalovací
   const facts=text(x('classFacts'));
   assert(facts.includes('ΔBIC orbity') && facts.includes('Vynechání módu stabilní') && facts.includes('2P (400 d)'),facts);
+  assert(text(x('verdictRisks')).includes('jednomu roku')&&text(x('verdictRisks')).includes('není falešná')&&text(x('verdictRisks')).includes('600s:F5'),text(x('verdictRisks')));
   assert(text(x('classFails')).includes('Všechny podmínky'),text(x('classFails')));
   assert(x('classBody').children.filter(n=>n.tagName==='DETAILS').length>=7);
   assert(detail.includes('1 z 1 splněno'),detail.slice(0,400));
@@ -249,13 +256,18 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   classSummary.problems=[];await vm.runInContext('loadClasses()',ctx);assert.equal(x('classProblems').hidden,true);
   // Obecná citlivost: výsledky a spuštění s volbami
   await vm.runInContext('loadSensitivity()',ctx);
-  assert.match(x('sensHint').textContent,/10 z 12.*neúplné.*ΔBIC > 6.*přeškálované/);
+  assert.match(x('sensHint').textContent,/10 z 12.*neúplné.*ΔBIC > 6.*zbývá ≈ 1,5 h \(pracovníků: 4\)/);
   const sens=JSON.stringify(x('sensBody').children.map(n=>JSON.stringify(n,(k,v)=>k==='attributes'?undefined:v)));
-  assert(sens.includes('6,2')&&sens.includes('>16')&&sens.includes('21,5'),sens.slice(0,400));
-  x('sensReps').value='4';x('sensWorkers').value='3';x('sensSeed').value='2';x('sensEcc').checked=false;
+  for(const t of ['10 (9,5–10,6)','12,5 (11,8–13,4)','1 z 150','6,2 (6–7)','nedosaženo do 16','21,5','přeškálované','korelovaný šum']) assert(sens.includes(t),t+sens.slice(0,900));
+  assert(sens.includes('≈ 49,5 s')&&sens.includes('≈ 61,9 s'),'převod na sekundy: Q·σ/√(N/2) pro N = 100, σ = 35 s');
+  sensOld=true;await vm.runInContext('loadSensitivity()',ctx);
+  assert.match(JSON.stringify(x('sensBody').children.map(n=>n.textContent)),/starší verze simulace/);assert.equal(x('sensBody').children.length,1);sensOld=false;
+  x('sensReps').value='4';x('sensWorkers').value='3';x('sensSeed').value='2';x('sensEcc').checked=false;x('sensStars').checked=true;x('sensShape').value='general';x('sensT').value='900';x('sensW').value='12';x('sensM').value='4';
   await x('sensPilot').onclick();
   const sj=reqs.findLast(r=>r.route==='/api/start').body;
-  assert.equal(sj.kind,'sensitivity');assert.deepEqual(sj.options,{reps:4,workers:3,seed:2,eccentric:false,pilot:3});
+  assert.equal(sj.kind,'sensitivity');assert.deepEqual(sj.options,{reps:4,workers:3,seed:2,eccentric:false,stars:true,shape:'general',pilot:12,baseline:900,segment:12,modes:4});
+  x('sensShape').value='sample';await x('sensPilot').onclick();
+  assert.deepEqual(reqs.findLast(r=>r.route==='/api/start').body.options,{reps:4,workers:3,seed:2,eccentric:false,stars:true,shape:'sample',pilot:12});
   classSummary.rows=Array.from({length:3010},(_,i)=>({...classSummary.rows[0],tic:'TIC_'+(i+1),chi2r:i}));
   await vm.runInContext('loadClasses()',ctx);
   // řazení kliknutím na záhlaví: největší první, pak obráceně, pak původní pořadí
