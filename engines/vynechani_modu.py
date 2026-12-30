@@ -6,10 +6,11 @@ Pro každou nezávislou pulsaci g:
   1. z dat se odstraní všechny série pulsace g (stejná frekvence ve všech kadencích) a pro jistotu i všechny
      harmonické/kombinační série (nesou stejnou fázovou modulaci a vynechanou informaci by do fitu vrátily),
   2. orbita se ZNOVU NAJDE ze zbývajících módů stejným fitterem a se stejným nastavením, včetně hledání periody,
-  3. vynechaná série se předpoví: τ_g(t) = b + c (t − t_ref) + s·τ_orb(t) s vlastním posunem a trendem;
+  3. vynechaná pulsace se předpoví: τ_jk(t) = b_jk + c_jk (t − t_ref) + s·τ_orb(t). Škála s je pro pulsaci jedna,
+     posun b_jk a trend c_jk má každá série kadence:mód vlastní, stejně jako v hlavním fitu (bez trendu při --no-drift);
      nejistota předpovědi orbity (lokální kovariance P, x, e, ω, T0 ze zbývajících módů) se přičte ke kovarianci
      vynechaných měření: V = diag(σ²) + J C Jᵀ,
-  4. porovná se χ² předpovědi (s = 1) s H0 vynechané série (jen posun a trend) při stejné kovarianci V:
+  4. porovná se χ² předpovědi (s = 1) s H0 vynechané pulsace (jen posuny a trendy sérií) při stejné kovarianci V:
      Δχ²_pred = χ²_H0 − χ²_pred; volná škála s ± σ_s ukazuje, zda má vynechaná série stejnou amplitudu zpoždění,
   5. stabilita: rozdíl P a x proti úplnému fitu v násobcích kombinované chyby, aliasy (2P, P/2, roční).
 
@@ -25,6 +26,8 @@ from datetime import datetime
 import json
 import math
 from pathlib import Path
+import re
+import shutil
 import sys
 
 import numpy as np
@@ -34,7 +37,7 @@ import knihovna                         # noqa: E402
 import klasifikace_dvojhvezd as K       # noqa: E402
 
 YEAR = 365.25
-CODE_VERSION = "vynechani-1"
+CODE_VERSION = K.LOO_VERSION
 
 
 def subset(F, data, keep):
@@ -70,8 +73,18 @@ def gls(design, y, V):
     return coef, cov, float(np.sum((b - A @ coef) ** 2))
 
 
-def predict_left_out(F, rows, theta, cov5, t_ref):
-    """Předpověď vynechané série orbitou ze zbývajících módů (průměr přes segment, se šířením nejistoty orbity)."""
+def series_design(rows, t_ref, drift):
+    """Pomocné parametry vynechané pulsace – totéž co TimingData.nuisance_design: vlastní posun a (při zapnutém
+    driftu) vlastní trend každé série kadence:mód. Kadence mají různé referenční frekvence a fáze, takže jedna
+    společná přímka by jejich rozdíl vydávala za nesouhlas s orbitou."""
+    t = np.array([r["time"] for r in rows], dtype=float)
+    labels, index = np.unique([str(r["mode"]) for r in rows], return_inverse=True)
+    offsets = np.eye(len(labels))[np.asarray(index).reshape(-1)]
+    return np.column_stack([offsets, offsets * (t - t_ref)[:, None]]) if drift else offsets
+
+
+def predict_left_out(F, rows, theta, cov5, t_ref, *, drift):
+    """Předpověď vynechané pulsace orbitou ze zbývajících módů (průměr přes segment, se šířením nejistoty orbity)."""
     t = np.array([r["time"] for r in rows]); y = np.array([r["tau"] for r in rows]); s = np.array([r["sigma"] for r in rows])
     a = np.array([r.get("start", r["time"]) for r in rows]); b = np.array([r.get("end", r["time"]) for r in rows])
     orbit = segment_average(F, a, b, lambda x: F.ltte_model(x, *theta[:5], 0.0))
@@ -80,14 +93,21 @@ def predict_left_out(F, rows, theta, cov5, t_ref):
     propagated = bool(np.all(np.isfinite(cov5)))
     if propagated:
         V = V + J @ cov5 @ J.T
-    trend = np.column_stack([np.ones_like(t), t - t_ref])
+    trend = series_design(rows, t_ref, drift)
+    design = np.column_stack([orbit, trend])
+    dof_pred, dof_scale = len(t) - trend.shape[1], len(t) - design.shape[1]
+    if dof_scale <= 0:
+        raise np.linalg.LinAlgError(f"málo měření ({len(t)}) pro {trend.shape[1]} posunů a trendů a škálu")
+    norms = np.linalg.norm(design, axis=0)
+    if np.any(norms == 0) or np.linalg.matrix_rank(design / norms, tol=1e-8) < design.shape[1]:
+        raise np.linalg.LinAlgError("škálu nelze oddělit od posunů a trendů sérií")
     _, _, chi_pred = gls(trend, y - orbit, V)
     _, _, chi_null = gls(trend, y, V)
-    coef, cov, chi_scale = gls(np.column_stack([orbit, trend]), y, V)
-    dof = len(t) - 2
+    coef, cov, chi_scale = gls(design, y, V)
     return dict(n=len(t), chi2_pred=chi_pred, chi2_null=chi_null, delta_chi2_pred=chi_null - chi_pred,
-                reduced_chi2_pred=chi_pred / dof if dof > 0 else None, scale=float(coef[0]),
-                sigma_scale=float(np.sqrt(cov[0, 0])), chi2_scale=chi_scale, prediction_uncertainty=propagated)
+                reduced_chi2_pred=chi_pred / dof_pred, dof_pred=dof_pred, scale=float(coef[0]),
+                sigma_scale=float(np.sqrt(cov[0, 0])), chi2_scale=chi_scale, dof_scale=dof_scale, n_series=len({r["mode"] for r in rows}),
+                prediction_uncertainty=propagated)
 
 
 def alias_of(P, ref):
@@ -104,7 +124,7 @@ def run_fit(F, data, args, rules, groups, full_payload):
     P0, sP0 = params["P_orb_days"]["value"], params["P_orb_days"]["sigma"]
     x0, sx0 = params["a1_sini_c_s"]["value"], params["a1_sini_c_s"]["sigma"]
     series = np.array([r["mode"] for r in data.rows])
-    dependent = {m["series"] for g in groups for m in g["rows"] if m["combination"]}
+    dependent = K.dependent_series(groups)
     independent = [g for g in groups if not any(m["combination"] for m in g["rows"])]
     diag = full_payload.get("diagnostics") or {}
     full = dict(P=P0, x=x0, e=(params.get("e") or {}).get("value"), N=full_payload.get("n_measurements"),
@@ -136,7 +156,7 @@ def run_fit(F, data, args, rules, groups, full_payload):
         dx = abs(x - x0) / math.hypot(sx0 or 0, err[1]) if math.hypot(sx0 or 0, err[1]) > 0 else math.inf
         left_rows = [r for r, s in zip(data.rows, series) if s in left]
         try:
-            pred = predict_left_out(F, left_rows, theta, cov[:5, :5], rest.t_ref)
+            pred = predict_left_out(F, left_rows, theta, cov[:5, :5], rest.t_ref, drift=not args.no_drift)
         except np.linalg.LinAlgError as exc:
             entry.update(state="nelze vyhodnotit", reason="předpověď: " + str(exc))
             out["groups"].append(entry); continue
@@ -169,9 +189,23 @@ def run_star(project, tic, rules=None, star_rows=None):
     folder.mkdir(parents=True, exist_ok=True)
     import historie_fitu
     historie_fitu.keep_older(folder, tic, result["fit"])      # výsledek předchozího fitu zůstane pro porovnání
+    keep_old_version(folder, tic)
     with knihovna.atomic_output(folder / f"{tic}.json") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=1, default=float, allow_nan=False)
     return result
+
+
+def keep_old_version(folder, tic):
+    """Výsledek starší verze výpočtu (i téhož fitu) se před přepsáním zkopíruje do starsi_vypocet/."""
+    saved = K._json(folder / f"{tic}.json")
+    if not isinstance(saved, dict) or saved.get("version") == CODE_VERSION:
+        return
+    clean = lambda v: re.sub(r"[^\w.-]", "_", str(v or "neznamy"))
+    name = f"{tic}__{clean(Path(str(saved.get('fit') or '')).name)}__{clean(saved.get('version'))}.json"
+    dest = folder / "starsi_vypocet"
+    dest.mkdir(exist_ok=True)
+    if not (dest / name).exists():
+        shutil.copy2(folder / f"{tic}.json", dest / name)
 
 
 def describe(g):

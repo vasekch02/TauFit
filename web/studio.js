@@ -345,7 +345,7 @@ async function saveTargets(mode) {
 const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
 
 function actionOptions(kind) {
-  if(['variability','pm_plots','pm_replot','orbit_plots','replot','loo','mc','stats'].includes(kind)) return {};
+  if(['variability','pm_plots','pm_replot','orbit_plots','replot','loo','mc','stats','period'].includes(kind)) return {};
   if(kind==='complete') return {analysis:actionOptions('analysis_new'), fit:actionOptions('fit'), auto_review:checked('completeAuto')};
   if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink'), orbits:fieldValue('importOrbits')};
   if(kind==='auto') {
@@ -485,6 +485,7 @@ async function poll() {
           replot:'Hotové grafy jsou překreslené podle Nastavení grafů. Výsledky ani tabulky se nezměnily.',
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.',
           models:'Porovnání modelů je hotové. Výsledek je v detailu hvězdy v klasifikaci a promítá se do návrhu třídy.',
+          period:'Kontrola periody je hotová. Výsledek je v detailu hvězdy v klasifikaci (Kontrola periody). Fit ani třída se nezměnily.',
           stats:'Statistika vzorku je spočtená. Najdeš ji na kartě Výsledky → Statistika vzorku.',
           mc:'Monte Carlo kalibrace doběhla. Výsledek (FAP, odhad času) je v detailu hvězdy v klasifikaci a v prehled/kalibrace.',
           sensitivity:'Obecná simulace citlivosti doběhla. Výsledky jsou ve Výsledcích → Klasifikace dvojhvězd → Obecná citlivost metody (pilot jen odhadne čas).',
@@ -1120,6 +1121,12 @@ try { $('sensWorkers').value=String(Math.max(1,(navigator.hardwareConcurrency||2
 $('statRun').onclick=guard(()=>start('stats',{min_segments:Number(fieldValue('statMinSeg')),bootstrap:Number(fieldValue('statBoot')),seed:Number(fieldValue('statSeed'))}));
 $('classLoo').onclick=guard(()=>startLoo(classShown?[classShown]:[]));
 $('classModels').onclick=guard(()=>startModels(classShown?[classShown]:[]));
+$('classPeriod').onclick=guard(async()=>{
+  if(!classShown) throw new Error('Vyber hvězdu s fitem.');
+  const n=Number(fieldValue('periodCycles'))||1;
+  if(n<0.4||n>2) throw new Error('Počet oběhů musí být 0,4 až 2.');
+  await start('period',{tics:[classShown],min_cycles:n});
+});
 $('classModelsAll').onclick=guard(()=>startModels(classChecked.size?checkedClasses().filter(r=>r.fit).map(r=>r.tic):'all'));
 $('classUncheck').onclick=()=>{classChecked.clear();renderClasses();};
 $('mcPilot').onclick=guard(()=>startMc(3));$('mcRun').onclick=guard(()=>startMc(0));
@@ -1421,6 +1428,28 @@ function verdictRisksView(ev) {
   if((ev.nyquist_missing||[]).length) box.append(el('p','Bez Kontroly Nyquistu (analýza ji neobsahuje a frekvenci nepotvrzuje jiná kadence): '+ev.nyquist_missing.join(', ')+'.','muted fine'));
   if(!ev.models) box.append(el('p','Rytmus měření a periodogram zatím nejsou zkontrolované. Spusť Porovnat modely.','muted fine'));
 }
+// Rozšířená kontrola periody: konkurenční minima, jen informace (fit ani třídu nemění).
+const tenth=v=>v==null?v:Math.round(10*v)/10||0;
+async function periodCheck(tic,box,digest) {
+  const d=(await api(endpoint('/api/classification/period',{tic}))).period;
+  if(classShown!==tic) return;
+  if(!d) {digest('nespuštěno');box.append(el('p','Zatím nespuštěno. Tlačítko „Prověřit periodu“ projde všechny periody včetně delších, než hledal fit.','muted fine'));return;}
+  digest(d.state);
+  for(const t of d.summary||[]) box.append(el('p',t));
+  if(!d.minima?.length) return;
+  box.append(makeTable(['P [d]','x [s]','e','Δχ²','Δχ² / χ²_red','oběhů','mezera ve fázi','vztah','poznámka'],
+    d.minima.map(m=>({'P [d]':human(m.P,6),'x [s]':human(m.x,4),'e':human(m.e,3),'Δχ²':human(tenth(m.delta_chi2),5),
+      'Δχ² / χ²_red':human(tenth(m.delta_chi2/Math.max(1,d.reduced_chi2||1)),5),'oběhů':human(m.cycles,3),'mezera ve fázi':human(m.phase_gap,2),
+      'vztah':m.relation,'poznámka':(m.flags||[]).join(', ')}))),
+    el('p','Δχ² je proti uloženému fitu na stejných datech a se stejnými váhami; záporné = sedí lépe. Hlavní fit hledal '+human(d.range_fit[0],3)+'–'+human(d.range_fit[1],4)+
+      ' d, tady se zkoušelo do '+human(d.range_scan[1],4)+' d. Řešení s méně než dvěma oběhy není potvrzená orbita, ani když má nižší χ². Spočteno '+stamp(d.created)+'.','muted fine'));
+  const img=el('img');img.className='science-plot';img.alt='Kontrola periody';box.append(img);
+  const url=endpoint('/api/classification/period-plot',{tic});
+  const blob=await (await request(url)).blob();
+  if(classShown!==tic) return;
+  img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(blob);
+  box.append(button('Stáhnout graf',guard(()=>download(url,tic+'_period_check.png'))));
+}
 async function showClass(tic) {
   const gen=++classGeneration, stay=$('classDetail').hidden?null:holdPlace($('classDetail'));
   classShown=tic;classRecord=null;
@@ -1453,7 +1482,7 @@ async function showClass(tic) {
   const ev=d.evaluation;
   verdictRisksView(ev);
   classSummaryView(d);
-  for(const k of ['classLoo','classModels','mcPilot','mcRun']) $(k).disabled=!d.fit;
+  for(const k of ['classLoo','classModels','classPeriod','mcPilot','mcRun']) $(k).disabled=!d.fit;
   let into=body;                                         // kam se právě skládá obsah (rozbalovací sekce)
   const section=(key,title,digest)=>{
     const box=el('details',undefined,'section');
@@ -1548,6 +1577,11 @@ async function showClass(tic) {
     {
       const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
       fitHistory(tic,box,x=>{const n=x.fits.filter(f=>f.state!=='aktuální').length;if(digest) digest.textContent=n?human(n)+' '+fitWord(n):'žádné';},()=>classShown===tic).catch(error);
+    }
+    section('perioda','Kontrola periody','…');
+    {
+      const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
+      periodCheck(tic,box,text=>{if(digest) digest.textContent=text;}).catch(error);
     }
     const mc=Object.entries(d.mc||{});
     if(mc.length) {

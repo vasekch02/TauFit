@@ -271,6 +271,110 @@ def leave_one_out_cases():
     print("[3] leave-one-out: known orbit stable (prediction confirmed, P within 3σ), antiphase mode → unstable, one pulsation → cannot evaluate")
 
 
+def loo_cadence_cases(work):
+    """Vynechaná pulsace změřená ve více kadencích: každá série má vlastní posun a trend jako v hlavním fitu."""
+    import numpy as np
+    import fittovani_orbit_kompaktni as F, vynechani_modu as V
+    theta, tref = np.array([161., 100., .34, 1.2, 1510.]), 1900.
+    spans = (("120s:F1", 1500, 1900, 9.), ("600s:F2", 1950, 2400, 13.))       # oddělené úseky, konečné segmenty
+
+    def rows(lines, sign=1., noise=0., seed=1, spans=spans):
+        rng, out = np.random.default_rng(seed), []
+        for (name, a, b, w), (offset, slope) in zip(spans, lines):
+            for i, t in enumerate(np.arange(a + w / 2, b, w * 1.1)):
+                y = V.segment_average(F, np.array([t - w / 2]), np.array([t + w / 2]), lambda x: F.ltte_model(x, *theta, 0.))[0]
+                out.append(dict(mode=name, segment=f"{name}{i}", time=t, start=t - w / 2, end=t + w / 2, sigma=3.,
+                                tau=sign * y + offset + slope * (t - tref) + noise * rng.normal()))
+        return out
+    tiny, lines = np.eye(5) * 1e-10, ((80., .3), (-60., -.2))
+    exact = V.predict_left_out(F, rows(lines), theta, tiny, tref, drift=True)
+    assert abs(exact["scale"] - 1) < 1e-9 and exact["chi2_pred"] < 1e-9 and exact["n_series"] == 2
+    R = rows(lines, noise=3.)
+    pred = V.predict_left_out(F, R, theta, tiny, tref, drift=True)
+    assert abs(pred["scale"] - 1) < 3 * pred["sigma_scale"] and .6 < pred["reduced_chi2_pred"] < 1.5, pred
+    assert pred["dof_pred"] == len(R) - 4 and pred["dof_scale"] == len(R) - 5 and np.isclose(pred["chi2_pred"] / pred["dof_pred"], pred["reduced_chi2_pred"])
+    # dřívější model (jedna přímka přes obě kadence) by stejná data prohlásil za zcela neslučitelná s orbitou
+    t, y = np.array([r["time"] for r in R]), np.array([r["tau"] for r in R])
+    orbit = V.segment_average(F, np.array([r["start"] for r in R]), np.array([r["end"] for r in R]), lambda x: F.ltte_model(x, *theta, 0.))
+    one_line = V.gls(np.column_stack([np.ones_like(t), t - tref]), y - orbit, np.diag(np.full(len(t), 9.)))[2]
+    assert one_line > 100 * pred["chi2_pred"], (one_line, pred["chi2_pred"])
+    # χ² předpovědi = χ² hlavního fitu při stejné orbitě, vahách a pomocných parametrech (s trendem i bez něj)
+    for drift, L in ((True, lines), (False, ((80., 0.), (-60., 0.)))):
+        R = rows(L, noise=3., seed=4)
+        data = F.TimingData(R, [np.array([[9.]]) for _ in R]); data.initialize()
+        main = F.fit_linear(data.nuisance_design(drift), data.tau - orbit, data.W)[1]
+        for ref in (tref, data.t_ref, 0.):                                # volba časové reference výsledek nemění
+            p = V.predict_left_out(F, R, theta, np.zeros((5, 5)), ref, drift=drift)
+            assert np.isclose(p["chi2_pred"], main, rtol=1e-7) and p["dof_pred"] == len(R) - (4 if drift else 2), (drift, ref, p["chi2_pred"], main)
+    # skutečná protifáze se pozná i přes různé přímky; nejistota orbity zvětší σ škály
+    flipped = V.predict_left_out(F, rows(lines, sign=-1., noise=3.), theta, tiny, tref, drift=True)
+    assert abs(flipped["scale"] + 1) < 3 * flipped["sigma_scale"] and flipped["delta_chi2_pred"] < 0, flipped
+    loose = V.predict_left_out(F, R, theta, np.diag([4., 100., .01, .04, 25.]), tref, drift=False)
+    assert loose["prediction_uncertainty"] and loose["sigma_scale"] > 2 * p["sigma_scale"]
+    # jediná série: stejné vzorce jako dřív → starý výsledek zůstává platný
+    single = [r for r in rows(lines, noise=3.) if r["mode"] == "120s:F1"]
+    s1 = V.predict_left_out(F, single, theta, tiny, tref, drift=True)
+    assert s1["dof_pred"] == len(single) - 2 and s1["n_series"] == 1
+    # málo měření a neurčitelná škála: srozumitelná chyba, ne číslo
+    for bad, orbit_theta, word in (([single[0], single[1], single[2]], theta, "málo měření"), (single, np.array([161., 0., .34, 1.2, 1510.]), "škálu nelze oddělit")):
+        try:
+            V.predict_left_out(F, bad, orbit_theta, tiny, tref, drift=True)
+        except np.linalg.LinAlgError as exc:
+            assert word in str(exc), exc
+        else:
+            raise AssertionError(word)
+
+    # celý běh: dvě pulsace, každá ve dvou kadencích s různými přímkami → stabilní; protifáze jedné z nich → nestabilní
+    args = F.build_parser().parse_args(["--demo", "--quiet", "--starts-per-period", "1", "--period-peaks", "2"])
+    both = (("120s:F1", 1500, 1900, 9.), ("120s:F2", 1500, 1900, 9.), ("600s:F1", 1950, 2400, 13.), ("600s:F2", 1950, 2400, 13.))
+    group = lambda i, names, comb="": dict(id=i, frequency=1., rows=[dict(series=n, combination=comb, supports=True) for n in names])
+
+    def run(sign, groups, extra=()):
+        R = rows(((80., .3), (-20., .1), (-60., -.2), (90., .25)), noise=3., spans=both)
+        for r in R:
+            if sign < 0 and r["mode"].endswith("F2"):
+                r["tau"] -= 2 * V.segment_average(F, np.array([r["start"]]), np.array([r["end"]]), lambda x: F.ltte_model(x, *theta, 0.))[0]
+        R.sort(key=lambda r: (r["time"], r["mode"]))
+        for r in R:
+            r["segment"] = f"{r['mode'][:4]}{r['time']:.3f}"
+        pairs = [R[i:i + 2] for i in range(0, len(R), 2)]
+        data = F.TimingData([r for g in pairs for r in g], [np.eye(2) * 9. for _ in pairs]); data.initialize()
+        fit = F.fit_orbit(data, args)
+        payload = dict(parameters={n: dict(value=float(v), sigma=float(e)) for n, v, e in zip(fit.parameter_names, fit.parameters, fit.errors)}, key="k")
+        return V.run_fit(F, data, args, RULES, groups, payload)
+    P1, P2 = group("P1", ("120s:F1", "600s:F1")), group("P2", ("120s:F2", "600s:F2"))
+    good, bad = run(1, [P1, P2]), run(-1, [P1, P2])
+    assert good["stable"] is True and good["version"] == K.LOO_VERSION, good["summary"]
+    assert all(g["n_series"] == 2 and abs(g["scale"] - 1) < 3 * g["sigma_scale"] and g["reduced_chi2_pred"] < 1.6 for g in good["groups"]), good["groups"]
+    assert bad["stable"] is False and any(g["scale"] < 0 for g in bad["groups"]), bad["summary"]
+    # harmonická označená jen v jedné kadenci se vyřadí ve všech (jinak by vynechanou informaci vrátila)
+    P2["rows"][0]["combination"] = "2×F1"
+    assert K.dependent_series([P1, P2]) == {"120s:F2", "600s:F2"}
+    alone = run(1, [P1, P2])
+    assert alone["stable"] is None and alone["dependent_removed"] == ["120s:F2", "600s:F2"]
+
+    # zastaralé výsledky: verze 1 neplatí u pulsace ve více sériích a bez trendu; jediná série s trendem platí dál
+    P2["rows"][0]["combination"] = ""
+    old = dict(copy.deepcopy(good), version="vynechani-1")
+    stale = K.current_loo(old, [P1, P2], RULES)
+    assert stale["stable"] is None and stale["summary"].startswith("zastaralé") and "znovu" in stale["note"] and not stale.get("groups")
+    assert K.current_loo(good, [P1, P2], RULES)["stable"] is True and K.loo_outdated(dict(old, version=None))
+    lone = [group("P1", ("120s:F1",)), group("P2", ("120s:F2",))]
+    single_old = dict(old, groups=[dict(g, series=[s]) for g, s in zip(old["groups"], ("120s:F1", "120s:F2"))])
+    assert K.current_loo(single_old, lone, RULES)["stable"] is True and K.current_loo(single_old, lone, RULES, drift=False)["stable"] is None
+    assert "závislé" in K.current_loo(dict(good, dependent_removed=["120s:F9"]), [P1, P2], RULES)["summary"]
+    # starý výsledek téhož fitu zůstane před přepsáním na disku
+    folder = work / "loo_verze"; folder.mkdir()
+    (folder / "TIC_1.json").write_text(json.dumps(dict(old, fit="orbita/TIC_1/x/fit_abc")), encoding="utf-8")
+    V.keep_old_version(folder, "TIC_1")
+    kept = list((folder / "starsi_vypocet").iterdir())
+    assert [k.name for k in kept] == ["TIC_1__fit_abc__vynechani-1.json"] and json.loads(kept[0].read_text(encoding="utf-8"))["version"] == "vynechani-1"
+    (folder / "TIC_1.json").write_text(json.dumps(dict(good, fit="x/fit_abc")), encoding="utf-8")
+    V.keep_old_version(folder, "TIC_1"); V.keep_old_version(folder, "TIC_neni")
+    assert len(list((folder / "starsi_vypocet").iterdir())) == 1
+    print("[4] leave-one-out across cadences: own zero point and trend per series, same χ² as the main fit, antiphase, no drift, too few data, outdated results")
+
+
 def put_fit(orbit_root, tic, cadence, payload, name):
     folder = orbit_root / tic / cadence / name
     folder.mkdir(parents=True, exist_ok=True)
@@ -455,6 +559,7 @@ def main():
         unit_cases(base, work)
         project_case(base, work)
         leave_one_out_cases()
+        loo_cadence_cases(work)
     print("Klasifikace dvojhvězd ověřena.")
 
 

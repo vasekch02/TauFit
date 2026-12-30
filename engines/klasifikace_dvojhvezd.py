@@ -634,10 +634,33 @@ def K_num(value):
     return num(value)
 
 
-def current_loo(loo, groups, rules):
+LOO_VERSION = "vynechani-2"      # 2: vlastní posun a trend každé série kadence:mód ve vynechané pulsaci
+
+
+def dependent_series(groups):
+    """Série závislých pulsací (násobky, kombinace). Je-li pulsace závislá v jedné kadenci, vyřadí se ve všech:
+    nese stejnou fázi a do orbity ze zbývajících módů by vynechanou informaci vrátila."""
+    return {m["series"] for g in groups if any(m["combination"] for m in g["rows"]) for m in g["rows"]}
+
+
+def loo_outdated(loo, drift=True):
+    """Výsledek starší verze, který by nový výpočet změnil. Verze 1 prokládala vynechanou pulsaci jednou přímkou
+    přes všechny kadence (a trend měla i při --no-drift); u pulsace v jediné sérii s trendem je výpočet totožný."""
+    if not isinstance(loo, dict) or not loo.get("groups") or loo.get("version") == LOO_VERSION:
+        return False
+    return not drift or any(len(e.get("series") or []) != 1 for e in loo["groups"])
+
+
+def current_loo(loo, groups, rules, drift=True):
     """Znovu posuď uložené predikce pro aktuální prahy a podporující série bez nového fitu."""
     if not loo or not loo.get("groups"):
         return loo
+    if loo_outdated(loo, drift):
+        return dict(stable=None, summary="zastaralé (starší výpočet trendů kadencí)",
+                    note="Starší verze spojovala kadence jednou přímkou, takže mohla hlásit rozpor neprávem. Spusť vynechání módu znovu.")
+    if loo.get("dependent_removed") is not None and set(loo["dependent_removed"]) != dependent_series(groups):
+        return dict(stable=None, summary="zastaralé (jiné závislé módy)",
+                    note="Změnily se vyřazené násobky a kombinace. Spusť kontrolu vynechání módu znovu.")
     independent = {tuple(sorted(m["series"] for m in g["rows"])): g for g in groups
                    if not any(m["combination"] for m in g["rows"])}
     entries = copy.deepcopy(loo["groups"])
@@ -798,7 +821,7 @@ def _evaluate(payload, info, comparison, rules, rescale, loo, review_negative, f
                            (NO if conflicts else YES) if modes else UNKNOWN,
                            ("Dvě konzistentní skupiny v protifázi: možný systém se dvěma pulsujícími složkami (PB2) – k prověření. " if pb2 else "")
                            + ("σₛ každého módu × √max(1, χ²_red módu)." if rescale else "")))
-    loo = current_loo(loo, groups, rules)
+    loo = current_loo(loo, groups, rules, drift=not (payload.get("arguments") or {}).get("no_drift"))
     loo_state = (loo or {}).get("stable")
     conds.append(condition("loo", "důkaz", "Stabilní predikce při vynechání módu", (loo or {}).get("summary", "nespuštěno"),
                            "stabilní", UNKNOWN if loo_state is None else YES if loo_state else NO,

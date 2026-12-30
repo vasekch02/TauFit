@@ -96,6 +96,14 @@ TEXTS = {
     "Okno = periodogram samotných časů segmentů (1 = perioda vzorkování).": "Window = periodogram of the segment times alone (1 = sampling period).",
     # vynechání módu
     "zastaralé (jiné skupiny módů)": "outdated (different mode groups)", "zastaralé (jiný fit)": "outdated (different fit)",
+    "zastaralé (starší výpočet trendů kadencí)": "outdated (older treatment of cadence trends)",
+    "Starší verze spojovala kadence jednou přímkou, takže mohla hlásit rozpor neprávem. Spusť vynechání módu znovu.":
+        "An older version joined the cadences by one line, so it could report a conflict wrongly. Run the leave-one-mode-out check again.",
+    "zastaralé (jiné závislé módy)": "outdated (different dependent modes)",
+    "Změnily se vyřazené násobky a kombinace. Spusť kontrolu vynechání módu znovu.":
+        "The removed harmonics and combinations have changed. Run the leave-one-mode-out check again.",
+    "málo měření ({}) pro {} posunů a trendů a škálu": "too few measurements ({}) for {} zero points and trends and the scale",
+    "škálu nelze oddělit od posunů a trendů sérií": "the scale cannot be separated from the zero points and trends of the series",
     "Skupiny pulsací se změnily. Spusť kontrolu vynechání módu znovu.": "The pulsation groups have changed. Run the leave-one-mode-out check again.",
     "nestabilní parametry": "unstable parameters", "předpověď potvrzena": "prediction confirmed", "předpověď nepotvrzena": "prediction not confirmed",
     "neinformativní (slabá série)": "uninformative (weak series)", "nelze vyhodnotit (méně než dvě nezávislé pulsace)": "cannot be evaluated (fewer than two independent pulsations)",

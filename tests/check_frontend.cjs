@@ -97,6 +97,9 @@ const req=async (url,opt)=>{
   if(u.pathname==='/api/classification')return result(classSummary);
   if(u.pathname==='/api/classification/rules'){classSummary.rules={...body.rules};return result({rules:classSummary.rules});}
   if(u.pathname==='/api/classification/star')return result(classStar);
+  if(u.pathname==='/api/classification/period')return result({tic:'TIC_1',period:{state:'nejednoznačná',summary:['Delší perioda 1621 d popisuje data lépe (Δχ² = -407.9), ale pokrývá jen 1.6 oběhu.'],
+    reduced_chi2:4,range_fit:[55,1298],range_scan:[55,2596],created:'dnes',minima:[{P:1620.8,x:223.2,e:0.62,delta_chi2:-408,cycles:1.6,phase_gap:0.35,relation:'',flags:['méně než 2 oběhy','mimo původní rozsah']},
+      {P:1060.9,x:128.9,e:0.22,delta_chi2:0,cycles:2.45,phase_gap:0.22,relation:'uložená perioda',flags:[]}]}});
   if(u.pathname==='/api/artifact')return new Response('',{status:404});
   if(u.pathname==='/api/sensitivity')return result({folder:'/k/prehled/kalibrace/obecna/abc',summary:{run:'abc',created:'dnes',done:10,planned:12,complete:false,
     threshold:6,rescale_errors:true,sample:{hvezd:5},seconds_per_realization:20,estimate_hours_left:1.5,workers:4,grafy:[],
@@ -198,7 +201,12 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   x('classWarn').value='modediff';vm.runInContext('renderClasses()',ctx);
   assert.equal(x('classTable').children[0].children[1].children.length,1);x('classWarn').value='';
   await vm.runInContext("showClass('TIC_1')",ctx);
+  for(let i=0;i<20;i++) await new Promise(r=>setImmediate(r));
   const detail=JSON.stringify(text(x('classBody')));
+  // rozšířená kontrola periody: závěr, konkurenční minima a upozornění; tlačítko pošle zvolený počet oběhů
+  for(const t of ['Kontrola periody','nejednoznačná','pokrývá jen 1.6 oběhu','−408','−102','mimo původní rozsah','není potvrzená orbita'].map(t=>t.replace('−','-'))) assert(detail.replace(/−/g,'-').includes(t),t+detail.slice(-1500));
+  x('periodCycles').value='0.8';await x('classPeriod').onclick();
+  {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'period');assert.deepEqual(b.options,{tics:['TIC_1'],min_cycles:0.8});}
   // souhrn nahoře: hodnoty podle chyby, nesplněné a nevyhodnocené podmínky; sekce jsou rozbalovací
   const facts=text(x('classFacts'));
   assert(facts.includes('ΔBIC orbity') && facts.includes('Vynechání módu stabilní') && facts.includes('2P (400 d)'),facts);

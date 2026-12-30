@@ -194,6 +194,21 @@ def main():
             mv = detail["evaluation"]["models"]
             assert detail["evaluation"]["models_state"] == "aktuální" and mv["table"] and mv["kepler_vs_poly"] is not None, mv
             assert next(c for c in detail["evaluation"]["conditions"] if c["id"] == "poly")["vysledek"] in ("ano", "ne")
+            # optional period check through the app: a separate result; the class and the fit do not change
+            before_class, fit_file = detail["proposal"], Path(detail["fit"]["folder"], "fit_result.json")
+            before_fit = fit_file.read_bytes()
+            assert call(f"/api/classification/period?id={pid}&tic={ck.TIC}")["period"] is None
+            pj = call("/api/start", {"id": pid, "kind": "period", "options": {"tics": [f"TIC_{ck.TIC}"], "min_cycles": 1}})
+            while time.time() < deadline + 1500:
+                view = call(f"/api/job?job={pj['id']}")
+                if view["code"] is not None: break
+                time.sleep(3)
+            text = "\n".join(view["log"])
+            assert view["code"] == 0 and "[KONTROLA PERIODY] Hotovo: 1 hvězd, 0 nelze" in text, text[-3000:]
+            period = call(f"/api/classification/period?id={pid}&tic={ck.TIC}")["period"]
+            assert period["minima"] and period["minima"][0]["relation"] == "uložená perioda" and period["range_scan"][1] > period["range_fit"][1], period
+            detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            assert detail["proposal"] == before_class and fit_file.read_bytes() == before_fit
             # Monte Carlo calibration through the app: pilot (3), then the full run continues (4); results kept per realization
             def mc(n, pilot):
                 job = call("/api/start", {"id": pid, "kind": "mc", "options": {"tics": [ck.TIC], "scenario": "bily", "n": n, "seed": 7,

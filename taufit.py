@@ -46,7 +46,7 @@ import okno
 DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
 PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
 # TESS: 2 min, 200 s, 10 min; Kepler: long cadence (29.4 min) a short cadence (58.8 s).
-VERSION = "1.24.0"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
+VERSION = "1.24.1"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
 CADENCES = {"120", "200", "600", "1765", "59"}
 FIT_FILES = set(orbit_gallery.FILES) | {"kontrola_kadenci.csv", "periodogram.csv"}
 CAP = 12 * 1024 * 1024
@@ -65,6 +65,7 @@ ACTIONS = {
     "complete": "Dopočítat, co chybí",
     "loo": "Kontrola vynechání módu",
     "models": "Porovnání modelů",
+    "period": "Kontrola periody",
     "mc": "Monte Carlo kalibrace",
     "stats": "Statistika vzorku",
     "sensitivity": "Obecná citlivost metody",
@@ -855,6 +856,17 @@ def build_library(p, kind, o, url, target_file):
                 raise Problem("Neplatné TIC.") from exc
         return Command("porovnani_modelu.py", ["--project", str(lib_root(p)), *names],
                        klasifikace.classification_dir(lib_root(p)) / "modely")
+    if kind == "period":
+        # Volitelná rozšířená kontrola periody; hotový fit, třídu ani výchozí rozsah hledání nemění.
+        tics, cycles = o.get("tics"), float_value(o, "min_cycles", .4, 2)
+        if not isinstance(tics, list) or not tics or len(tics) > 200:
+            raise Problem("Vyber 1 až 200 hvězd pro kontrolu periody.")
+        try:
+            names = sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))
+        except ValueError as exc:
+            raise Problem("Neplatné TIC.") from exc
+        return Command("profil_periody.py", ["--project", str(lib_root(p)), "--min-cycles", str(cycles or 1.0), "--tic", *names],
+                       klasifikace.classification_dir(lib_root(p)) / "profil_periody")
     if kind == "loo":
         # Volitelná náročná kontrola: orbita se znovu hledá bez každé nezávislé pulsace (jen vybrané hvězdy).
         tics = o.get("tics")
@@ -996,7 +1008,7 @@ def build_library(p, kind, o, url, target_file):
 
 def build(p, kind, o, url, target_file=None):
     ensure_drives(p)
-    if kind in {"loo", "mc", "stats", "sensitivity", "models"} and not is_library(p):
+    if kind in {"loo", "mc", "stats", "sensitivity", "models", "period"} and not is_library(p):
         raise Problem("Kontrola vynechání módu je v knihovně hvězd.")
     if is_library(p) and kind not in {"catalog", "gallery_export"}:   # ty pracují s libovolnou složkou orbit
         return build_library(p, kind, o, url, target_file)
@@ -1334,7 +1346,7 @@ class Job:
             status = (("stopping" if self.stopping else "running") if code is None
                       else "stopped" if self.stopping or code in (-2, 130)
                       else "done" if code == 0 else "attention" if code == 1 and self.kind in
-                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "pm_replot", "orbit_plots", "replot", "loo", "mc", "sensitivity", "models"}
+                      {"fit", "download", "analysis_new", "analysis_resume", "reference_plots", "inventory", "legacy_triage", "auto", "variability", "import", "pm_plots", "pm_replot", "orbit_plots", "replot", "loo", "mc", "sensitivity", "models", "period"}
                       else "error")
             logs = list(self.lines)
             if after is not None:
@@ -2133,6 +2145,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, limited(path, 32 * 1024 * 1024), "image/png",
                       filename=f"{name}_models.png" if q.get("download") == "1" else None)
             return
+        if route in {"/api/classification/period", "/api/classification/period-plot"}:
+            if not is_library(p):
+                raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
+            try:
+                name = knihovna.tic_name(q.get("tic", ""))
+            except ValueError as exc:
+                raise Problem("Neplatné TIC.") from exc
+            import profil_periody
+            if route == "/api/classification/period":
+                row = next((r for r in ClassCache.get(lib_root(p))["rows"] if r["tic"] == name), None)
+                return self.obj(dict(tic=name, period=profil_periody.current(lib_root(p), name, ((row or {}).get("fit") or {}).get("key"))))
+            path = profil_periody.result_dir(lib_root(p)) / f"{name}.png"
+            if not path.is_file():
+                raise Problem("Kontrola periody zatím neproběhla.", 404)
+            return self.send(200, limited(path, 32 * 1024 * 1024), "image/png",
+                             filename=f"{name}_period_check.png" if q.get("download") == "1" else None)
         if route in {"/api/classification", "/api/classification/star"}:
             if not is_library(p):
                 raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")

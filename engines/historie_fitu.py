@@ -93,7 +93,8 @@ def list_fits(project, tic, ratings=None, details=True):
                     rating_note=rating.get("poznamka", ""), image=image_path(project, tic, ref) is not None, **_values(payload))
         if details:
             loo, models = _check(project, "vynechani_modu", tic, name), _check(project, "modely", tic, name)
-            item.update(loo=loo.get("summary", ""), kepler_vs_poly=K.num(models.get("kepler_vs_poly")),
+            drift = not (payload.get("arguments") or {}).get("no_drift")
+            item.update(loo="zastaralé (starší výpočet trendů kadencí)" if K.loo_outdated(loo, drift) else loo.get("summary", ""), kepler_vs_poly=K.num(models.get("kepler_vs_poly")),
                         relations=knihovna.fit_relations(payload, star))
         found.append(item)
 

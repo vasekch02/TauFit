@@ -310,3 +310,4 @@ body.activity-open main {padding-bottom:54vh}
 #fitHistory .table-wrap td {white-space:nowrap}
 #fitHistory .table-wrap td:nth-child(4) {white-space:normal;min-width:9rem}
 #fitHistoryBody td .row, .section td .row {margin:0;flex-wrap:nowrap}
+#periodCycles {width:4.5rem}

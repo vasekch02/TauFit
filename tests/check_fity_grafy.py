@@ -143,6 +143,12 @@ def history():
         d = H.history(P, "7"); a, b = d["fits"]
         assert [(f["fit"], f["state"]) for f in d["fits"]] == [("fit_bbb", "aktuální"), ("fit_aaa", "starší")] and a["compare"] is None and b["rating"] == "dobry"
         assert b["loo"].startswith("stabilní") and a["loo"] == "nestabilní"
+        # výsledek starší verze u pulsace ve dvou kadencích se neukazuje jako platný; z jediné série platí dál
+        fresh = (loo / "TIC_7.json").read_text(encoding="utf-8")
+        for series, expected in ((["120s:F1", "600s:F1"], "zastaralé"), (["120s:F1"], "nestabilní")):
+            (loo / "TIC_7.json").write_text(json.dumps(dict(fit="TIC_7/120s/fit_bbb", summary="nestabilní", version="vynechani-1", groups=[dict(series=series)])), encoding="utf-8")
+            assert H.history(P, "7")["fits"][0]["loo"].startswith(expected), series
+        (loo / "TIC_7.json").write_text(fresh, encoding="utf-8")
         c = b["compare"]; assert c["removed"] == ["F4"] and c["added"] == [] and c["delta_P"] == 1. and math.isclose(c["delta_P_sigma"], 1 / math.sqrt(2)) and c["ref"] == a["ref"]
         assert b["delta_bic"] == K.model_comparison(payload(100., ["F1", "F2", "F4"]))["delta_bic"]
         assert H.image_path(P, "TIC_7", b["ref"]).read_bytes().endswith(b"prekresleno")
