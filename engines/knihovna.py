@@ -1192,6 +1192,11 @@ def replot_orbit(fit_dir, output, star=None):
 def load_fit_data(fit_dir, star=None):
     """Podklady uloženého fitu načtené znovu a ověřené (otisky vstupů, χ² s uloženými parametry).
     Vrací (úsporný fitter, fit_result, nastavení, data, výsledek). Nic se nefituje."""
+    return load_fit_inputs(fit_dir, star)[:5]
+
+
+def load_fit_inputs(fit_dir, star=None):
+    """Totéž co load_fit_data a navíc otisky vstupů a popis úlohy, se kterými jde uložit další fit stejných dat."""
     import importlib
     import numpy as np
     fit_dir = Path(fit_dir)
@@ -1201,6 +1206,11 @@ def load_fit_data(fit_dir, star=None):
     compact = importlib.import_module("fittovani_orbit_kompaktni")
     mod = importlib.import_module("fittovani_orbit_puvodni") if (fit_dir / "periodogram.csv").is_file() else compact
     args = argparse.Namespace(**payload["arguments"])
+    trial = getattr(args, "trial_period", None)
+    if isinstance(trial, dict):
+        # Fit zvolené periody hledal jen v úzkém okně. Kontroly (vynechání módu, kontrola periody, modely) musí
+        # prohledat celý původní rozsah, rozšířený tak, aby v něm zvolená perioda ležela.
+        args.period_min, args.period_max, args.period_guess = trial["search_min"], trial["search_max"], None
     n = int(getattr(args, "quadrature_points", 32) or 32)      # stejná kvadratura PM okna jako při fitu
     if len(mod.QUAD_NODES) != n:
         from numpy.polynomial.legendre import leggauss
@@ -1223,10 +1233,11 @@ def load_fit_data(fit_dir, star=None):
                         folder=locate(src.get("source_folder"), src["cadence"]),
                         suggested_modes=src["selected_modes"] if isinstance(src.get("selected_modes"), list) else None)
                    for src in joint["sources"]]
-        data = mod.load_joint_pipeline(dict(members=members), args, snapshot)
+        job = dict(tic=payload["target"], cadence=payload["cadence"], pipeline=True, members=members)
+        data = mod.load_joint_pipeline(job, args, snapshot)
     else:
-        data = mod.load_pipeline(locate(payload.get("source_folder"), payload["cadence"]), args, snapshot,
-                                 payload.get("modes"))
+        job = dict(tic=payload["target"], cadence=payload["cadence"], pipeline=True, folder=locate(payload.get("source_folder"), payload["cadence"]))
+        data = mod.load_pipeline(job["folder"], args, snapshot, payload.get("modes"))
     # Otisky vstupů: když se liší (např. znovu zapsaný export po navázání analýzy), rozhodne až kontrola χ²
     # s uloženými parametry níže – ta ověří, že měření jsou číselně stejná.
     hashes_match = sorted(snapshot.hashes.values()) == sorted((payload.get("source_hashes") or {}).values())
@@ -1244,7 +1255,7 @@ def load_fit_data(fit_dir, star=None):
         raise ValueError("podklady fitu se od fitování změnily" if not hashes_match else
                          f"uložené parametry neodpovídají podkladům (χ² {chi2:.6g} ≠ {result.chi2:.6g})")
     payload["_inputs_identical"] = hashes_match
-    return compact, payload, args, data, result
+    return compact, payload, args, data, result, snapshot, job
 
 
 def cmd_orbit_plots(a):

@@ -4,6 +4,10 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.25.1 – fit zvolené periody** (hotové výsledky se samy nemění):
+  - *Kontrola periody v detailu hvězdy* má u každé periody **Zobrazit** (orbita pod hlavním fitem, v čase i podle fáze, bez fitování) a **Nafitovat** (plný fit s chybami). Zkusit jde i **vlastní perioda**.
+  - *Fity zvolených period* leží vedle hlavního fitu, jde je porovnat, smazat nebo dát **Použít jako hlavní**. Totéž tlačítko mají i starší fity, takže se dá vrátit zpátky.
+  - *Přecházení mezi hvězdami:* načítání a kreslení grafů opuštěné hvězdy se zastaví, takže aplikace nezamrzá.
 - **1.25.0 – kontrola periody v seznamu hvězd, graf naměřených dat s přímkou** (fity, třídy, prahy ani ruční verdikty se nemění):
   - *Sloupec a filtr* **Kontrola periody** ve Výsledky → Klasifikace dvojhvězd: krátký závěr a perioda, která uložené periodě konkuruje. Už spočítané výsledky se ukážou samy, bez nového výpočtu.
   - *Hromadně:* **Hromadné kontroly → Prověřit periodu** pro zaškrtnuté hvězdy, jinak pro zobrazené s konečnou třídou A, B nebo C. Počítá víc hvězd najednou, hotové přeskočí a po přerušení pokračuje.
@@ -202,6 +206,8 @@ Volitelná, v detailu hvězdy tlačítkem **Prověřit periodu** (`engines/profi
 
 - **Výsledek:** konkurenční periody s Δχ² proti uloženému fitu, x, e, počtem pokrytých oběhů, mezerou ve fázi a upozorněním na dosažené meze, graf Δχ² podle periody a slovní závěr (jednoznačná, nejednoznačná, lepší minimum, na mezi, nejistá při velkém rozptylu).
 - **Závěr v seznamu hvězd** (sloupec a filtr Kontrola periody) srovnává jiné periody s nejlepším řešením u uložené periody, L = max(1, χ²_red): **jiná / delší sedí lépe** Δχ² < −9 L (delší = pod dva oběhy, tedy mimo rozsah fitu); **nejednoznačná** Δχ² < 9; **na mezi** = perioda na kraji rozsahu; **nejistá (rozptyl)** Δχ² < 9 L; **platí, jde doladit** = stejná perioda s χ² nižším aspoň o 1; jinak **jednoznačná**. Úzký hrot s výstředností na mezi periodu jen zpochybní, jako lepší řešení se nenabízí.
+- **Fit zvolené periody** (`engines/fit_periody.py`): stejná data, módy, chyby, přímky i fitter jako hlavní fit. Perioda je volná, ale hledá se jen v okně ±0,35/T ve frekvenci kolem zvolené. Uloží se do `hvezdy/TIC_…/zkousene_periody/`, hlavní fit, třída, hodnocení ani verdikt se nemění. Když u zvolené periody žádné řešení není, fit skončí na kraji okna, tabulka to napíše a hlavním ho udělat nejde.
+- **Použít jako hlavní** vymění hlavní fit hvězdy; dosavadní zůstane mezi staršími a jde stejně vrátit. Kontroly (perioda, vynechání módu, modely) a hodnocení patří vždy ke konkrétnímu fitu, u nového je potřeba je udělat znovu; prohledávají přitom celý původní rozsah period, ne úzké okno. Po návratu k předchozímu fitu jeho výsledky zase platí, pokud je mezitím nepřepsala nová kontrola.
 - **Hromadně:** Hromadné kontroly → **Prověřit periodu** (zaškrtnuté, jinak zobrazené A, B a C). Export klasifikace obsahuje `kontrola_periody.csv`.
 - **Nic nemění:** uložený fit, třída, kvalita orbity, ruční verdikt ani výchozí rozsah hledání zůstávají. Delší řešení se nikdy nepovýší jen proto, že má nižší χ² – pod dva oběhy ho nejde odlišit od pomalé změny a trendů.
 - **Rozsah:** výchozí je do jednoho oběhu za dobu pozorování, jde nastavit 0,4–2 oběhy.

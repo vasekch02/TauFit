@@ -97,7 +97,8 @@ const req=async (url,opt)=>{
   if(u.pathname==='/api/classification')return result(classSummary);
   if(u.pathname==='/api/classification/rules'){classSummary.rules={...body.rules};return result({rules:classSummary.rules});}
   if(u.pathname==='/api/classification/star')return result(classStar);
-  if(u.pathname==='/api/classification/lines-plot')return new Response('png');
+  if(u.pathname==='/api/classification/leave')return result({});
+  if(['/api/classification/lines-plot','/api/classification/period-orbit'].includes(u.pathname))return new Response('png');
   if(u.pathname==='/api/classification/lines')return result({periods:true,drift:true,lines:[{series:'120s:F1',frequency:15.1234567,n:20,offset:3,slope:-0.0881,delta_f:1.55e-5}]});
   if(u.pathname==='/api/classification/period')return result({tic:'TIC_1',period:{state:'nejednoznačná',summary:['Delší perioda 1621 d popisuje data lépe (Δχ² = -407.9), ale pokrývá jen 1.6 oběhu.'],
     reduced_chi2:4,range_fit:[55,1298],range_scan:[55,2596],created:'dnes',minima:[{P:1620.8,x:223.2,e:0.62,delta_chi2:-408,cycles:1.6,phase_gap:0.35,relation:'',flags:['méně než 2 oběhy','mimo původní rozsah']},
@@ -119,7 +120,7 @@ const req=async (url,opt)=>{
   throw new Error('Unexpected request: '+url);
 };
 let sensOld=false;
-const globals={console,URL,URLSearchParams,TextDecoder,fetch:req,setTimeout,clearTimeout,setInterval:()=>{},
+const globals={console,AbortController,URL,URLSearchParams,TextDecoder,fetch:req,setTimeout,clearTimeout,setInterval:()=>{},
   localStorage:{getItem:()=>null,setItem(){}},
   window:{scrollTo(){},confirm(){throw new Error('Filtered run unexpectedly requests confirmation.');},addEventListener(){}},
   document:{
@@ -216,6 +217,21 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
     const t=text(ctx.window.__box);
     assert.match(t,/Stejná data, jiné periody/);assert.match(t,/120s:F1/);assert.match(t,/1,[56]e-5/);
     assert(reqs.some(r=>r.route==='/api/classification/lines-plot'));
+  }
+  // zvolená perioda: tlačítka u konkurenčních period, vlastní perioda, zvolené fity a výměna hlavního fitu
+  {
+    const all=(n,f,out=[])=>{if(typeof n==='object'&&n) {if(f(n)) out.push(n);for(const c of n.children||[]) all(c,f,out);}return out;};
+    const section=x('classBody').children.find(n=>n.tagName==='DETAILS'&&text(n).includes('Kontrola periody')), named=t=>all(section,n=>n.tagName==='BUTTON'&&text(n).trim()===t);
+    assert.equal(named('Zobrazit').length,2);assert.equal(named('Nafitovat').length,2);      // u uložené periody se nefituje; druhé je vlastní perioda
+    await named('Nafitovat')[0].onclick();
+    let b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'period_fit');assert.equal(b.options.tic,'TIC_1');assert.equal(b.options.period,1620.8);assert(b.options.fit.includes('/fit_'),b.options.fit);
+    running.splice(0,running.length);
+    const n=reqs.length;await named('Zobrazit')[0].onclick();
+    assert(reqs.slice(n).some(r=>r.route==='/api/classification/period-orbit'));assert.match(text(section),/není to potvrzená orbita/i);
+    // přechod na jinou hvězdu zruší načítání i kreslení té opuštěné
+    const signal=vm.runInContext('classLoads.signal',ctx);
+    vm.runInContext('leaveClass()',ctx);assert.equal(signal.aborted,true);
+    assert.deepEqual(reqs.findLast(r=>r.route==='/api/classification/leave').body.tic,'TIC_1');
   }
   x('periodCycles').value='0.8';await x('classPeriod').onclick();
   {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'period');assert.deepEqual(b.options,{tics:['TIC_1'],min_cycles:0.8});}
@@ -330,11 +346,11 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
     await vm.runInContext("fitHistory('TIC_1',box,()=>{})",ctx);assert.match(text(box),/má jen aktuální fit/);assert.equal(buttons(box).length,0);
     fits=[fit('fit_b','aktuální'),fit('fit_a','starší',{modes:['F1','F2','F4'],compare:c}),fit('fit_c','odebraný',{compare:c})];
     await vm.runInContext("fitHistory('TIC_1',box,d=>{window.seen=d.fits.length;})",ctx);assert.equal(ctx.window.seen,3);
-    assert.deepEqual(buttons(box).map(b=>b.textContent),['Porovnat','Odebrat','Porovnat','Vrátit','Smazat natrvalo','Porovnání všech hvězd (CSV)']);
+    assert.deepEqual(buttons(box).map(b=>b.textContent),['Porovnat','Použít jako hlavní','Odebrat','Porovnat','Vrátit','Smazat natrvalo','Porovnání všech hvězd (CSV)']);
     buttons(box)[0].onclick();assert.match(text(box),/Vyřazené módy: F4\..*F4 má zázněje/);
-    await buttons(box)[1].onclick();assert.deepEqual({...last('/api/fits')},{id:'sever',tic:'TIC_1',action:'remove',refs:['orbita:120s/fit_a']});
-    ctx.window.confirm=()=>false;await buttons(box)[4].onclick();assert.equal(last('/api/fits').action,'remove','bez potvrzení se nemaže');
-    ctx.window.confirm=()=>true;await buttons(box)[4].onclick();assert.deepEqual([last('/api/fits').action,...last('/api/fits').refs],['delete','odebrane:120s/fit_c']);
+    await buttons(box)[2].onclick();assert.deepEqual({...last('/api/fits')},{id:'sever',tic:'TIC_1',action:'remove',refs:['orbita:120s/fit_a']});
+    ctx.window.confirm=()=>false;await buttons(box)[5].onclick();assert.equal(last('/api/fits').action,'remove','bez potvrzení se nemaže');
+    ctx.window.confirm=()=>true;await buttons(box)[5].onclick();assert.deepEqual([last('/api/fits').action,...last('/api/fits').refs],['delete','odebrane:120s/fit_c']);
     vm.runInContext("starChecked=new Set(['TIC_22'])",ctx);await x('fitsCleanup').onclick();
     assert.deepEqual({...last('/api/fits/cleanup')},{id:'sever',tics:['TIC_22']});ctx.window.confirm=ask;
     vm.runInContext('openPlots()',ctx);assert.equal(x('pl-amplitude').value,'percent');assert.equal(x('pl-tags').checked,true);

@@ -80,6 +80,55 @@ def main():
         assert "taufit" in " ".join(Image.open(out / "TIC_5.png").text.values()).lower()
     assert K.classification_dir(P) == out.parent
     print("[3] project run: only its own folder, fit and delays untouched, outdated after a new fit, period check or plot settings")
+
+    # okno zvolené periody a poznání fitu, který utekl na kraj; orbita z kontroly periody jako start
+    import fit_periody as T
+    import historie_fitu as H
+    low, high = T.window(300., 900.)
+    assert np.isclose(1 / low - 1 / 300, .35 / 900) and np.isclose(1 / 300 - 1 / high, .35 / 900) and T.window(1500., 900.)[1] == 2700.
+    trial = lambda P: H.trial_info(dict(arguments=dict(trial_period=dict(P=300.)), diagnostics=dict(trial_window_days=[low, high]), parameters=dict(P_orb_days=dict(value=P))))
+    assert trial(low * 1.0001)["edge"] and trial(high * .9999)["edge"] and not trial(300.)["edge"] and H.trial_info(dict(parameters={})) is None
+    first = F.initial_guesses
+    with T.known_start(F, data, dict(P=161., x=100., e=.34, omega=1.2, T0=1510.), True):
+        g = F.initial_guesses(data, data.nuisance_design(True), 200., .99)
+        assert np.allclose(g[0][:4], [161, 100, .34, 1.2]) and len(g) == len(first(data, data.nuisance_design(True), 200., .99)) + 1
+    assert F.initial_guesses is first
+    print("[4] window around the chosen period, a fit that ran to its edge is recognised")
+
+    # kreslení na požádání: opuštěná hvězda se zastaví a čekající se vůbec nespustí
+    sys.path.insert(0, str(HERE.parent))
+    import threading
+    import time
+    import taufit
+    with tempfile.TemporaryDirectory(prefix="taufit_kresleni_") as name:
+        slow = Path(name) / "pomalu.py"
+        slow.write_text(f"import time, pathlib, uuid\npathlib.Path({name!r}, uuid.uuid4().hex + '.start').touch()\ntime.sleep(60)\n", encoding="utf-8")
+        command, taufit.Command = taufit.Command, lambda script, args: type("C", (), dict(argv=lambda self, python: [python, str(slow)]))()
+        try:
+            row, errors = dict(fit=dict(folder="x", key="k", id="i"), evaluation=None), {}
+
+            def ask(tic):
+                try:
+                    taufit.Drawing.get(sys.executable, name, tic, row, {})
+                except taufit.Problem as exc:
+                    errors[tic] = str(exc)
+            threads = [threading.Thread(target=ask, args=(t,)) for t in ("TIC_1", "TIC_2", "TIC_3")]
+            for i, t in enumerate(threads):
+                t.start()
+                if i == 0:
+                    end = time.monotonic() + 20
+                    while not list(Path(name).glob("*.start")) and time.monotonic() < end:
+                        time.sleep(.05)
+            time.sleep(1.5)
+            taufit.Drawing.leave(name, "TIC_1")                 # opožděné opuštění jiné hvězdy nic nezruší
+            assert threads[2].is_alive() and not threads[0].is_alive() and not threads[1].is_alive(), errors
+            taufit.Drawing.leave(name, "TIC_3")
+            for t in threads:
+                t.join(10)
+            assert set(errors) == {"TIC_1", "TIC_2", "TIC_3"} and not taufit.Drawing.lock.locked() and len(list(Path(name).glob("*.start"))) <= 2, errors
+        finally:
+            taufit.Command = command
+    print("[5] leaving a star stops its drawing; stars skipped in the queue are never drawn")
     print("Graf naměřených zpoždění ověřen.")
 
 

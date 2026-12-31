@@ -182,6 +182,45 @@ def main():
             assert saved["stable"] is True and saved["fit_key"] == json.loads(Path(detail["fit"]["folder"], "fit_result.json").read_text(encoding="utf-8"))["key"], saved["summary"]
             detail = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
             assert next(c for c in detail["evaluation"]["conditions"] if c["id"] == "loo")["vysledek"] == "ano"
+            # chosen period: a full fit next to the main one; the main fit changes only on request and can be put back
+            def job(kind, options):
+                started = call("/api/start", {"id": pid, "kind": kind, "options": options})
+                while time.time() < deadline + 1500:
+                    v = call(f"/api/job?job={started['id']}")
+                    if v["code"] is not None: break
+                    time.sleep(1)
+                return v, "\n".join(v["log"])
+            star, main_id = project / "hvezdy" / f"TIC_{ck.TIC}", detail["fit"]["id"].split("/", 1)[1]
+            frozen = {q: q.read_bytes() for q in (star / "orbita").rglob("*") if q.is_file()}
+            main_P = detail["fit"]["payload"]["parameters"]["P_orb_days"]["value"] if "payload" in detail["fit"] else json.loads(Path(detail["fit"]["folder"], "fit_result.json").read_text(encoding="utf-8"))["parameters"]["P_orb_days"]["value"]
+            v, text = job("period_fit", {"tic": ck.TIC, "fit": main_id, "period": main_P * 1.001})
+            assert v["code"] == 0 and "Hlavní fit se nezměnil" in text, text[-3000:]
+            v, text = job("period_fit", {"tic": ck.TIC, "fit": main_id, "period": main_P * .6})
+            assert v["code"] == 0, text[-3000:]
+            assert frozen == {q: q.read_bytes() for q in (star / "orbita").rglob("*") if q.is_file()}, "a chosen period must not touch the main fit"
+            fits = call(f"/api/fits?id={pid}&tic={ck.TIC}")["fits"]
+            trials = [f for f in fits if f["state"] == "zkoušená perioda"]
+            same = next(f for f in trials if abs(f["P"] / main_P - 1) < .01)
+            now = next(f for f in fits if f["state"] == "aktuální")
+            assert len(trials) == 2 and abs(same["chi2"] - now["chi2"]) < .05 and not same["trial"]["edge"] and same["image"], trials
+            v, text = job("period_use", {"tic": ck.TIC, "ref": same["ref"]})
+            assert v["code"] == 0, text[-3000:]
+            swapped = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            assert swapped["fit"]["id"].endswith(same["fit"]) and not next(c for c in swapped["evaluation"]["conditions"] if c["id"] == "loo")["vysledek"] == "ano"
+            # checks of a promoted fit search the whole original range, not the narrow window
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engines"))
+            import knihovna as lib
+            args = lib.load_fit_data(swapped["fit"]["folder"], star)[2]
+            assert args.period_min < main_P * .5 and args.period_max > main_P * 1.2 and args.period_guess is None, (args.period_min, args.period_max)
+            old = next(f for f in call(f"/api/fits?id={pid}&tic={ck.TIC}")["fits"] if f["fit"] == now["fit"])
+            assert old["state"] == "starší"
+            v, text = job("period_use", {"tic": ck.TIC, "ref": old["ref"]})
+            back = call(f"/api/classification/star?id={pid}&tic={ck.TIC}")
+            assert v["code"] == 0 and back["fit"]["id"] == detail["fit"]["id"] and next(c for c in back["evaluation"]["conditions"] if c["id"] == "loo")["vysledek"] == "ano", text[-2000:]
+            rest = [f["ref"] for f in call(f"/api/fits?id={pid}&tic={ck.TIC}")["fits"] if f["state"] == "zkoušená perioda"]
+            call("/api/fits", {"id": pid, "tic": ck.TIC, "action": "delete_trial", "refs": rest})
+            assert not (star / "zkousene_periody").exists()
+            print("Chosen period: fit next to the main one, switched and put back through the app.")
             # model comparison (line and polynomials vs orbit, periodogram) through the app
             mj = call("/api/start", {"id": pid, "kind": "models", "options": {"tics": [f"TIC_{ck.TIC}"]}})
             while time.time() < deadline + 1500:

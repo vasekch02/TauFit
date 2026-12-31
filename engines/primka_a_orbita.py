@@ -157,6 +157,73 @@ def draw(F, data, payload, args, groups, saved, folder, tic):
     return dict(lines=table, periods=bool(rivals), chi2=main["chi2"], drift=drift)
 
 
+def period_name(tic, P):
+    return f"{tic}_P{float(P):.3f}"
+
+
+def rival(project, tic, fit_key, P):
+    """Orbita zvolené periody z hotové kontroly periody (parametry se nehledají znovu)."""
+    saved = R.current(project, tic, fit_key) or {}
+    found = min(saved.get("minima") or [], key=lambda m: abs(m["P"] - P), default=None)
+    if found is None or abs(found["P"] - P) > 1e-3 * P:
+        raise ValueError("Tahle perioda není v tabulce kontroly periody. Spusť kontrolu znovu, nebo ji nafituj.")
+    return found
+
+
+def draw_period(F, data, payload, args, found, output, tic):
+    """Uložená orbita a zvolená perioda pod sebou: vlevo v čase, vpravo podle fáze. Od bodů jsou odečtené přímky dané orbity."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import styl_grafu
+    st = styl_grafu.current()
+    params, drift = payload["parameters"], not getattr(args, "no_drift", False)
+    stored = tuple(float(params[k]["value"]) for k in ("P_orb_days", "a1_sini_c_s", "e", "omega_rad", "T0_days"))
+    rows = [(stored, "main fit")]
+    if found["relation"] != "uložená perioda" or abs(found["P"] / stored[0] - 1) > 1e-6:
+        rows.append(((found["P"], found["x"], found["e"], found["omega"], found["T0"]), f"Δχ² = {found['delta_chi2']:+.1f}".replace("-", "−")))
+    text = [str(m).rpartition(":")[0] or str(payload.get("cadence") or "") for m in data.modes]
+    colors = {c: COLORS[i % len(COLORS)] for i, c in enumerate(dict.fromkeys(text))}
+    cadence = np.array(text)[data.mode_index]
+    rc = {"font.size": st.font, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#8a8a8a"}
+    with plt.rc_context(rc):
+        fig, axes = plt.subplots(len(rows), 2, figsize=(12, 1.1 + 3.1 * len(rows)), sharey="row", sharex="col", width_ratios=[1.7, 1], layout="constrained", squeeze=False)
+        t0, t1 = data.time.min(), data.time.max()
+        for (a, b), (orbit, note) in zip(axes, rows):
+            sol = solution(F, data, drift, orbit)
+            y = data.tau - sol["offset"][data.mode_index] - sol["slope"][data.mode_index] * (data.time - data.t_ref)
+            model = lambda t: F.ltte_model(t, *orbit, 0., t_ref=data.t_ref)
+            phase = lambda t: ((t - orbit[4]) / orbit[0]) % 1
+            for c, color in colors.items():
+                own = cadence == c
+                kw = dict(fmt="o", ms=3.6, mec="w", mew=.4, elinewidth=.7, alpha=.8, color=color, zorder=3)
+                a.errorbar(st.t(data.time[own]), st.tau(y[own]), yerr=st.tau(data.sigma[own]), label=c or "Measured", **kw)
+                b.errorbar(phase(data.time[own]), st.tau(y[own]), yerr=st.tau(data.sigma[own]), **kw)
+            grid = np.linspace(t0 - .01 * (t1 - t0), t1 + .01 * (t1 - t0), 6000)
+            a.plot(st.t(grid), st.tau(model(grid)), color=INK, lw=1.5, zorder=4, label="Orbit")
+            turn = np.linspace(0, 1, 2000)
+            b.plot(turn, st.tau(model(orbit[4] + turn * orbit[0])), color=INK, lw=1.7, zorder=4)
+            a.set_title(f"P = {orbit[0]:.5g} d,  x = {st.tau(orbit[1]):.3g} {st.unit('delay')},  e = {orbit[2]:.2f}", loc="left", fontsize=st.size(10.5), color=INK)
+            b.set_title(f"{note},  {data.span / orbit[0]:.1f} cycles", loc="left", fontsize=st.size(10), color=INK)
+            a.set_ylabel(st.label("delay", "delay"))
+            for ax in (a, b):
+                ax.grid(alpha=.18)
+                ax.axhline(0, color="0.7", lw=.7)
+            b.set_xlim(0, 1)
+        axes[-1, 0].set_xlabel(st.label("time", "time"))
+        axes[-1, 1].set_xlabel("Orbital phase")
+        st.ticks(axes[-1, 0])
+        handles, names = axes[0, 0].get_legend_handles_labels()
+        fig.legend(handles, names, loc="outside lower center", ncol=6, frameon=False, fontsize=st.size(9))
+        if st.title:
+            fig.suptitle(f"{tic.replace('_', ' ')}: main fit and the chosen period (lines subtracted)", x=.01, ha="left", fontsize=st.size(12.5), fontweight="bold", color=INK)
+        import anglicky
+        tmp = Path(output).with_name(Path(output).stem + ".tmp.png")
+        fig.savefig(tmp, dpi=130, metadata=anglicky.png_metadata(st.note()))
+        tmp.replace(output)
+        plt.close(fig)
+
+
 def stamp(project, tic, fit_key, style=None):
     """Podle čeho se pozná, že je graf aktuální: fit, kontrola periody, nastavení grafů a verze kreslení."""
     import styl_grafu
@@ -164,10 +231,11 @@ def stamp(project, tic, fit_key, style=None):
     return [VERSION, fit_key, saved.get("created", ""), (style or styl_grafu.current()).key()]
 
 
-def current(project, tic, fit_key, style=None):
-    """Hotový graf, pokud pořád platí."""
-    meta = K._json(result_dir(project) / f"{tic}.json")
-    if not isinstance(meta, dict) or meta.get("stamp") != stamp(project, tic, fit_key, style) or not (result_dir(project) / f"{tic}.png").is_file():
+def current(project, tic, fit_key, style=None, P=None):
+    """Hotový graf, pokud pořád platí. P = graf zvolené periody místo grafu s přímkami."""
+    name = tic if P is None else period_name(tic, P)
+    meta = K._json(result_dir(project) / f"{name}.json")
+    if not isinstance(meta, dict) or meta.get("stamp") != stamp(project, tic, fit_key, style) or not (result_dir(project) / f"{name}.png").is_file():
         return None
     return meta
 
@@ -179,14 +247,28 @@ def run_star(project, tic, star_rows=None, rules=None):
     row = found[0] if found else None
     if not row or not row.get("fit"):
         raise ValueError(f"{tic}: hvězda nemá aktuální orbitální fit")
-    key = row["fit"]["key"]
-    F, payload, args, data, _ = knihovna.load_fit_data(row["fit"]["folder"], knihovna.stars_dir(project) / tic)
+    return run_fit(project, tic, row["fit"], (row.get("evaluation") or {}).get("groups") or [])
+
+
+def run_fit(project, tic, fit, groups, P=None):
+    """Nakreslí graf daného fitu (fit = složka, klíč a id z klasifikace); s P graf zvolené periody."""
+    project, key = Path(project), fit["key"]
+    F, payload, args, data, _ = knihovna.load_fit_data(fit["folder"], knihovna.stars_dir(project) / tic)
     folder = result_dir(project)
     folder.mkdir(parents=True, exist_ok=True)
     mark = stamp(project, tic, key)
-    out = draw(F, data, payload, args, (row.get("evaluation") or {}).get("groups") or [], R.current(project, tic, key), folder, tic)
-    out.update(tic=tic, fit=row["fit"]["id"], stamp=mark, created=datetime.now().astimezone().isoformat(timespec="seconds"))
-    with knihovna.atomic_output(folder / f"{tic}.json") as stream:
+    if P is None:
+        name, out = tic, draw(F, data, payload, args, groups, R.current(project, tic, key), folder, tic)
+    else:
+        name, found = period_name(tic, P), rival(project, tic, key, P)
+        for old in folder.glob(f"{tic}_P*.json"):       # grafy period z dřívější kontroly už neplatí
+            if (K._json(old) or {}).get("stamp") != mark:
+                old.with_suffix(".png").unlink(missing_ok=True)
+                old.unlink(missing_ok=True)
+        draw_period(F, data, payload, args, found, folder / f"{name}.png", tic)
+        out = dict(P=found["P"])
+    out.update(tic=tic, fit=fit["id"], stamp=mark, created=datetime.now().astimezone().isoformat(timespec="seconds"))
+    with knihovna.atomic_output(folder / f"{name}.json") as stream:
         json.dump(out, stream, ensure_ascii=False, indent=1, allow_nan=False)
     return out
 
@@ -195,9 +277,18 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Naměřená zpoždění, přímka každé série a orbita uloženého fitu (jen kreslí).")
     p.add_argument("--project", required=True)
     p.add_argument("--tic", nargs="+", required=True)
+    p.add_argument("--fit-json", help="Už známý fit hvězdy z aplikace (složka, klíč, skupiny módů, případně perioda), aby se neprocházela celá knihovna.")
     a = p.parse_args(argv)
     import styl_grafu
     styl_grafu.use(a.project)
+    if a.fit_json:
+        job, tic = json.loads(a.fit_json), knihovna.tic_name(a.tic[0])
+        try:
+            run_fit(a.project, tic, job["fit"], job.get("groups") or [], job.get("P"))
+            return 0
+        except Exception as exc:
+            print(f"[PŘÍMKA A ORBITA] {tic}: nelze – {exc}", file=sys.stderr, flush=True)
+            return 1
     rows, rules, errors = knihovna.star_status(a.project), K.load_rules(a.project), 0
     for tic in a.tic:
         try:

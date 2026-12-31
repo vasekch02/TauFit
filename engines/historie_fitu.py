@@ -21,7 +21,8 @@ import klasifikace_dvojhvezd as K       # noqa: E402
 import knihovna                         # noqa: E402
 
 REMOVED = "odebrane_fity"
-CURRENT, OLDER, ARCHIVED, IMPORTED, DELETED = "aktuální", "starší", "odebraný", "ze staršího projektu", "smazaný"
+TRIALS = "zkousene_periody"             # fity se zvolenou periodou (fit_periody.py): vedle hlavního, výsledky hvězdy nemění
+CURRENT, OLDER, ARCHIVED, IMPORTED, DELETED, TRIAL = "aktuální", "starší", "odebraný", "ze staršího projektu", "smazaný", "zkoušená perioda"
 REPLOT_COPY = "orbita_prekresleno.png"
 FIT = r"fit_[A-Za-z0-9_-]+"
 CADENCE = r"[0-9A-Za-z_.-]+"
@@ -56,6 +57,17 @@ def _check(project, kind, tic, fit):
     return K._json(folder / "starsi" / f"{tic}__{fit}.json") or {}
 
 
+def trial_info(payload):
+    """U fitu zvolené periody: co bylo zvoleno a jestli fit skončil na kraji okna (tam žádné minimum není)."""
+    chosen = (payload.get("arguments") or {}).get("trial_period")
+    window = (payload.get("diagnostics") or {}).get("trial_window_days")
+    P = K.num(((payload.get("parameters") or {}).get("P_orb_days") or {}).get("value"))
+    if not isinstance(chosen, dict) or not window or P is None:
+        return None
+    low, high = window
+    return dict(P=K.num(chosen.get("P")), window=window, edge=bool(min(1 / low - 1 / P, 1 / P - 1 / high) < .02 * (1 / low - 1 / high)))
+
+
 def _values(payload):
     p, d = payload.get("parameters") or {}, payload.get("diagnostics") or {}
     get = lambda name, part: K.num((p.get(name) or {}).get(part))
@@ -63,7 +75,7 @@ def _values(payload):
                 P=get("P_orb_days", "value"), sigma_P=get("P_orb_days", "sigma"), x=get("a1_sini_c_s", "value"),
                 sigma_x=get("a1_sini_c_s", "sigma"), e=get("e", "value"), sigma_e=get("e", "sigma"),
                 delta_bic=K.model_comparison(payload).get("delta_bic", K.num(d.get("delta_BIC_null_minus_orbit"))),
-                chi2_red=K.num(payload.get("reduced_chi2")), N=payload.get("n_measurements"), segments=payload.get("n_segments"))
+                chi2_red=K.num(payload.get("reduced_chi2")), chi2=K.num(payload.get("chi2")), cycles=K.num(d.get("cycles_covered")), trial=trial_info(payload), N=payload.get("n_measurements"), segments=payload.get("n_segments"))
 
 
 def _current_ids(root, tic):
@@ -105,6 +117,8 @@ def list_fits(project, tic, ratings=None, details=True):
     for folder in sorted(root.glob(f"{tic}/*/fit_*")) if root.is_dir() else []:
         state = CURRENT if (folder.parent.name, folder.name) in current else OLDER if own else IMPORTED
         add(folder, state, f"orbita:{folder.parent.name}/{folder.name}")
+    for folder in sorted((star / TRIALS).glob("*/fit_*")):
+        add(folder, TRIAL, f"zkousena:{folder.parent.name}/{folder.name}")
     for folder in sorted((star / "archiv" / REMOVED).glob("*/fit_*")):
         add(folder, ARCHIVED, f"odebrane:{folder.parent.name}/{folder.name}")
     for old in sorted((star / "archiv").glob("*/orbita")):       # orbity převzaté ze staršího projektu před novým fitem
@@ -121,6 +135,7 @@ def fit_folder(project, tic, ref):
     star = knihovna.stars_dir(project) / knihovna.tic_name(tic)
     tic = star.name
     for pattern, base in ((rf"orbita:({CADENCE})/({FIT})", lambda m: knihovna.read_folder(star / "orbita") / tic / m[1] / m[2]),
+                          (rf"zkousena:({CADENCE})/({FIT})", lambda m: star / TRIALS / m[1] / m[2]),
                           (rf"odebrane:({CADENCE})/({FIT})", lambda m: star / "archiv" / REMOVED / m[1] / m[2]),
                           (rf"archiv:({CADENCE})/({CADENCE})/({FIT})",
                            lambda m: knihovna.read_folder(star / "archiv" / m[1] / "orbita") / tic / m[2] / m[3])):
@@ -270,6 +285,73 @@ def delete(project, tic, refs):
     return len(chosen)
 
 
+def delete_trial(project, tic, refs):
+    """Smaže fity zvolené periody (jdou kdykoli spočítat znovu); jejich hodnoty zůstanou v historie_fitu.csv."""
+    project, tic = Path(project), knihovna.tic_name(tic)
+    chosen = _pick(project, tic, refs, TRIAL, "Fit zvolené periody nenalezen. Obnov přehled fitů.")
+    remember(project, chosen, DELETED)
+    for f in chosen:
+        source = fit_folder(project, tic, f["ref"])
+        shutil.rmtree(source)
+        _drop_empty(source.parent, knihovna.stars_dir(project) / tic)
+    return len(chosen)
+
+
+def promote(project, tic, ref):
+    """Starší fit nebo fit zvolené periody se stane hlavním; dosavadní hlavní zůstane mezi staršími, takže jde vrátit.
+
+    Nic se nefituje. Podklady se před přepnutím ověří (χ² s uloženými parametry), aby se hlavním nestal fit
+    jiných dat. Do staršího projektu (odkaz) se nezapisuje: orbity hvězdy se nejdřív převezmou do knihovny."""
+    import fittovani_orbit_kompaktni as F
+    project, tic = Path(project), knihovna.tic_name(tic)
+    star = knihovna.stars_dir(project) / tic
+    fits = list_fits(project, tic, details=False)
+    chosen = next((f for f in fits if f["ref"] == ref and f["state"] in (OLDER, TRIAL)), None)
+    if chosen is None:
+        raise ValueError("Hlavním může být jen starší fit z tohoto projektu nebo fit zvolené periody. Obnov přehled fitů.")
+    if (chosen["trial"] or {}).get("edge"):
+        raise ValueError("Fit skončil na kraji hledaného okna, u zvolené periody žádné řešení není. Hlavním být nemůže.")
+    now = next((f for f in fits if f["state"] == CURRENT and f["cadence"] == chosen["cadence"]), None)
+    if now is None:
+        raise ValueError(f"Hvězda nemá hlavní fit stejných kadencí ({chosen['cadence']}), nejde ho proto vyměnit.")
+    source = fit_folder(project, tic, ref)
+    try:
+        knihovna.load_fit_data(source, star)
+    except Exception as exc:
+        raise ValueError(f"Fit nejde použít jako hlavní: {exc}. Přefituj hvězdu znovu.") from exc
+    orbit = star / "orbita"
+    root = knihovna.read_folder(orbit)
+    rows = [r for r in knihovna.read_csv(root / "souhrn_orbit.csv") if knihovna.norm_tic(r.get("tic")) == tic]
+    if root != orbit or knihovna.has_pointers(orbit):
+        fresh = star / f".orbita_{knihovna.stamp()}"
+        knihovna.copy_dir(root / tic, fresh / tic)
+        knihovna.archive_folder(star, orbit, "orbita")
+        fresh.rename(orbit)
+        for r in rows:
+            name = Path(str(r.get("result_folder") or "").replace("\\", "/")).name
+            if re.fullmatch(FIT, name):
+                r["result_folder"] = str(orbit / tic / r["cadence"] / name)
+    dest = orbit / tic / chosen["cadence"] / chosen["fit"]
+    if chosen["state"] == TRIAL:
+        if dest.exists():
+            raise ValueError(f"{tic}: fit {chosen['fit']} už mezi fity hvězdy je.")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(dest))
+        _drop_empty(source.parent, star)
+    new = F.summary_row(K._json(dest / "fit_result.json"), dest)
+    done, out = False, []
+    for r in rows:
+        if r.get("cadence") == chosen["cadence"]:
+            if not done:
+                out.append(new)
+            done = True
+        else:
+            out.append(r)
+    F.save_csv(orbit / "souhrn_orbit.csv", out if done else [*out, new])
+    knihovna.rebuild_overview(project)
+    return now, chosen
+
+
 def _stars(project, tics=None):
     wanted = {knihovna.tic_name(t) for t in tics} if tics else None
     return [s.name for s in sorted(knihovna.stars_dir(project).glob("TIC_*"), key=lambda s: int(s.name[4:]))
@@ -323,7 +405,7 @@ def export(project):
             row["review_note"] = note
             rows.append(row)
     named = {"dobry": "good", "kontrola": "to check", "spatny": "bad"}
-    states = {OLDER: "older", ARCHIVED: "removed to archive", IMPORTED: "older project", DELETED: "deleted"}
+    states = {OLDER: "older", ARCHIVED: "removed to archive", IMPORTED: "older project", DELETED: "deleted", TRIAL: "chosen period"}
     for row in rows:
         row["state_old"] = states.get(row["state_old"], row["state_old"])
         for side in ("old", "new"):

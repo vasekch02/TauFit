@@ -130,8 +130,9 @@ function preferences(getKey, setVal) {
   } catch (_) {}
   return null;
 }
-async function request(path, body) {
+async function request(path, body, signal) {
   const opt = {headers:{...fileHeaders}};
+  if(signal) opt.signal=signal;
   if(body!==undefined) {
     opt.method='POST';
     opt.headers['Content-Type']='application/json';
@@ -140,6 +141,7 @@ async function request(path, body) {
   let resp;
   try { resp=await fetch(path,opt); }
   catch(e) {
+    if(signal?.aborted) {const left=new Error('Načítání zrušeno.');left.left=true;throw left;}
     // Program za oknem neběží (byl ukončen nebo spadl): srozumitelná zpráva místo „Failed to fetch“.
     throw new Error('TauFit neodpověděl. Zkus akci znovu; když se hláška opakuje u všeho, program už neběží – zavři okno a spusť TauFit z ikony. Hotové výpočty zůstaly uložené.');
   }
@@ -150,7 +152,7 @@ async function request(path, body) {
   }
   return resp;
 }
-async function api(path, body) { return (await request(path,body)).json(); }
+async function api(path, body, signal) { return (await request(path,body,signal)).json(); }
 let alertTimer=0;
 function say(text, error=false, brief=false) {   // brief: krátké potvrzení, po 8 s zmizí; ostatní zprávy čekají na zavření
   clearTimeout(alertTimer);
@@ -160,7 +162,7 @@ function say(text, error=false, brief=false) {   // brief: krátké potvrzení, 
   $('alert').className=error?'notice warn':'notice';
   $('alertClose').hidden=!text;
 }
-function error(err) { say(err.message || String(err),true); }
+function error(err) { if(err?.left) return;say(err.message || String(err),true); }   // left: hvězda se zavřela, není to chyba
 function guard(fn) {return async (...args)=>{try {await fn(...args);} catch(e) {error(e);}};}
 function smallError(id,e) {$(id).hidden=!e;$(id).textContent=e?.message||String(e||'');}
 function updateOption(id, val, enabled) {
@@ -345,7 +347,7 @@ async function saveTargets(mode) {
 const cadences=key=>[...document.querySelectorAll('[data-cadences="'+key+'"] input:checked')].map(x=>x.value);
 
 function actionOptions(kind) {
-  if(['variability','pm_plots','pm_replot','orbit_plots','replot','loo','mc','stats','period'].includes(kind)) return {};
+  if(['variability','pm_plots','pm_replot','orbit_plots','replot','loo','mc','stats','period','period_fit','period_use'].includes(kind)) return {};
   if(kind==='complete') return {analysis:actionOptions('analysis_new'), fit:actionOptions('fit'), auto_review:checked('completeAuto')};
   if(kind==='import') return {source:fieldValue('importSource'), variability:checked('importVariability'), link:checked('importLink'), orbits:fieldValue('importOrbits')};
   if(kind==='auto') {
@@ -486,6 +488,8 @@ async function poll() {
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.',
           models:'Porovnání modelů je hotové. Výsledek je v detailu hvězdy v klasifikaci a promítá se do návrhu třídy.',
           period:'Kontrola periody je hotová. Závěry jsou v seznamu Klasifikace dvojhvězd (sloupec Kontrola periody), podrobnosti v detailu hvězdy. Fity ani třídy se nezměnily.',
+          period_fit:'Fit zvolené periody je hotový. Najdeš ho v detailu hvězdy v klasifikaci (Kontrola periody → Fity zvolených period). Hlavní fit se nezměnil.',
+          period_use:'Hlavní fit hvězdy je vyměněný. Předchozí zůstal mezi staršími. Kontroly a hodnocení u nového fitu udělej znovu.',
           stats:'Statistika vzorku je spočtená. Najdeš ji na kartě Výsledky → Statistika vzorku.',
           mc:'Monte Carlo kalibrace doběhla. Výsledek (FAP, odhad času) je v detailu hvězdy v klasifikaci a v prehled/kalibrace.',
           sensitivity:'Obecná simulace citlivosti doběhla. Výsledky jsou ve Výsledcích → Klasifikace dvojhvězd → Obecná citlivost metody (pilot jen odhadne čas).',
@@ -497,7 +501,7 @@ async function poll() {
         else if(view==='stars') loadStars().catch(error);
         if(starShown) showStar(starShown).catch(()=>{});
         if(classData) loadClasses().catch(error);
-        if(['fit','complete','replot','orbit_plots'].includes(j.kind)) refreshGallery().catch(error);
+        if(['fit','complete','replot','orbit_plots','period_use'].includes(j.kind)) refreshGallery().catch(error);
         if(j.kind==='stats') loadStats().catch(error);
         if(j.kind==='sensitivity') {$('sensBox').open=true;loadSensitivity().catch(error);}
       }
@@ -887,20 +891,21 @@ function fitWord(n) {return n===1?'starší fit':n>1&&n<5?'starší fity':'star�
 function loadComparison(tic,old,now,notes,box) {
   for(const u of historyUrls.get(box)||[]) URL.revokeObjectURL(u);
   const urls=[];historyUrls.set(box,urls);box.replaceChildren();
-  const c=old.compare, row=(label,key,digits)=>({'Veličina':label,'Starší':param({value:old[key],sigma:old['sigma_'+key]}),'Aktuální':param({value:now[key],sigma:now['sigma_'+key]}),
+  const name=old.state==='zkoušená perioda'?'Zvolená perioda':'Starší';
+  const c=old.compare, row=(label,key,digits)=>({'Veličina':label,[name]:param({value:old[key],sigma:old['sigma_'+key]}),'Aktuální':param({value:now[key],sigma:now['sigma_'+key]}),
     'Rozdíl':human(c['delta_'+key],digits),'Rozdíl [σ]':human(c['delta_'+key+'_sigma'],2)});
-  const plain=(label,a,b,d)=>({'Veličina':label,'Starší':a??'—','Aktuální':b??'—','Rozdíl':d??'','Rozdíl [σ]':''});
+  const plain=(label,a,b,d)=>({'Veličina':label,[name]:a??'—','Aktuální':b??'—','Rozdíl':d??'','Rozdíl [σ]':''});
   const minus=(key,digits)=>old[key]==null||now[key]==null?'':human(now[key]-old[key],digits);
-  box.append(el('h3','Starší fit ze dne '+stamp(old.created)+' a aktuální fit'),
+  box.append(el('h3',(name==='Starší'?'Starší fit':'Fit zvolené periody')+' ze dne '+stamp(old.created)+' a aktuální fit'),
     el('p',(c.removed.length?'Vyřazené módy: '+c.removed.join(', ')+'. ':'')+(c.added.length?'Přidané módy: '+c.added.join(', ')+'. ':'')+(!c.removed.length&&!c.added.length?'Módy jsou stejné. ':'')+(notes.length?'Poznámka z revize: '+notes.join('; ')+'.':'')),
-    makeTable(['Veličina','Starší','Aktuální','Rozdíl','Rozdíl [σ]'],[row('Perioda [d]','P',4),row('a₁ sin i / c [s]','x',4),row('Excentricita','e',3),
+    makeTable(['Veličina',name,'Aktuální','Rozdíl','Rozdíl [σ]'],[row('Perioda [d]','P',4),row('a₁ sin i / c [s]','x',4),row('Excentricita','e',3),
       plain('ΔBIC (orbita proti přímce)',human(old.delta_bic,5),human(now.delta_bic,5),minus('delta_bic',4)),
       plain('Orbita − nejlepší polynom (ΔBIC)',human(old.kepler_vs_poly,4),human(now.kepler_vs_poly,4),minus('kepler_vs_poly',4)),
       plain('χ²_red',human(old.chi2_red,3),human(now.chi2_red,3),minus('chi2_red',2)),plain('Měření',old.N,now.N,minus('N',6)),plain('Segmenty',old.segments,now.segments,minus('segments',6)),
       plain('Vynechání módu',old.loo||'—',now.loo||'—')]),
     el('p','σ rozdílu = √(σ₁² + σ₂²). Oba fity sdílejí většinu dat, takže stabilní orbita se má lišit výrazně méně než o 1σ. ΔBIC s méně módy obvykle klesne, protože ubylo měření; samo to neznamená horší fit.','muted fine'));
   const pair=el('div',undefined,'fit-pair');
-  for(const [f,title] of [[old,'Starší'],[now,'Aktuální']]) {
+  for(const [f,title] of [[old,name],[now,'Aktuální']]) {
     const figure=el('figure'), img=el('img');img.className='science-plot';img.alt=title+' fit '+tic;
     figure.append(el('figcaption',title+' · '+modesText(f)));pair.append(figure);
     if(!f.image) {figure.append(el('p','Graf není k dispozici.','muted'));continue;}
@@ -911,10 +916,10 @@ function loadComparison(tic,old,now,notes,box) {
   box.append(pair);
 }
 // vykreslí přehled fitů hvězdy do box; done(d) dostane data (počet do nadpisu, násobky frekvencí)
-async function fitHistory(tic,box,done,alive=()=>true) {
+async function fitHistory(tic,box,done,alive=()=>true,signal=undefined) {
   const epoch=projectEpoch;
   let d;
-  try {d=await api(endpoint('/api/fits',{tic}));}
+  try {d=await api(endpoint('/api/fits',{tic}),undefined,signal);}
   catch(e) {if(alive()&&epoch===projectEpoch) box.replaceChildren(el('p',e.message,'muted'));return;}
   if(!alive()||epoch!==projectEpoch) return;
   done(d);
@@ -935,6 +940,7 @@ async function fitHistory(tic,box,done,alive=()=>true) {
     const tr=el('tr'), now=f.compare&&d.fits.find(x=>x.ref===f.compare.ref), actions=el('td'), line=el('div',undefined,'row');
     tr.className=f.state==='aktuální'?'chosen':'';
     if(now) line.append(button('Porovnat',()=>{loadComparison(tic,f,now,d.notes,compareBox);},'tiny outline'));
+    if((f.state==='starší'||f.state==='zkoušená perioda')&&!f.trial?.edge&&d.fits.some(x=>x.state==='aktuální'&&x.cadence===f.cadence)) line.append(button('Použít jako hlavní',guard(()=>useFit(tic,f)),'tiny outline'));
     if(f.state==='starší') line.append(button('Odebrat',act('remove',[f.ref]),'tiny outline'));
     if(f.state==='odebraný') line.append(button('Vrátit',act('restore',[f.ref]),'tiny outline'),
       button('Smazat natrvalo',act('delete',[f.ref],'Smazat tento fit natrvalo?\n\n'+tic+', '+modesText(f)+', P = '+human(f.P,6)+' d\n\nSoubory fitu už nepůjde vrátit. Jeho hodnoty zůstanou v tabulce porovnání.'),'tiny text-btn'));
@@ -1168,7 +1174,16 @@ window.addEventListener('keydown',e=>{
 let classData=null, classShown='', classGeneration=0, classUrl='';
 let classPage=0, filteredClasses=[], classRecord=null;
 const pageSize=150;
+// Načítání patřící otevřené hvězdě. Při přechodu jinam se zruší i s rozdělaným kreslením grafů.
+let classLoads=null, classDraws='';
+const classRequest=path=>request(path,undefined,classLoads?.signal);
+const classApi=async path=>(await classRequest(path)).json();
+function leaveClass() {
+  classLoads?.abort();classLoads=null;
+  if(classDraws) {const tic=classDraws;classDraws='';api('/api/classification/leave',{id:pid,tic}).catch(()=>{});}
+}
 function hideClass() {
+  leaveClass();
   classGeneration++;
   classShown='';classRecord=null;$('classDetail').hidden=true;
   $('classesPanel').classList.toggle('detail',false);$('classDetail').classList.toggle('loading',false);
@@ -1455,38 +1470,118 @@ function verdictRisksView(ev) {
 }
 // Rozšířená kontrola periody: konkurenční minima, jen informace (fit ani třídu nemění).
 const tenth=v=>v==null?v:Math.round(10*v)/10||0;
-async function periodCheck(tic,box,digest) {
-  const d=(await api(endpoint('/api/classification/period',{tic}))).period;
+async function periodCheck(tic,box,digest,main) {
+  const d=(await classApi(endpoint('/api/classification/period',{tic}))).period;
   if(classShown!==tic) return;
-  if(!d) {digest('nespuštěno');box.append(el('p','Zatím nespuštěno. Tlačítko „Prověřit periodu“ projde všechny periody včetně delších, než hledal fit.','muted fine'));return;}
-  digest(d.verdict?.label||d.state);
-  for(const t of d.summary||[]) box.append(el('p',t));
-  if(!d.minima?.length) return;
-  box.append(makeTable(['P [d]','x [s]','e','Δχ²','Δχ² / χ²_red','oběhů','mezera ve fázi','vztah','poznámka'],
-    d.minima.map(m=>({'P [d]':human(m.P,6),'x [s]':human(m.x,4),'e':human(m.e,3),'Δχ²':human(tenth(m.delta_chi2),5),
-      'Δχ² / χ²_red':human(tenth(m.delta_chi2/Math.max(1,d.reduced_chi2||1)),5),'oběhů':human(m.cycles,3),'mezera ve fázi':human(m.phase_gap,2),
-      'vztah':m.relation,'poznámka':(m.flags||[]).join(', ')}))),
-    el('p','Δχ² je proti uloženému fitu na stejných datech a se stejnými váhami; záporné = sedí lépe. Hlavní fit hledal '+human(d.range_fit[0],3)+'–'+human(d.range_fit[1],4)+
-      ' d, tady se zkoušelo do '+human(d.range_scan[1],4)+' d. Řešení s méně než dvěma oběhy není potvrzená orbita, ani když má nižší χ². Spočteno '+stamp(d.created)+'.','muted fine'));
+  const trials=el('div'), view=el('div');
+  if(!d) {digest('nespuštěno');box.append(el('p','Zatím nespuštěno. Tlačítko „Prověřit periodu“ projde všechny periody včetně delších, než hledal fit.','muted fine'));}
+  else {
+    digest(d.verdict?.label||d.state);
+    for(const t of d.summary||[]) box.append(el('p',t));
+  }
+  if(d?.minima?.length) {
+    const table=el('table'), head=el('tr'), thead=el('thead'), body=el('tbody');
+    for(const h of ['P [d]','x [s]','e','Δχ²','Δχ² / χ²_red','oběhů','mezera ve fázi','vztah','poznámka','']) head.append(el('th',h));
+    thead.append(head);table.append(thead,body);
+    for(const m of d.minima) {
+      const tr=el('tr'), actions=el('td'), line=el('div',undefined,'row');
+      for(const t of [human(m.P,6),human(m.x,4),human(m.e,3),human(tenth(m.delta_chi2),5),human(tenth(m.delta_chi2/Math.max(1,d.reduced_chi2||1)),5),human(m.cycles,3),
+        human(m.phase_gap,2),m.relation,(m.flags||[]).join(', ')]) tr.append(el('td',t));
+      const show=button('Zobrazit',guard(()=>periodOrbit(tic,m,view)),'tiny outline');
+      show.title='Nakreslí orbitu s touto periodou pod hlavní fit, v čase i podle fáze. Nic se nefituje.';line.append(show);
+      if(main&&m.relation!=='uložená perioda') {
+        const fit=button('Nafitovat',guard(()=>startPeriodFit(tic,main,m.P)),'tiny outline');
+        fit.title='Plný fit s touto periodou včetně chyb. Uloží se vedle hlavního, výsledky hvězdy se nezmění.';line.append(fit);
+      }
+      actions.append(line);tr.append(actions);body.append(tr);
+    }
+    const wrap=el('div',undefined,'table-wrap');wrap.append(table);
+    box.append(wrap,el('p','Δχ² je proti uloženému fitu na stejných datech a se stejnými váhami; záporné = sedí lépe. Hlavní fit hledal '+human(d.range_fit[0],3)+'–'+human(d.range_fit[1],4)+
+      ' d, tady se zkoušelo do '+human(d.range_scan[1],4)+' d. Řešení s méně než dvěma oběhy není potvrzená orbita, ani když má nižší χ². Spočteno '+stamp(d.created)+'.','muted fine'),view);
+  }
+  if(main) {
+    const label=el('label','Vlastní perioda [d]'), input=el('input'), row=el('div',undefined,'row actions');
+    input.type='number';input.step='any';input.min='1';label.append(input);
+    row.append(label,button('Nafitovat',guard(()=>startPeriodFit(tic,main,Number(input.value))),'outline'));
+    box.append(row,trials);
+    periodTrials(tic,trials,main).catch(error);
+  }
+  if(!d?.minima?.length) return;
   const img=el('img');img.className='science-plot';img.alt='Kontrola periody';box.append(img);
   const url=endpoint('/api/classification/period-plot',{tic});
-  const blob=await (await request(url)).blob();
+  const blob=await (await classRequest(url)).blob();
   if(classShown!==tic) return;
   img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(blob);
   box.append(button('Stáhnout graf',guard(()=>download(url,tic+'_period_check.png'))));
+}
+// Orbita jedné z nalezených period pod hlavním fitem (jen se nakreslí z hotové kontroly periody).
+async function periodOrbit(tic,m,view) {
+  const mine=view.shown=(view.shown||0)+1, current=()=>classShown===tic&&view.shown===mine;
+  view.replaceChildren(el('p','Kreslím orbitu s P = '+human(m.P,5)+' d…','muted fine'));
+  const url=endpoint('/api/classification/period-orbit',{tic,P:String(m.P)});
+  let blob;
+  try {classDraws=tic;blob=await (await classRequest(url)).blob();}
+  catch(e) {if(current()) view.replaceChildren();throw e;}
+  if(!current()) return;
+  const img=el('img');img.className='science-plot';img.alt='Orbita s periodou '+human(m.P,5)+' d';
+  img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(blob);
+  view.replaceChildren(el('h3','Hlavní fit a perioda '+human(m.P,5)+' d'),
+    ...(m.cycles<2?[el('p','Tahle perioda pokrývá v datech jen '+human(m.cycles,2)+' oběhu. Není to potvrzená orbita, ani když vypadá lépe.','notice warn')]:[]),
+    img,el('p','Každá orbita má svoje přímky sérií a ty jsou od bodů odečtené, proto body v obou řádcích neleží stejně.','muted fine'),
+    button('Stáhnout graf',guard(()=>download(url,tic+'_P'+Math.round(m.P)+'d.png'))));
+}
+async function startPeriodFit(tic,main,P) {
+  if(!(P>0)) throw new Error('Napiš periodu ve dnech.');
+  await start('period_fit',{tic,fit:main,period:P});
+}
+// Fity zvolených period: vedle hlavního, dokud uživatel nedá „Použít jako hlavní“.
+async function periodTrials(tic,box,main) {
+  const d=await classApi(endpoint('/api/fits',{tic}));
+  if(classShown!==tic) return;
+  const now=d.fits.find(f=>f.state==='aktuální'&&f.cadence+'/'+f.fit===main), list=d.fits.filter(f=>f.state==='zkoušená perioda');
+  if(!list.length) {box.replaceChildren();return;}
+  const table=el('table'), head=el('tr'), thead=el('thead'), body=el('tbody'), compare=el('div');
+  for(const h of ['Fit','P [d]','x [s]','e','χ²','Δχ²','ΔBIC (orbita × přímky)','oběhů','']) head.append(el('th',h));
+  thead.append(head);table.append(thead,body);
+  for(const f of [...(now?[now]:[]),...list]) {
+    const tr=el('tr'), actions=el('td'), line=el('div',undefined,'row'), same=now&&f.cadence===now.cadence&&f.N===now.N;
+    tr.className=f===now?'chosen':'';
+    if(f!==now) {
+      if(now&&f.compare) line.append(button('Porovnat',()=>{loadComparison(tic,f,now,d.notes,compare);},'tiny outline'));
+      if(same&&!f.trial?.edge) line.append(button('Použít jako hlavní',guard(()=>useFit(tic,f)),'tiny outline'));
+      line.append(button('Smazat',guard(async()=>{
+        await api('/api/fits',{id:pid,tic,action:'delete_trial',refs:[f.ref]});
+        if(classShown===tic) await periodTrials(tic,box,main);
+      }),'tiny outline'));
+    }
+    actions.append(line);
+    const label=el('td',f===now?'hlavní':'zvoleno '+human(f.trial?.P,5)+' d','period-cell');
+    if(f.trial?.edge) label.append(el('small','žádné řešení v okolí, fit utekl na kraj okna '+human(f.trial.window[0],4)+'–'+human(f.trial.window[1],4)+' d','status-todo'));
+    tr.append(label,el('td',param({value:f.P,sigma:f.sigma_P})),el('td',param({value:f.x,sigma:f.sigma_x})),el('td',param({value:f.e,sigma:f.sigma_e})),
+      el('td',human(f.chi2,6)),el('td',f===now?'0':same?human(tenth(f.chi2-now.chi2),5):'jiná data'),el('td',human(f.delta_bic,5)),el('td',human(f.cycles,3)+(f.cycles<2?' – málo':'')),actions);
+    body.append(tr);
+  }
+  const wrap=el('div',undefined,'table-wrap');wrap.append(table);
+  box.replaceChildren(el('h3','Fity zvolených period'),wrap,
+    el('p','Hlavní fit, třída, hodnocení ani verdikt se jimi nemění. Lepší χ² samo nestačí: pod dva oběhy periodu data neověří.','muted fine'),compare);
+}
+async function useFit(tic,f) {
+  if(!window.confirm('Použít fit P = '+human(f.P,5)+' d jako hlavní fit hvězdy '+tic.replace('_',' ')+'?\n\nZmění se výsledky hvězdy i návrh třídy. Dosavadní hlavní fit zůstane mezi staršími a jde stejně vrátit.\n\n'+
+    'Hodnocení, vynechání módu, porovnání modelů a kontrola periody patří k dosavadnímu fitu, u nového je potřeba je udělat znovu. Ruční verdikt zůstane, jen se označí, že patří k jinému fitu.')) return;
+  await start('period_use',{tic,ref:f.ref});
 }
 // Naměřená zpoždění s přímkou a orbitou: nakreslí se až po rozbalení sekce (pár sekund, nic se nefituje).
 async function linesPlot(tic,box) {
   box.replaceChildren(el('p','Kreslím z uloženého fitu…','muted fine'));
   let d;
-  try {d=await api(endpoint('/api/classification/lines',{tic}));}
-  catch(e) {if(classShown===tic) box.replaceChildren(el('p',e.message,'notice warn'));return;}
+  try {classDraws=tic;d=await classApi(endpoint('/api/classification/lines',{tic}));}
+  catch(e) {if(classShown===tic&&!e.left) box.replaceChildren(el('p',e.message,'notice warn'));return;}
   if(classShown!==tic) return;
   box.replaceChildren(el('p','Body jsou naměřená zpoždění přesně tak, jak vyšla. Čárkovaně je samotná přímka série, plně přímka + orbita. Sklon přímky znamená, že se frekvence pulsace nepatrně liší od té, se kterou se počítalo.','muted fine'));
   const show=async (kind,alt,name)=>{
     const url=endpoint('/api/classification/lines-plot',{tic,kind}), img=el('img');
     img.className='science-plot';img.alt=alt;box.append(img);
-    const blob=await (await request(url)).blob();
+    const blob=await (await classRequest(url)).blob();
     if(classShown!==tic) return;
     img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(blob);
     box.append(button('Stáhnout graf',guard(()=>download(url,tic+name))));
@@ -1502,12 +1597,13 @@ async function linesPlot(tic,box) {
 }
 async function showClass(tic) {
   const gen=++classGeneration, stay=$('classDetail').hidden?null:holdPlace($('classDetail'));
+  leaveClass();classLoads=new AbortController();
   classShown=tic;classRecord=null;
   $('classDetail').classList.toggle('loading',true);     // starý obsah zešedne a nejde na něj klikat
   updateClassPager();
   for(const tr of document.querySelectorAll('#classTable tr')) tr.classList.toggle('chosen',tr.dataset.tic===tic);
   let d;
-  try { d=await api(endpoint('/api/classification/star',{tic})); }
+  try { d=await classApi(endpoint('/api/classification/star',{tic})); }
   catch(e) {if(gen!==classGeneration) return;hideClass();throw e;}
   if(gen!==classGeneration) return;
   if(d.tic!==tic || (d.rules_version && d.rules_version!==classData?.rules_version)) {
@@ -1626,7 +1722,7 @@ async function showClass(tic) {
     section('fity','Starší fity a porovnání','…');
     {
       const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
-      fitHistory(tic,box,x=>{const n=x.fits.filter(f=>f.state!=='aktuální').length;if(digest) digest.textContent=n?human(n)+' '+fitWord(n):'žádné';},()=>classShown===tic).catch(error);
+      fitHistory(tic,box,x=>{const n=x.fits.filter(f=>!['aktuální','zkoušená perioda'].includes(f.state)).length;if(digest) digest.textContent=n?human(n)+' '+fitWord(n):'žádné';},()=>classShown===tic,classLoads?.signal).catch(error);
     }
     if(d.fit) {
       section('primky','Naměřená data: přímka a orbita','');
@@ -1638,7 +1734,7 @@ async function showClass(tic) {
     section('perioda','Kontrola periody','…');
     {
       const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
-      periodCheck(tic,box,text=>{if(digest) digest.textContent=text;}).catch(error);
+      periodCheck(tic,box,text=>{if(digest) digest.textContent=text;},d.fit?d.fit.id.split('/').slice(1).join('/'):'').catch(error);
     }
     const mc=Object.entries(d.mc||{});
     if(mc.length) {
@@ -1663,7 +1759,7 @@ async function showClass(tic) {
   $('classFigure').hidden=true;
   if(d.fit?.id) {
     try {
-      const blob=await (await request(endpoint('/api/artifact',{directory:d.orbits_dir,fit:d.fit.id,file:'orbita.png'}))).blob();
+      const blob=await (await classRequest(endpoint('/api/artifact',{directory:d.orbits_dir,fit:d.fit.id,file:'orbita.png'}))).blob();
       if(gen!==classGeneration) return;
       classUrl=URL.createObjectURL(blob);$('classPlot').src=classUrl;$('classFigure').hidden=false;
     } catch(e) {
