@@ -97,6 +97,8 @@ const req=async (url,opt)=>{
   if(u.pathname==='/api/classification')return result(classSummary);
   if(u.pathname==='/api/classification/rules'){classSummary.rules={...body.rules};return result({rules:classSummary.rules});}
   if(u.pathname==='/api/classification/star')return result(classStar);
+  if(u.pathname==='/api/classification/lines-plot')return new Response('png');
+  if(u.pathname==='/api/classification/lines')return result({periods:true,drift:true,lines:[{series:'120s:F1',frequency:15.1234567,n:20,offset:3,slope:-0.0881,delta_f:1.55e-5}]});
   if(u.pathname==='/api/classification/period')return result({tic:'TIC_1',period:{state:'nejednoznačná',summary:['Delší perioda 1621 d popisuje data lépe (Δχ² = -407.9), ale pokrývá jen 1.6 oběhu.'],
     reduced_chi2:4,range_fit:[55,1298],range_scan:[55,2596],created:'dnes',minima:[{P:1620.8,x:223.2,e:0.62,delta_chi2:-408,cycles:1.6,phase_gap:0.35,relation:'',flags:['méně než 2 oběhy','mimo původní rozsah']},
       {P:1060.9,x:128.9,e:0.22,delta_chi2:0,cycles:2.45,phase_gap:0.22,relation:'uložená perioda',flags:[]}]}});
@@ -205,6 +207,16 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
   const detail=JSON.stringify(text(x('classBody')));
   // rozšířená kontrola periody: závěr, konkurenční minima a upozornění; tlačítko pošle zvolený počet oběhů
   for(const t of ['Kontrola periody','nejednoznačná','pokrývá jen 1.6 oběhu','−408','−102','mimo původní rozsah','není potvrzená orbita'].map(t=>t.replace('−','-'))) assert(detail.replace(/−/g,'-').includes(t),t+detail.slice(-1500));
+  // naměřená data s přímkou: kreslí se až po rozbalení, jen jednou, s konkurenčními periodami
+  {
+    const s=x('classBody').children.find(n=>n.tagName==='DETAILS'&&text(n).includes('přímka a orbita')), count=()=>reqs.filter(r=>r.route==='/api/classification/lines').length;
+    assert(s);assert.equal(count(),0);
+    s.open=true;for(const f of s.listeners?.toggle||[]) f();
+    await vm.runInContext("linesPlot('TIC_1',window.__box=document.createElement('div'))",ctx);
+    const t=text(ctx.window.__box);
+    assert.match(t,/Stejná data, jiné periody/);assert.match(t,/120s:F1/);assert.match(t,/1,[56]e-5/);
+    assert(reqs.some(r=>r.route==='/api/classification/lines-plot'));
+  }
   x('periodCycles').value='0.8';await x('classPeriod').onclick();
   {const b=reqs.findLast(r=>r.route==='/api/start').body;assert.equal(b.kind,'period');assert.deepEqual(b.options,{tics:['TIC_1'],min_cycles:0.8});}
   // souhrn nahoře: hodnoty podle chyby, nesplněné a nevyhodnocené podmínky; sekce jsou rozbalovací
@@ -245,6 +257,17 @@ const delay=()=>new Promise(resolve=>setImmediate(resolve));
     assert.match(x('classHint').textContent,/zaškrtnuto 2/);assert.match(x('classLooAll').textContent,/zaškrtnutých \(zbývá 1\)/);assert.equal(x('classUncheck').hidden,false);
     await x('classLooAll').onclick();assert.deepEqual(lastStart().options,{tics:['TIC_1']});
     await x('classModelsAll').onclick();assert.deepEqual(lastStart().options,{tics:['TIC_1','TIC_4']});
+    // kontrola periody: sloupec, filtr a hromadné tlačítko (A, B a C; platné výsledky přeskočí, zastaralé nabídne)
+    x('classUncheck').onclick();
+    const per=(code,label,P=null,d=null)=>({code,label,P,delta_chi2:d,cycles:P?1.6:null});
+    rows[0].period=per('none','nespočteno');rows[2].period=per('longer','delší sedí lépe',1621,-407.9);rows[3].period=per('stale','zastaralé');rows[4].period=per('none','nespočteno');
+    vm.runInContext('renderClasses()',ctx);
+    assert.match(x('classPeriodAll').textContent,/A, B a C ve filtru \(zbývá 2\)/);
+    await x('classPeriodAll').onclick();assert.equal(lastStart().kind,'period');assert.deepEqual(lastStart().options,{tics:['TIC_1','TIC_4']});
+    assert.match(JSON.stringify(x('classTable')),/delší sedí lépe/);assert.match(JSON.stringify(x('classTable')),/1.?621 d · Δχ² -?−?407/u);
+    x('classPeriodState').value='longer';vm.runInContext('renderClasses()',ctx);assert.equal(vm.runInContext('filteredClasses.map(r=>r.tic).join()',ctx),'TIC_3');
+    x('classPeriodState').value='';rows[0].period=rows[3].period=per('ok','jednoznačná');vm.runInContext('renderClasses()',ctx);
+    assert.match(x('classPeriodAll').textContent,/vše hotovo/);assert.equal(x('classPeriodAll').disabled,true);
     const all=x('classTable').children[0].children[0].children[0].children[0].children[0];
     all.checked=true;all.onchange();assert.equal(vm.runInContext('classChecked.size',ctx),5);
     x('classUncheck').onclick();assert.equal(vm.runInContext('classChecked.size',ctx),0);assert.match(x('classModelsAll').textContent,/všechny fity/);

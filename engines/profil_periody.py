@@ -18,11 +18,16 @@ a trendů. Znamená jen, že perioda není z těchto dat jednoznačná. Výslede
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
+from functools import lru_cache
 import json
 import math
+import os
 from pathlib import Path
+import signal
 import sys
+import time
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -288,7 +293,7 @@ def run_star(project, tic, min_cycles=1.0, period_max=None, star_rows=None, rule
     if not row or not row.get("fit"):
         raise ValueError(f"{tic}: hvězda nemá aktuální orbitální fit")
     F, payload, args, timing, _ = knihovna.load_fit_data(row["fit"]["folder"], knihovna.stars_dir(project) / tic)
-    out, profile = analyse(F, timing, args, payload, min_cycles, period_max, log=lambda text: print(text, flush=True))
+    out, profile = analyse(F, timing, args, payload, min_cycles, period_max, log=lambda text: print(f"  {tic}: {text.strip()}", flush=True))
     out.update(tic=tic, fit=row["fit"]["id"])
     folder = result_dir(project)
     folder.mkdir(parents=True, exist_ok=True)
@@ -309,29 +314,147 @@ def current(project, tic, fit_key):
     return saved
 
 
+# Stručný závěr pro seznam hvězd: kód → (česky, anglicky do exportu). Počítá se z uloženého výsledku, nic nového se nefituje.
+VERDICTS = {
+    "ok": ("jednoznačná", "unique"),
+    "tune": ("platí, jde doladit", "unique (same period, slightly better minimum)"),
+    "better": ("jiná sedí lépe", "another period fits better"),
+    "longer": ("delší sedí lépe", "a longer period (< 2 cycles) fits better"),
+    "ambiguous": ("nejednoznačná", "ambiguous"),
+    "uncertain": ("nejistá (rozptyl)", "uncertain because of the large scatter"),
+    "bound": ("na mezi", "at the search bound"),
+    "stale": ("zastaralé", "outdated (another fit)"),
+    "none": ("nespočteno", "not computed"),
+}
+
+
+def digest(saved, limit=9.0):
+    """Závěr kontroly jedním slovem a konkurenční perioda, která o něm rozhodla.
+
+    Konkurenti se srovnávají s nejlepším minimem u STEJNÉ periody, ne jen s uloženým fitem: když jde uložená perioda sama
+    doladit, není to jiná perioda. „Sedí lépe“ znamená Δχ² pod −limit·max(1, χ²_red); mezi tím a +limit data nerozhodnou."""
+    def out(code, m=None, delta=None):
+        return dict(code=code, label=VERDICTS[code][0], P=m and m["P"], delta_chi2=m and delta, cycles=m and m.get("cycles"))
+    if not saved:
+        return out("none")
+    if not saved.get("minima"):
+        return out("stale")
+    red, P0 = max(1.0, saved.get("reduced_chi2") or 1.0), saved["P_fit"]
+    same = min([0.0, *(m["delta_chi2"] for m in saved["minima"] if m["relation"] == "uložená perioda")])
+    other = sorted(((m["delta_chi2"] - same, m) for m in saved["minima"] if m["relation"] != "uložená perioda"), key=lambda x: x[0])
+    spike = lambda m: "na mezi výstřednosti" in (m.get("flags") or [])
+    # úzký hrot (e na mezi) v původním rozsahu periodu zpochybní, ale sám se nenabízí jako lepší řešení
+    clear = [(d, m) for d, m in other if d < -limit * red and not (m["in_range"] and spike(m))]
+    if clear:
+        d, m = clear[0]
+        return out("better" if m["in_range"] else "longer", m, d)
+    if other and other[0][0] < limit:
+        return out("ambiguous", other[0][1], other[0][0])
+    pmin, pmax = saved["range_fit"]
+    if P0 > pmax * .995 or P0 < pmin * 1.005:
+        return out("bound")
+    if other and other[0][0] < limit * red:
+        return out("uncertain", other[0][1], other[0][0])
+    return out("tune" if same < -1.0 else "ok")
+
+
+@lru_cache(maxsize=4096)
+def _digest_file(path, stamp, fit_key):
+    return digest(current(Path(path).parents[3], Path(path).stem, fit_key))
+
+
+def digest_star(project, tic, fit_key):
+    """Závěr pro seznam; soubor se znovu čte, jen když se změnil."""
+    path = result_dir(project) / f"{tic}.json"
+    try:
+        stat = path.stat()
+    except OSError:
+        return digest(None)
+    return dict(_digest_file(str(path), (stat.st_mtime_ns, stat.st_size), fit_key))
+
+
+EXPORT_FIELDS = ["TIC", "class", "fit", "verdict", "P_fit_d", "cycles", "chi2_red", "competing_P_d", "delta_chi2", "delta_chi2_scaled", "competing_cycles"]
+
+
+def export_rows(project, rows):
+    """Tabulka pro export klasifikace (anglicky): jen hvězdy s platným výsledkem kontroly."""
+    result = []
+    for r in rows:
+        fit = r.get("fit") or {}
+        saved = current(project, r["tic"], fit.get("key")) if fit else None
+        if not saved or not saved.get("minima"):
+            continue
+        d, red = digest(saved), saved.get("reduced_chi2") or 0
+        result.append(dict(zip(EXPORT_FIELDS, (r["tic"], r["final"], fit.get("id", ""), VERDICTS[d["code"]][1], saved["P_fit"], saved["span_d"] / saved["P_fit"],
+                                               saved.get("reduced_chi2"), d["P"], d["delta_chi2"], d["delta_chi2"] / max(1.0, red) if d["P"] else None, d["cycles"]))))
+    return result
+
+
+def _quiet_worker():
+    signal.signal(signal.SIGINT, signal.SIG_IGN)      # zastavení řídí hlavní proces
+
+
+def _one(job):
+    """Jedna hvězda; chyba nesmí ukončit celou dávku."""
+    project, tic, cycles, period_max, rows, rules = job
+    try:
+        out = run_star(project, tic, cycles, period_max, rows, rules)
+        return tic, dict(state=out["state"], summary=out["summary"]), ""
+    except Exception as exc:
+        return tic, None, f"{type(exc).__name__}: {exc}"
+
+
+def run_many(jobs, workers):
+    """Výsledky v pořadí, jak dobíhají. Každá hvězda se ukládá hned, přerušení ztratí jen rozpočítané."""
+    if workers <= 1 or len(jobs) <= 1:
+        for job in jobs:
+            yield _one(job)
+        return
+    import profil_periody as module                   # při spuštění jako skript musí funkci najít i pracovní procesy
+    pool = ProcessPoolExecutor(max_workers=min(workers, len(jobs)), initializer=module._quiet_worker)
+    try:
+        for done in as_completed([pool.submit(module._one, job) for job in jobs]):
+            yield done.result()
+    except BaseException:
+        for process in list((pool._processes or {}).values()):
+            process.terminate()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Rozšířená kontrola periody uloženého orbitálního fitu (nic v něm nemění).")
     p.add_argument("--project", required=True)
     p.add_argument("--tic", nargs="+", required=True)
     p.add_argument("--min-cycles", type=float, default=1.0, help="Nejdelší zkoušená perioda = délka pozorování / tohle číslo (výchozí 1 oběh).")
     p.add_argument("--period-max", type=float, help="Horní mez periody ve dnech místo --min-cycles.")
+    p.add_argument("--workers", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 2)), help="Kolik hvězd počítat najednou.")
     a = p.parse_args(argv)
     if not (math.isfinite(a.min_cycles) and .4 <= a.min_cycles <= 2) or (a.period_max is not None and not a.period_max > 0):
         p.error("Počet oběhů musí být 0,4–2 a perioda kladná.")
-    rows, rules, errors = knihovna.star_status(a.project), K.load_rules(a.project), 0
-    for i, tic in enumerate(a.tic, 1):
-        print(f"[{i}/{len(a.tic)}] {tic}", flush=True)
-        try:
-            out = run_star(a.project, tic, a.min_cycles, a.period_max, rows, rules)
-            print(f"  perioda {out['state']}", flush=True)
+    status, rules, errors = {r["tic"]: r for r in knihovna.star_status(a.project)}, K.load_rules(a.project), 0
+    jobs = []
+    for tic in a.tic:
+        name = knihovna.tic_name(tic)
+        jobs.append((a.project, name, a.min_cycles, a.period_max, [status[name]] if name in status else [], rules))
+    start = time.monotonic()
+    for i, (tic, out, error) in enumerate(run_many(jobs, a.workers), 1):
+        left = (time.monotonic() - start) / i * (len(jobs) - i) / 60
+        print(f"[{i}/{len(jobs)}] {tic}: " + (f"perioda {out['state']}" if out else "NELZE") + (f"   (zbývá asi {max(1, round(left))} min)" if i < len(jobs) else ""), flush=True)
+        if out:
             for text in out["summary"]:
                 print("  " + text, flush=True)
-        except Exception as exc:            # jedna hvězda nesmí ukončit celou dávku
+        else:
             errors += 1
-            print(f"  NELZE: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            print(f"  NELZE: {tic}: {error}", file=sys.stderr, flush=True)
     print(f"[KONTROLA PERIODY] Hotovo: {len(a.tic) - errors} hvězd, {errors} nelze.", flush=True)
     return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("Přerušeno. Hotové hvězdy zůstaly uložené, příště se přeskočí.", flush=True)
+        sys.exit(130)

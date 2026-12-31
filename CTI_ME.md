@@ -4,6 +4,12 @@ Místní aplikace pro δ Scuti: TIC/KIC nebo seznam → TESS a Kepler → Lomb�
 
 ## Novinky
 
+- **1.25.0 – kontrola periody v seznamu hvězd, graf naměřených dat s přímkou** (fity, třídy, prahy ani ruční verdikty se nemění):
+  - *Sloupec a filtr* **Kontrola periody** ve Výsledky → Klasifikace dvojhvězd: krátký závěr a perioda, která uložené periodě konkuruje. Už spočítané výsledky se ukážou samy, bez nového výpočtu.
+  - *Hromadně:* **Hromadné kontroly → Prověřit periodu** pro zaškrtnuté hvězdy, jinak pro zobrazené s konečnou třídou A, B nebo C. Počítá víc hvězd najednou, hotové přeskočí a po přerušení pokračuje.
+  - *Závěr v seznamu* rozlišuje stejnou periodu, kterou jde jen doladit, od opravdu jiné periody, a jako „sedí lépe“ bere až rozdíl zřetelný proti rozptylu bodů. Slovní popis v detailu zůstal.
+  - *Export klasifikace* má navíc `kontrola_periody.csv` (anglicky).
+  - *Graf naměřených dat* (detail hvězdy v klasifikaci → **Naměřená data: přímka a orbita**), pro každou hvězdu s fitem: body se neposouvají, čárkovaně je samotná přímka série a plně přímka + orbita. Když kontrola periody našla periody, které data nevylučují, přidá se srovnání stejných dat pro každou z nich ve stejném měřítku. Nakreslí se samo po rozbalení sekce (pár sekund), nic se nefituje.
 - **1.24.1 – oprava kontroly vynechání módu** (fity orbit, prahy ani ruční verdikty se nemění): u pulsace změřené ve **více kadencích** kontrola prokládala všechny kadence jednou přímkou, i když hlavní fit má správně vlastní posun a trend pro každou sérii `kadence:mód`. Rozdíl referencí tak vydávala za nesouhlas s orbitou a hlásila „v rozporu“ neprávem (obráceně mohla rozpor i zakrýt). Teď má každá série vlastní posun a trend a škála s je pro pulsaci jedna; respektuje se i volba bez trendu. Násobek nebo kombinace označená jen v jedné kadenci se vyřadí ve všech.
   - *Co přepočítat:* staré výsledky, kterých se to týká, se v klasifikaci ukážou jako **zastaralé** a do návrhu třídy se nepočítají. Hromadná kontrola je nabídne k přepočtu, ostatní přeskočí. Výsledky z jediné kadence s trendem platí dál. Starý výsledek se před přepsáním zkopíruje do `prehled/klasifikace/vynechani_modu/starsi_vypocet/`.
 - **1.24.0 – oprava grafu modelů a exportu klasifikace, upozornění na falešnou periodu, nová obecná simulace** (fity, třídy, ruční verdikty ani uložené výsledky se nemění):
@@ -195,9 +201,20 @@ Výsledky → Klasifikace dvojhvězd → rozbalit **Obecná citlivost metody –
 Volitelná, v detailu hvězdy tlačítkem **Prověřit periodu** (`engines/profil_periody.py`). Hlavní fit začíná z vrcholů periodogramu a hledá jen do poloviny délky pozorování; tahle kontrola projde nezávisle na nich hustou řadu period i delších a dohledá všechna lokální minima. Používá stejná data, váhy a posuny a trendy sérií `kadence:mód` jako uložený fit.
 
 - **Výsledek:** konkurenční periody s Δχ² proti uloženému fitu, x, e, počtem pokrytých oběhů, mezerou ve fázi a upozorněním na dosažené meze, graf Δχ² podle periody a slovní závěr (jednoznačná, nejednoznačná, lepší minimum, na mezi, nejistá při velkém rozptylu).
+- **Závěr v seznamu hvězd** (sloupec a filtr Kontrola periody) srovnává jiné periody s nejlepším řešením u uložené periody, L = max(1, χ²_red): **jiná / delší sedí lépe** Δχ² < −9 L (delší = pod dva oběhy, tedy mimo rozsah fitu); **nejednoznačná** Δχ² < 9; **na mezi** = perioda na kraji rozsahu; **nejistá (rozptyl)** Δχ² < 9 L; **platí, jde doladit** = stejná perioda s χ² nižším aspoň o 1; jinak **jednoznačná**. Úzký hrot s výstředností na mezi periodu jen zpochybní, jako lepší řešení se nenabízí.
+- **Hromadně:** Hromadné kontroly → **Prověřit periodu** (zaškrtnuté, jinak zobrazené A, B a C). Export klasifikace obsahuje `kontrola_periody.csv`.
 - **Nic nemění:** uložený fit, třída, kvalita orbity, ruční verdikt ani výchozí rozsah hledání zůstávají. Delší řešení se nikdy nepovýší jen proto, že má nižší χ² – pod dva oběhy ho nejde odlišit od pomalé změny a trendů.
 - **Rozsah:** výchozí je do jednoho oběhu za dobu pozorování, jde nastavit 0,4–2 oběhy.
 - **Výstup:** `prehled/klasifikace/profil_periody/TIC_….json`, `.csv` (celý profil) a `.png`; platí jen pro fit, ke kterému byl spočten.
+
+### Naměřená data: přímka a orbita
+
+Sekce v detailu hvězdy (`engines/primka_a_orbita.py`). Ostatní grafy orbity od bodů odečítají posun a přímku každé série; protože každá orbita má jiné přímky, body se v nich s periodou posouvají. Tady zůstávají naměřené hodnoty.
+
+- **První graf:** uložený fit, každá pulsace zvlášť (stejná pulsace z různých kadencí v jednom řádku). Čárkovaně přímka série, plně přímka + orbita; barvy rozlišují kadence.
+- **Druhý graf:** jen když kontrola periody našla periody, které data nevylučují (nejvýš tři nejlepší). Nejpřesněji změřená pulsace, všude stejné osy. Dlouhou orbitu, ze které je vidět jen kousek, umí z velké části vyrovnat přímka, proto s periodou roste i velikost orbity x.
+- **Tabulka:** sklon přímky každé série a jí odpovídající změna frekvence δf = −sklon · f / 86400 proti frekvenci, se kterou se zpoždění počítalo.
+- **Výstup:** `prehled/klasifikace/primka_a_orbita/TIC_….png`, `TIC_…_periody.png` a `.json`. Překreslí se samo po novém fitu, nové kontrole periody nebo změně Nastavení grafů.
 
 ## Statistika vzorku
 

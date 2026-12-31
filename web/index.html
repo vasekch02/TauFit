@@ -278,15 +278,17 @@
               <details class="menu"><summary>Hromadné kontroly</summary><div class="menu-panel">
                 <button id="classModelsAll" title="Pro zaškrtnuté hvězdy, jinak pro všechny s fitem: přímka a společné polynomy proti orbitě (BIC), perioda z periodogramu a spektrální okno vzorkování. Rychlé (sekundy na hvězdu), nic se nefituje znovu.">Porovnat modely (všechny fity)</button>
                 <button id="classLooAll" title="Pro zaškrtnuté hvězdy, jinak pro zobrazené s konečnou třídou A nebo B (i podle tvého verdiktu nebo hodnocení Dobrý) znovu najde orbitu bez každé nezávislé pulsace. Hvězdy s hotovou kontrolou přeskočí. Náročné: několik fitů na hvězdu.">Vynechání módu u hvězd A a B ve filtru</button>
+                <button id="classPeriodAll" title="Pro zaškrtnuté hvězdy, jinak pro zobrazené s konečnou třídou A, B nebo C projde všechny periody a ověří, jestli je uložená perioda jednoznačná. Hotové přeskočí, po přerušení pokračuje. Fity, třídy ani verdikty nemění. Zhruba půl minuty na hvězdu, počítá se jich víc najednou.">Prověřit periodu u hvězd A, B a C ve filtru</button>
               </div></details>
               <details class="menu"><summary>Export</summary><div class="menu-panel"><button id="classExport">Exportovat celý vzorek do CSV</button><button data-open="classification">Otevřít složku exportů</button></div></details></div></div>
           <div id="classCounts" class="count-grid" aria-label="Filtr podle konečné třídy"></div>
           <div id="classTodo" class="notice next-hint" hidden><span id="classTodoText"></span><button id="classTodoGo" class="primary tiny">Porovnat modely</button></div>
           <div id="classProblems" class="notice warn" hidden></div>
-          <div class="fields class-filters">
+          <div class="fields class-filters main-filters">
             <label>Najít TIC<input id="classQuery" type="search" placeholder="číslo TIC"></label>
             <label>Kvalita orbity<select id="classQuality"><option value="">Všechny</option><option value="good">dobře určená</option><option value="ambiguous">nejednoznačná</option><option value="unknown">nelze posoudit</option></select></label>
             <label>Varování<select id="classWarn"><option value="">Vše</option><option value="yes">s varováním</option><option value="no">bez varování</option><option value="pb2">možný PB2</option><option value="modediff">návrh závisí na režimu chyb</option><option value="longp">přímka/polynom stačí místo orbity (dlouhá perioda?)</option><option value="lsbad">periodogram nesouhlasí s fitem</option><option value="year">perioda blízko 1 roku</option><option value="nomodels">porovnání modelů nespuštěno</option></select></label>
+            <label title="Závěr kontroly periody (Hromadné kontroly → Prověřit periodu). Číslo v závorce = počet hvězd.">Kontrola periody<select id="classPeriodState"><option value="">Vše</option></select></label>
             <label title="Volitelné. Surové = chyby zpoždění přímo z fitu (výchozí, jako dřív). Přeškálované = chyby zvětšené podle rozptylu reziduí (√χ²_red), pokud je χ²_red > 1. Nic se nefituje znovu; druhý režim je vždy vidět ve sloupci „Druhý režim“ a v exportu.">Chyby zpoždění<select id="classErrors"><option value="raw">surové (výchozí)</option><option value="rescaled">přeškálované podle χ²_red</option></select></label>
           </div>
           <details class="advanced slim"><summary id="classMore">Další filtry a vysvětlení</summary>
@@ -296,6 +298,7 @@
             <label>Ruční kontrola<select id="classManual"><option value="">Vše</option><option value="manual">s ručním verdiktem</option><option value="differs">ruční ≠ návrh</option><option value="none">bez ručního verdiktu</option><option value="rated">B podle hodnocení Dobrý</option><option value="K">revize PM: kandidát</option><option value="B">revize PM: bez změny</option></select></label>
             </div>
             <p class="muted fine">Třída hodnotí důkazy pro společný signál. Kvalita orbity popisuje spolehlivost parametrů. Ruční verdikt má přednost před návrhem. Fit ohodnocený v galerii jako <b>Dobrý</b> dá hvězdě třídu B (pokud ji aplikace nenavrhla jako A), návrh zůstane vidět vedle; vypnout to jde v Pracovních prazích. <b>Zaškrtnuté hvězdy:</b> hromadné kontroly poběží jen pro ně. Každé TIC je v seznamu jednou.</p>
+            <p class="muted fine"><b>Kontrola periody:</b> <b>jednoznačná</b> – žádná jiná perioda se nevyrovná; <b>platí, jde doladit</b> – stejná perioda, fit jen není úplně v minimu; <b>nejednoznačná</b> – uvedená jiná perioda sedí srovnatelně dobře; <b>jiná sedí lépe</b> – v rozsahu fitu je zřetelně lepší perioda; <b>delší sedí lépe</b> – zřetelně lepší je perioda, kterou data nepokryjí ani dvakrát (dlouhá orbita, nebo jen pomalá změna); <b>nejistá (rozptyl)</b> – při takovém rozptylu bodů nejde jinou periodu vyloučit; <b>na mezi</b> – perioda je na kraji hledaného rozsahu. Třídu to nemění.</p>
             <p id="classAlt" class="muted fine"></p>
             <p id="classVersion" class="muted fine"></p>
           </details>

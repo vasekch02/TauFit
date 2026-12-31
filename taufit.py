@@ -46,7 +46,7 @@ import okno
 DEFAULT_DISK = Path("/media/vasek/Extreme Pro/diplomka/diplomka_nove_sesiti")
 PATH_FIELDS = ("data", "analysis", "pm", "review", "candidates", "orbits")
 # TESS: 2 min, 200 s, 10 min; Kepler: long cadence (29.4 min) a short cadence (58.8 s).
-VERSION = "1.24.1"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
+VERSION = "1.25.0"                     # zobrazuje se v aplikaci; odpovídá nejnovější položce v CTI_ME.md
 CADENCES = {"120", "200", "600", "1765", "59"}
 FIT_FILES = set(orbit_gallery.FILES) | {"kontrola_kadenci.csv", "periodogram.csv"}
 CAP = 12 * 1024 * 1024
@@ -859,8 +859,8 @@ def build_library(p, kind, o, url, target_file):
     if kind == "period":
         # Volitelná rozšířená kontrola periody; hotový fit, třídu ani výchozí rozsah hledání nemění.
         tics, cycles = o.get("tics"), float_value(o, "min_cycles", .4, 2)
-        if not isinstance(tics, list) or not tics or len(tics) > 200:
-            raise Problem("Vyber 1 až 200 hvězd pro kontrolu periody.")
+        if not isinstance(tics, list) or not tics or len(tics) > 5000:
+            raise Problem("Vyber hvězdy pro kontrolu periody.")
         try:
             names = sorted({knihovna.tic_name(str(t)) for t in tics}, key=lambda t: int(t[4:]))
         except ValueError as exc:
@@ -1572,6 +1572,34 @@ def library_all_orbits(p):
     return lib_overview(p) / "orbity"
 
 
+LINES_LOCK = threading.Lock()
+
+
+def lines_plot(python, project, name, fit_key, plots):
+    """Naměřená zpoždění s přímkou a orbitou: hotový graf, jinak se nakreslí (sekundy; nic se nefituje).
+
+    Kreslí samostatný proces se stejným nastavením grafů jako úlohy, server tak nedrží matplotlib ani data hvězdy."""
+    import primka_a_orbita
+    style = styl_grafu.Style(plots)
+    with LINES_LOCK:
+        meta = primka_a_orbita.current(project, name, fit_key, style)
+        if meta:
+            return meta
+        cmd = Command("primka_a_orbita.py", ["--project", str(project), "--tic", name])
+        env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", MPLBACKEND="Agg", **{styl_grafu.ENV: json.dumps(plots, ensure_ascii=False)})
+        env.pop(portable.STOP_ENV, None)
+        try:
+            run = subprocess.run(cmd.argv(python), stdin=subprocess.DEVNULL, capture_output=True, env=env, encoding="utf-8", errors="replace",
+                                 timeout=300, **portable.popen_options())
+        except subprocess.TimeoutExpired as exc:
+            raise Problem("Kreslení grafu trvá moc dlouho. Zkus to znovu, až neběží jiné výpočty.") from exc
+        meta = primka_a_orbita.current(project, name, fit_key, style)
+        if not meta:
+            lines = [x for x in (run.stderr or run.stdout or "").splitlines() if x.strip()]
+            raise Problem("Graf se nepodařilo nakreslit: " + (lines[-1].partition("nelze – ")[2] or lines[-1] if lines else "neznámá chyba"))
+        return meta
+
+
 class ClassCache:
     """Klasifikace dvojhvězd v paměti: přepočítá se po změně hvězd/fitů, prahů, ručních verdiktů či hodnocení.
     Vyhodnocení jen čte hotové výsledky (nic nestahuje, nefituje, nesimuluje ani nezapisuje)."""
@@ -1613,7 +1641,9 @@ class ClassCache:
 
 
 def classification_summary(result):
+    import profil_periody
     rows = []
+    project = result.get("project")
     for r in result["rows"]:
         ev = r.get("evaluation") or {}
         c, q, f = ev.get("comparison") or {}, ev.get("quality") or {}, r.get("fit") or {}
@@ -1630,6 +1660,7 @@ def classification_summary(result):
                          kp=(ev.get("models") or {}).get("kepler_vs_poly"), longp=bool(ev.get("long_period")),
                          models=ev.get("models_state", "nespuštěno"), fit=bool(f),
                          loo="hotovo" if loo.get("groups") else "zastaralé" if loo else "",      # kontrola vynechání módu
+                         period=profil_periody.digest_star(project, r["tic"], f.get("key")) if f and project else None,      # kontrola periody
                          lsbad=any(x["id"] in ("ls_agree", "window") and x["vysledek"] == klasifikace.NO for x in conds),
                          year=any(x["id"] == "year_alias" and x["vysledek"] == klasifikace.NO for x in conds),
                          failed=sum(1 for x in conds if x["vysledek"] == klasifikace.NO),
@@ -2145,6 +2176,26 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, limited(path, 32 * 1024 * 1024), "image/png",
                       filename=f"{name}_models.png" if q.get("download") == "1" else None)
             return
+        if route in {"/api/classification/lines", "/api/classification/lines-plot"}:
+            if not is_library(p):
+                raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
+            try:
+                name = knihovna.tic_name(q.get("tic", ""))
+            except ValueError as exc:
+                raise Problem("Neplatné TIC.") from exc
+            import primka_a_orbita
+            if route == "/api/classification/lines":
+                row = next((r for r in ClassCache.get(lib_root(p))["rows"] if r["tic"] == name), None)
+                if not row or not row.get("fit"):
+                    raise Problem("Hvězda nemá aktuální orbitální fit.", 404)
+                return self.obj(lines_plot(server.jobs.python, lib_root(p), name, row["fit"].get("key"),
+                                           styl_grafu.load(plot_settings_path(p, pid, server.projects.state))))
+            periods = q.get("kind") == "periods"
+            path = primka_a_orbita.result_dir(lib_root(p)) / (f"{name}_periody.png" if periods else f"{name}.png")
+            if not path.is_file():
+                raise Problem("Graf zatím není nakreslený.", 404)
+            return self.send(200, limited(path, 32 * 1024 * 1024), "image/png",
+                             filename=f"{name}_{'periods' if periods else 'lines'}.png" if q.get("download") == "1" else None)
         if route in {"/api/classification/period", "/api/classification/period-plot"}:
             if not is_library(p):
                 raise Problem("Klasifikace dvojhvězd je v knihovně hvězd.")
@@ -2155,7 +2206,8 @@ class Handler(BaseHTTPRequestHandler):
             import profil_periody
             if route == "/api/classification/period":
                 row = next((r for r in ClassCache.get(lib_root(p))["rows"] if r["tic"] == name), None)
-                return self.obj(dict(tic=name, period=profil_periody.current(lib_root(p), name, ((row or {}).get("fit") or {}).get("key"))))
+                saved = profil_periody.current(lib_root(p), name, ((row or {}).get("fit") or {}).get("key"))
+                return self.obj(dict(tic=name, period=saved and dict(saved, verdict=profil_periody.digest(saved))))
             path = profil_periody.result_dir(lib_root(p)) / f"{name}.png"
             if not path.is_file():
                 raise Problem("Kontrola periody zatím neproběhla.", 404)

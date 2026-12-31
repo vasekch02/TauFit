@@ -1283,6 +1283,7 @@ def export(project, star_rows=None, rules=None):
     classes, modes = export_rows(data)
     if len({x["tic"] for x in classes}) != len(classes):
         raise ValueError("Duplicitní TIC v klasifikaci. Export zastaven.")
+    import profil_periody
     run = knihovna.new_run(classification_dir(project) / "behy", "_" + data["rules_version"].split("/")[-1])
     r = data["rules"]
     methods = METHODS.format(code=CODE_VERSION, rules=data["rules_version"], mode=anglicky.translate(data["error_mode"]), same=r["modes"]["same_mode_tolerance_d_inv"],
@@ -1304,6 +1305,7 @@ def export(project, star_rows=None, rules=None):
         anglicky.export_csv(folder / "klasifikace_dvojhvezd.csv", classes, CLASS_FIELDS)
         anglicky.export_csv(folder / "kontrola_modu.csv", modes, MODE_FIELDS)
         anglicky.export_csv(folder / "vynechani_modu.csv", loo_rows(data), LOO_FIELDS)
+        knihovna.write_csv(folder / "kontrola_periody.csv", profil_periody.export_rows(project, data["rows"]), profil_periody.EXPORT_FIELDS)
         with knihovna.atomic_output(folder / "METODIKA.md") as stream:
             stream.write(methods)
         with knihovna.atomic_output(folder / "nastaveni.json") as stream:

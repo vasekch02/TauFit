@@ -485,7 +485,7 @@ async function poll() {
           replot:'Hotové grafy jsou překreslené podle Nastavení grafů. Výsledky ani tabulky se nezměnily.',
           orbit_plots:'Grafy orbit jsou překreslené s periodogramem ve frekvenci. Najdeš je v detailu hvězdy i na kartě Výsledky.',
           models:'Porovnání modelů je hotové. Výsledek je v detailu hvězdy v klasifikaci a promítá se do návrhu třídy.',
-          period:'Kontrola periody je hotová. Výsledek je v detailu hvězdy v klasifikaci (Kontrola periody). Fit ani třída se nezměnily.',
+          period:'Kontrola periody je hotová. Závěry jsou v seznamu Klasifikace dvojhvězd (sloupec Kontrola periody), podrobnosti v detailu hvězdy. Fity ani třídy se nezměnily.',
           stats:'Statistika vzorku je spočtená. Najdeš ji na kartě Výsledky → Statistika vzorku.',
           mc:'Monte Carlo kalibrace doběhla. Výsledek (FAP, odhad času) je v detailu hvězdy v klasifikaci a v prehled/kalibrace.',
           sensitivity:'Obecná simulace citlivosti doběhla. Výsledky jsou ve Výsledcích → Klasifikace dvojhvězd → Obecná citlivost metody (pilot jen odhadne čas).',
@@ -1092,7 +1092,7 @@ for(const b of document.querySelectorAll('[data-open]')) b.addEventListener('cli
 $('resultDir').onchange=()=>{currentGallery=null;$('galleryPanel').hidden=true;};
 for(const k of ['orbitCadence','orbitScope','orbitRating']) $(k).onchange=()=>filterGallery();
 for(const b of document.querySelectorAll('[data-rtab]')) b.addEventListener('click',()=>resultTab(b.dataset.rtab));
-for(const k of ['classFilter','classQuality','classCadence','classManual','classWarn']) $(k).onchange=filterClasses;
+for(const k of ['classFilter','classQuality','classCadence','classManual','classWarn','classPeriodState']) $(k).onchange=filterClasses;
 $('classAllCols').checked=preferences('vsechny-sloupce')==='1';
 $('classAllCols').onchange=()=>{preferences('vsechny-sloupce',checked('classAllCols')?'1':'0');renderClasses();};
 $('classQuery').oninput=filterClasses;
@@ -1127,6 +1127,7 @@ $('classPeriod').onclick=guard(async()=>{
   if(n<0.4||n>2) throw new Error('Počet oběhů musí být 0,4 až 2.');
   await start('period',{tics:[classShown],min_cycles:n});
 });
+$('classPeriodAll').onclick=guard(()=>startPeriods());
 $('classModelsAll').onclick=guard(()=>startModels(classChecked.size?checkedClasses().filter(r=>r.fit).map(r=>r.tic):'all'));
 $('classUncheck').onclick=()=>{classChecked.clear();renderClasses();};
 $('mcPilot').onclick=guard(()=>startMc(3));$('mcRun').onclick=guard(()=>startMc(0));
@@ -1179,10 +1180,10 @@ function clearClasses() {
   for(const key of ['classTable','classCounts','classHint','classAlt','classVersion','classProblems']) $(key).replaceChildren();
   $('classProblems').hidden=true;$('classTodo').hidden=true;
   $('classPages').hidden=true;
-  $('classErrors').disabled=true;$('classLooAll').disabled=true;$('classExport').disabled=true;
+  $('classErrors').disabled=true;$('classLooAll').disabled=true;$('classPeriodAll').disabled=true;$('classExport').disabled=true;
 }
 function resetClassFilters() {
-  for(const id of ['classFilter','classQuery','classQuality','classCadence','classManual','classWarn']) $(id).value='';
+  for(const id of ['classFilter','classQuery','classQuality','classCadence','classManual','classWarn','classPeriodState']) $(id).value='';
   classSort={key:'',dir:1};
 }
 let classSort={key:'',dir:1};
@@ -1243,6 +1244,12 @@ async function loadClasses(force=false) {
   const cad=$('classCadence'), keepCad=cad.value;cad.replaceChildren();option(cad,'','Všechny');
   for(const c of [...new Set(d.rows.flatMap(r=>r.cadences))].sort((a,b)=>a.localeCompare(b,'cs',{numeric:true}))) option(cad,c,c);
   cad.value=keepCad;
+  const per=$('classPeriodState'), keepPer=per.value;per.replaceChildren();option(per,'','Vše');
+  for(const [k,v] of Object.entries(periodStates)) {
+    const n=d.rows.filter(r=>r.period?.code===k).length;
+    if(n||k===keepPer) option(per,k,v.name+' ('+human(n)+')');
+  }
+  per.value=keepPer;
   renderClasses();
   const waiting=d.rows.filter(r=>r.P!=null&&r.models!=='aktuální').length;
   $('classTodo').hidden=!waiting;
@@ -1266,6 +1273,19 @@ function sortHeader(c, state, redraw) {
   th.append(b);
   return th;
 }
+// Závěry kontroly periody v pořadí od nejlepšího; warn = perioda není z dat jistá.
+const periodStates={ok:{name:'jednoznačná'},tune:{name:'platí, jde doladit'},uncertain:{name:'nejistá (rozptyl)',warn:true},ambiguous:{name:'nejednoznačná',warn:true},
+  bound:{name:'na mezi',warn:true},longer:{name:'delší sedí lépe',warn:true},better:{name:'jiná sedí lépe',warn:true},stale:{name:'zastaralé'},none:{name:'nespočteno'}};
+function periodCell(r) {
+  const p=r.period;
+  if(!p) return el('td','—','muted');
+  const td=el('td',p.label,'period-cell '+(p.code==='none'||p.code==='stale'?'muted':periodStates[p.code]?.warn?'status-todo':''));
+  if(p.P!=null) {
+    td.append(el('small',human(p.P,4)+' d · Δχ² '+human(tenth(p.delta_chi2),4)));
+    td.title='Konkurenční perioda '+human(p.P,5)+' d ('+human(p.cycles,2)+' oběhu v datech), Δχ² proti uložené periodě '+human(tenth(p.delta_chi2),5)+'. Záporné = sedí lépe. Podrobnosti a graf jsou v detailu hvězdy.';
+  }
+  return td;
+}
 function classColumns(resc) {
   const modelsMissing=r=>r.P!=null&&r.models!=='aktuální';
   return [
@@ -1277,6 +1297,8 @@ function classColumns(resc) {
       cell:r=>el('td',r.proposal_alt===r.proposal?'=':r.proposal_alt, r.proposal_alt===r.proposal?'muted':'status-todo')},
     {key:'quality',head:'Kvalita orbity',basic:true,sort:r=>({good:1,ambiguous:2,unknown:3})[r.quality],cell:r=>classData.quality[r.quality]||r.quality},
     {key:'P',head:'P [d]',basic:true,sort:r=>r.P,cell:r=>human(r.P,5)},
+    {key:'period',head:'Kontrola periody',basic:true,sort:r=>r.period?Object.keys(periodStates).indexOf(r.period.code):null,first:-1,
+      tip:'Je uložená perioda jednoznačná? Pod závěrem je perioda, která jí konkuruje. Spouští se v Hromadných kontrolách nebo v detailu hvězdy.',cell:periodCell},
     {key:'e',head:'e',basic:true,sort:r=>r.e,first:-1,cell:r=>human(r.e,3)},
     {key:'xsnr',head:resc?'x/σx přešk.':'x/σx',basic:true,sort:r=>r.xsnr,first:-1,tip:'Kolikrát je velikost orbity větší než její chyba.',cell:r=>human(r.xsnr,3)},
     {key:'dbic',head:'ΔBIC',basic:!resc,used:!resc,sort:r=>r.dbic,first:-1,tip:'O kolik je model s orbitou lepší než jen posuny a trendy (surové chyby). Kladné = pro orbitu.',cell:r=>human(r.dbic,4)},
@@ -1309,6 +1331,9 @@ function updateClassActions() {
   const hidden=some-filteredClasses.filter(r=>classChecked.has(r.tic)).length;
   $('classLooAll').disabled=!loo.todo.length;
   $('classLooAll').textContent='Vynechání módu u '+(some?'zaškrtnutých':'hvězd A a B ve filtru')+' ('+(loo.todo.length?'zbývá '+human(loo.todo.length):loo.done?'vše hotovo':'0')+')';
+  const per=periodStars();
+  $('classPeriodAll').disabled=!per.todo.length;
+  $('classPeriodAll').textContent='Prověřit periodu u '+(some?'zaškrtnutých':'hvězd A, B a C ve filtru')+' ('+(per.todo.length?'zbývá '+human(per.todo.length):per.done?'vše hotovo':'0')+')';
   $('classModelsAll').disabled=!!some&&!fits;
   $('classModelsAll').textContent=some?'Porovnat modely u zaškrtnutých ('+human(fits)+')':'Porovnat modely (všechny fity)';
   $('classUncheck').hidden=!some;
@@ -1317,9 +1342,9 @@ function updateClassActions() {
 function renderClasses() {
   if(!classData) return;
   const q=fieldValue('classQuery').replace(/^TIC[_ ]*/i,''), cls=fieldValue('classFilter'), qual=fieldValue('classQuality'),
-        cad=fieldValue('classCadence'), man=fieldValue('classManual'), warn=fieldValue('classWarn');
+        cad=fieldValue('classCadence'), man=fieldValue('classManual'), warn=fieldValue('classWarn'), per=fieldValue('classPeriodState');
   const rows=classData.rows.filter(r=>(!q||r.tic.includes(q))&&(!cls||r.final===cls)&&(!qual||r.quality===qual)
-    &&(!cad||r.cadences.includes(cad))
+    &&(!cad||r.cadences.includes(cad))&&(!per||r.period?.code===per)
     &&(!man||man==='manual'&&r.manual||man==='differs'&&r.manual&&r.final!==r.proposal||man==='none'&&!r.manual||man==='rated'&&r.rated
        ||man==='K'&&/kandidát/.test(r.review)||man==='B'&&/bez změny/.test(r.review))
     &&(!warn||warn==='yes'&&r.warnings||warn==='no'&&!r.warnings||warn==='pb2'&&r.pb2||warn==='modediff'&&r.proposal_alt!==r.proposal
@@ -1434,7 +1459,7 @@ async function periodCheck(tic,box,digest) {
   const d=(await api(endpoint('/api/classification/period',{tic}))).period;
   if(classShown!==tic) return;
   if(!d) {digest('nespuštěno');box.append(el('p','Zatím nespuštěno. Tlačítko „Prověřit periodu“ projde všechny periody včetně delších, než hledal fit.','muted fine'));return;}
-  digest(d.state);
+  digest(d.verdict?.label||d.state);
   for(const t of d.summary||[]) box.append(el('p',t));
   if(!d.minima?.length) return;
   box.append(makeTable(['P [d]','x [s]','e','Δχ²','Δχ² / χ²_red','oběhů','mezera ve fázi','vztah','poznámka'],
@@ -1449,6 +1474,31 @@ async function periodCheck(tic,box,digest) {
   if(classShown!==tic) return;
   img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(blob);
   box.append(button('Stáhnout graf',guard(()=>download(url,tic+'_period_check.png'))));
+}
+// Naměřená zpoždění s přímkou a orbitou: nakreslí se až po rozbalení sekce (pár sekund, nic se nefituje).
+async function linesPlot(tic,box) {
+  box.replaceChildren(el('p','Kreslím z uloženého fitu…','muted fine'));
+  let d;
+  try {d=await api(endpoint('/api/classification/lines',{tic}));}
+  catch(e) {if(classShown===tic) box.replaceChildren(el('p',e.message,'notice warn'));return;}
+  if(classShown!==tic) return;
+  box.replaceChildren(el('p','Body jsou naměřená zpoždění přesně tak, jak vyšla. Čárkovaně je samotná přímka série, plně přímka + orbita. Sklon přímky znamená, že se frekvence pulsace nepatrně liší od té, se kterou se počítalo.','muted fine'));
+  const show=async (kind,alt,name)=>{
+    const url=endpoint('/api/classification/lines-plot',{tic,kind}), img=el('img');
+    img.className='science-plot';img.alt=alt;box.append(img);
+    const blob=await (await request(url)).blob();
+    if(classShown!==tic) return;
+    img.onload=()=>URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(blob);
+    box.append(button('Stáhnout graf',guard(()=>download(url,tic+name))));
+  };
+  await show('orbit','Naměřená zpoždění, přímka a orbita','_lines.png');
+  if(d.periods) {
+    box.append(el('h3','Stejná data, jiné periody'),el('p','Periody, které kontrola periody nevyloučila. Osy jsou všude stejné. Když plné čáry procházejí body stejně dobře a liší se hlavně čárkované přímky, data mezi periodami nerozhodnou a nejistá je i velikost orbity x.','muted fine'));
+    await show('periods','Stejná data, jiné periody','_periods.png');
+  }
+  if(classShown!==tic) return;
+  box.append(makeTable(['Série','f [d⁻¹]','N','sklon přímky [s/d]','odpovídá změně f [d⁻¹]'],d.lines.map(x=>({'Série':x.series,'f [d⁻¹]':human(x.frequency,7),'N':x.n,
+    'sklon přímky [s/d]':d.drift?human(x.slope,3):'bez trendu','odpovídá změně f [d⁻¹]':d.drift?x.delta_f.toExponential(1).replace('.',','):'—'}))));
 }
 async function showClass(tic) {
   const gen=++classGeneration, stay=$('classDetail').hidden?null:holdPlace($('classDetail'));
@@ -1578,6 +1628,13 @@ async function showClass(tic) {
       const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
       fitHistory(tic,box,x=>{const n=x.fits.filter(f=>f.state!=='aktuální').length;if(digest) digest.textContent=n?human(n)+' '+fitWord(n):'žádné';},()=>classShown===tic).catch(error);
     }
+    if(d.fit) {
+      section('primky','Naměřená data: přímka a orbita','');
+      const box=el('div'), tic=d.tic, holder=into;into.append(box);
+      let drawn=false;
+      const open=()=>{if(holder.open&&!drawn) {drawn=true;linesPlot(tic,box).catch(error);}};
+      holder.addEventListener('toggle',open);open();
+    }
     section('perioda','Kontrola periody','…');
     {
       const box=el('div'), digest=into.children?.[0]?.children?.[0], tic=d.tic;into.append(box);
@@ -1703,6 +1760,18 @@ async function startModels(tics) {
 function looStars() {
   const all=classChecked.size?checkedClasses().filter(r=>r.fit):filteredClasses.filter(r=>r.fit&&(r.final==='A'||r.final==='B'));
   return {todo:all.filter(r=>r.loo!=='hotovo'),done:all.filter(r=>r.loo==='hotovo').length};
+}
+// hromadná kontrola periody: zaškrtnuté hvězdy, jinak vyfiltrované A, B a C; platné výsledky se přeskočí
+function periodStars() {
+  const all=classChecked.size?checkedClasses().filter(r=>r.fit):filteredClasses.filter(r=>r.fit&&'ABC'.includes(r.final));
+  const todo=all.filter(r=>!r.period||r.period.code==='none'||r.period.code==='stale');
+  return {todo,done:all.length-todo.length};
+}
+async function startPeriods() {
+  const x=periodStars(), n=x.todo.length;
+  if(!n) throw new Error('Žádné hvězdy pro kontrolu periody.');
+  if(!window.confirm('Prověřit periodu u '+human(n)+' hvězd.'+(x.done?' Hotové se přeskočí ('+human(x.done)+').':'')+'\n\nTrvá zhruba půl minuty na hvězdu, počítá se jich víc najednou. Fity, třídy ani verdikty se nezmění. Po přerušení stačí spustit znovu.\n\nSpustit?')) return;
+  await start('period',{tics:x.todo.map(r=>r.tic)});
 }
 async function startLoo(tics,done=0) {
   if(!tics.length) throw new Error('Žádné hvězdy pro kontrolu.');

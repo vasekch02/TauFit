@@ -538,6 +538,7 @@ def project_case(base, work):
     assert by["TIC_1"]["model_comparison"] == "current" and float(by["TIC_1"]["delta_BIC_orbit_vs_smooth"]) > 0
     assert by["TIC_1"]["best_smooth_model"] == "polynomial 2" and by["TIC_1"]["long_period_candidate"] == "no"
     assert by["TIC_2"]["model_comparison"].startswith("outdated") and by["TIC_2"]["delta_BIC_orbit_vs_smooth"] == ""
+    assert (run / "kontrola_periody.csv").read_text(encoding="utf-8-sig").startswith("TIC,class,fit,verdict")
     assert (run / "vynechani_modu.csv").is_file() and "## Comparison with smooth models" in (run / "METODIKA.md").read_text(encoding="utf-8")
     # oba režimy chyb v exportu; výchozí = surové chyby (navrh_tridy = navrh_surove_chyby)
     assert all(r["error_mode"] == "raw errors" and r["proposed_class"] == r["proposal_raw_errors"] for r in classes)
